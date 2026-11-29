@@ -67,7 +67,7 @@ public class ChapterListActivity extends Activity {
         }
         String t = info != null ? info.title : (book != null ? book.title : bookId);
         title.setText("《" + t + "》 · " + unitName);
-        hint.setText("播到章尾自动记一遍 · 补记标手动");
+        hint.setText("播到章尾自动记一遍 · 今日遍数可用 − / + 手动改");
         loopScopeBtn.setOnClickListener(v -> {
             boolean nowChapter = !isScopeChapter();
             SharedPreferences rp = getSharedPreferences("reader_prefs", MODE_PRIVATE);
