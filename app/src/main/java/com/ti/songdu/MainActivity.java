@@ -1127,7 +1127,13 @@ public class MainActivity extends Activity implements PlayerService.Listener {
                     int shown = 0;
                     for (int k = i; k < j; k++) {
                         Track ct = store.tracks.get(k);
-                        if (store.trackToday(ct) > 0) {
+                        // v1.37.1：分章账书目的「今天读过」改按分章账判定（与篇行
+                        // 统计同账）——手动遍数只写分章账，读 records 会把只手动
+                        // 记过的篇误判为没读而藏起；无分章账的组仍走曲目账。
+                        boolean readToday = gBookId != null
+                                ? ChapterStatsStore.get(this).chapterToday(gBookId, k - i, LocalDate.now()) > 0
+                                : store.trackToday(ct) > 0;
+                        if (readToday) {
                             rows.add(buildPianRow(ct, gBookId, k - i));
                             shown++;
                         }
@@ -1272,25 +1278,29 @@ public class MainActivity extends Activity implements PlayerService.Listener {
             ChapterStatsStore stats = ChapterStatsStore.get(this);
             LocalDate today = LocalDate.now();
             int nCh = gInfo.chapterCount;
-            int sumToday = stats.bookTotalOn(bookId, today);
-            int sumWeek = stats.bookSumBetween(bookId, Store.thisMonday(), today);
-            int sumLastWeek = stats.bookSumBetween(bookId, Store.lastMonday(), Store.lastSunday());
-            int sumMonth = stats.bookSumBetween(bookId, Store.monthFirst(), today);
-            int sumTotal = stats.bookTotal(bookId);
             int monthPian = 0;
             for (int c = 0; c < nCh; c++) {
                 if (stats.chapterSumBetween(bookId, c, Store.monthFirst(), today) > 0) monthPian++;
             }
             // v1.37.0：今日大字行撤销——今日数已并入第一行步进器（定稿版式），
-            // 这里只留整行统计（补「昨日」，与每篇行同为六档）＋本月进度小行。
+            // 这里只留整行统计＋本月进度小行。
+            // v1.37.1：统计行不再硬编码六档——与单曲卡同一规则，只显设置勾选的
+            // 时段（cardStatKeys 唯一读取口、「今日」在不在行内完全镜像单曲卡）；
+            // 数值仍走分章账：整本逐日数经 ChapterStatLine 同一窗口派生求和，
+            // 再按整本口径 ÷篇数（BookCountFormat.wholeBook）。
             TextView statsLine = new TextView(this);
-            int sumYesterday = stats.bookTotalOn(bookId, today.minusDays(1));
-            statsLine.setText("今日 " + BookCountFormat.wholeBookToday(sumToday, nCh) + " 遍"
-                    + " · 昨日 " + BookCountFormat.wholeBook(sumYesterday, nCh) + " 遍"
-                    + " · 本周 " + BookCountFormat.wholeBook(sumWeek, nCh) + " 遍"
-                    + " · 上周 " + BookCountFormat.wholeBook(sumLastWeek, nCh) + " 遍"
-                    + " · 本月 " + BookCountFormat.wholeBook(sumMonth, nCh) + " 遍"
-                    + " · 总计 " + BookCountFormat.wholeBook(sumTotal, nCh) + " 遍");
+            ChapterStatLine.Counts bookCounts = new ChapterStatLine.Counts() {
+                @Override public int on(LocalDate d) { return stats.bookTotalOn(bookId, d); }
+                @Override public int total() { return stats.bookTotal(bookId); }
+            };
+            StringBuilder gsb = new StringBuilder();
+            for (String k : cardStatKeys()) {
+                if (gsb.length() > 0) gsb.append(" · ");
+                gsb.append(cardStatLabel(k)).append(' ')
+                        .append(BookCountFormat.wholeBook(ChapterStatLine.count(k, bookCounts, today), nCh))
+                        .append(" 遍");
+            }
+            statsLine.setText(gsb.toString());
             statsLine.setTextSize(12);
             statsLine.setTextColor(getColor(R.color.muted));
             LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
@@ -1478,7 +1488,12 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         title.setTypeface(null, Typeface.BOLD);
         title.setTextColor(getColor(R.color.ink));
         line1.addView(title);
-        if (store.trackToday(ct) > 0) {
+        // v1.37.1：「今日」小标与步进器/统计行同账——分章账书目按分章账判定，
+        // 只有手动遍数时也照亮；无分章账的组仍走曲目账。
+        boolean readToday = groupBookId != null
+                ? ChapterStatsStore.get(this).chapterToday(groupBookId, chapterIndex, LocalDate.now()) > 0
+                : store.trackToday(ct) > 0;
+        if (readToday) {
             TextView tag = new TextView(this);
             tag.setText("今日");
             tag.setTextSize(10);
@@ -1549,7 +1564,8 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         line2.setLayoutParams(l2);
         TextView stats = new TextView(this);
         stats.setText(String.format("%s · %s",
-                Store.fmtDurationAt(ct.durationMs, store.speed), cardStatText(ct)));
+                Store.fmtDurationAt(ct.durationMs, store.speed),
+                groupBookId != null ? chapterCardStatText(groupBookId, chapterIndex) : cardStatText(ct)));
         stats.setTextSize(12.5f);
         stats.setTextColor(getColor(R.color.muted));
         stats.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
@@ -1774,7 +1790,16 @@ public class MainActivity extends Activity implements PlayerService.Listener {
 
     /** 勾选的时段键按规范顺序排成列表；全不勾时兜底只显示今日（卡面不留空白） */
     private List<String> cardStatKeys() {
-        Set<String> sel = cardStatSelection(getSharedPreferences("reader_prefs", MODE_PRIVATE));
+        return orderedCardStatKeys(getSharedPreferences("reader_prefs", MODE_PRIVATE));
+    }
+
+    /**
+     * v1.37.1 勾选时段的规范序列表（唯一读取口）：首页单曲卡、首页篇行、组头与
+     * 篇目页整本统计行全部经此取键——勾几个显示几个、顺序一致，不许各页面再
+     * 自行拼一份时段清单。
+     */
+    static List<String> orderedCardStatKeys(SharedPreferences p) {
+        Set<String> sel = cardStatSelection(p);
         List<String> out = new ArrayList<>();
         for (String k : CARD_STAT_KEYS) if (sel.contains(k)) out.add(k);
         if (out.isEmpty()) out.add("today");
@@ -1782,16 +1807,8 @@ public class MainActivity extends Activity implements PlayerService.Listener {
     }
 
     static String cardStatLabel(String key) {
-        switch (key) {
-            case "yesterday": return "昨日";
-            case "daybefore": return "前日";
-            case "week": return "本周";
-            case "lastweek": return "上周";
-            case "month": return "本月";
-            case "lastmonth": return "上月";
-            case "total": return "总计";
-            default: return "今日";
-        }
+        // v1.37.1：标签唯一出处收口到 ChapterStatLine.label，单曲卡与分章账统计行共用
+        return ChapterStatLine.label(key);
     }
 
     /** 取数全部走 Store 既有分书分时段口径（前日＝trackCountOn 的前天，与昨日同一原语；
@@ -1818,6 +1835,26 @@ public class MainActivity extends Activity implements PlayerService.Listener {
             sb.append(cardStatLabel(k)).append(' ').append(cardStatCount(t, k)).append(" 遍");
         }
         return sb.toString();
+    }
+
+    /**
+     * v1.37.1 首页篇行统计（分章账口径，与篇目页同账同源）：勾选时段与标签沿用
+     * 卡片口径（cardStatKeys/cardStatLabel），数值全部由 ChapterStatsStore 的
+     * 逐日数经 ChapterStatLine 派生——手动改数只写分章账，本周/本月/总计随之
+     * 增减，不再读 records 老账（此前出现「今日 5 遍、总计 3 遍」即两账之差）。
+     */
+    private String chapterCardStatText(String bookId, int chapterIndex) {
+        ChapterStatsStore stats = ChapterStatsStore.get(this);
+        ChapterStatLine.Counts counts = new ChapterStatLine.Counts() {
+            @Override public int on(LocalDate d) {
+                return stats.chapterSumBetween(bookId, chapterIndex, d, d);
+            }
+            @Override public int total() {
+                return stats.chapterTotal(bookId, chapterIndex);
+            }
+        };
+        // 拼串与单曲卡同一份逻辑（ChapterStatLine.text）：只显勾选时段
+        return ChapterStatLine.text(cardStatKeys(), counts, Store.today());
     }
 
     private void bindCard(View card, Track t) {

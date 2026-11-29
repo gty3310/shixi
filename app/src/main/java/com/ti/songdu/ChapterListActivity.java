@@ -12,6 +12,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.time.LocalDate;
+import java.util.List;
 
 /**
  * v1.21.0 章即小书：一本书展开为章卡片列表（设计方案三之补）。
@@ -194,12 +195,24 @@ public class ChapterListActivity extends Activity {
         }
         if (wholeStats != null) {
             int n = book.chapters.size();
-            wholeStats.setText("今日 " + BookCountFormat.wholeBookToday(sumToday, n) + " 遍"
-                    + " · 昨日 " + BookCountFormat.wholeBook(stats.bookTotalOn(bookId, today.minusDays(1)), n) + " 遍"
-                    + " · 本周 " + BookCountFormat.wholeBook(stats.bookSumBetween(bookId, Store.thisMonday(), today), n) + " 遍"
-                    + " · 上周 " + BookCountFormat.wholeBook(stats.bookSumBetween(bookId, Store.lastMonday(), Store.lastSunday()), n) + " 遍"
-                    + " · 本月 " + BookCountFormat.wholeBook(stats.bookSumBetween(bookId, Store.monthFirst(), today), n) + " 遍"
-                    + " · 总计 " + BookCountFormat.wholeBook(stats.bookTotal(bookId), n) + " 遍");
+            // v1.37.1：整本统计行与单曲卡同一规则——只显设置勾选的时段（经
+            // MainActivity.orderedCardStatKeys 唯一读取口，顺序/兜底/「今日」
+            // 在不在行内全部镜像单曲卡）；数值走分章账整本派生（ChapterStatLine
+            // 同一窗口派生＋BookCountFormat 整本折算），与首页组头统计行同式。
+            ChapterStatLine.Counts bookCounts = new ChapterStatLine.Counts() {
+                @Override public int on(LocalDate d) { return stats.bookTotalOn(bookId, d); }
+                @Override public int total() { return stats.bookTotal(bookId); }
+            };
+            List<String> keys = MainActivity.orderedCardStatKeys(
+                    getSharedPreferences("reader_prefs", MODE_PRIVATE));
+            StringBuilder sb = new StringBuilder();
+            for (String k : keys) {
+                if (sb.length() > 0) sb.append(" · ");
+                sb.append(MainActivity.cardStatLabel(k)).append(' ')
+                        .append(BookCountFormat.wholeBook(ChapterStatLine.count(k, bookCounts, today), n))
+                        .append(" 遍");
+            }
+            wholeStats.setText(sb.toString());
         }
         Track wholeTrack = trackForChapter(0);
         double scale = wholeTrack != null ? ContentRepo.scaleFor(wholeTrack, book) : 1.0;

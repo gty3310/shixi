@@ -19,6 +19,7 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
+            android:maxLines="1"
             android:text="弦歌"
             android:textColor="@color/ink"
             android:textSize="26sp"
@@ -27,49 +28,53 @@
         <Button
             android:id="@+id/btnAdd"
             android:layout_width="wrap_content"
-            android:layout_height="40dp"
+            android:layout_height="36dp"
             android:layout_marginRight="8dp"
             android:background="@drawable/pill_ink"
-            android:paddingLeft="16dp"
-            android:paddingRight="16dp"
+            android:minWidth="0dp"
+            android:paddingLeft="11dp"
+            android:paddingRight="11dp"
             android:text="添加书籍"
             android:textColor="#FFFFFF"
-            android:textSize="14sp" />
+            android:textSize="12.5sp" />
 
         <Button
             android:id="@+id/btnHelp"
             android:layout_width="wrap_content"
-            android:layout_height="40dp"
+            android:layout_height="36dp"
             android:layout_marginRight="8dp"
             android:background="@drawable/pill_outline"
-            android:paddingLeft="14dp"
-            android:paddingRight="14dp"
+            android:minWidth="0dp"
+            android:paddingLeft="11dp"
+            android:paddingRight="11dp"
             android:text="帮助"
             android:textColor="@color/ink"
-            android:textSize="14sp" />
+            android:textSize="12.5sp" />
 
         <Button
             android:id="@+id/btnSettings"
             android:layout_width="wrap_content"
-            android:layout_height="40dp"
+            android:layout_height="36dp"
             android:layout_marginRight="8dp"
             android:background="@drawable/pill_outline"
-            android:paddingLeft="14dp"
-            android:paddingRight="14dp"
+            android:minWidth="0dp"
+            android:paddingLeft="11dp"
+            android:paddingRight="11dp"
             android:text="设置"
             android:textColor="@color/ink"
-            android:textSize="14sp" />
+            android:textSize="12.5sp" />
 
         <Button
             android:id="@+id/btnCopy"
             android:layout_width="wrap_content"
-            android:layout_height="40dp"
+            android:layout_height="36dp"
             android:background="@drawable/pill_outline"
-            android:paddingLeft="14dp"
-            android:paddingRight="14dp"
+            android:minWidth="0dp"
+            android:paddingLeft="11dp"
+            android:paddingRight="11dp"
             android:text="复制群消息"
             android:textColor="@color/ink"
-            android:textSize="14sp" />
+            android:textSize="12.5sp" />
     </LinearLayout>
 
     <FrameLayout
