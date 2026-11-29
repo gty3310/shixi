@@ -23,7 +23,7 @@
 
 ### 验收
 - 桌面 harness 全量：check_single_writer 绿灯（新基线）；PassHarness 33/33；NoteCueHarness 49/49；NoteCueSliceHarness 108/108；SpeedControlHarness 34/34（已更新 5.0 口径并补边界用例）；SpeedHarness 14/14；PlanHarness 43/43；CompletionHarness 13/13；BookCountHarness 11/11；ChapterEditHarness 36/36；NotesHarness 6/6；HandleHarness 8/8；UpdateHarness 62/62；reader_note（node）20/20；新 V1370Harness 24/24（MarkRange 吸附/覆盖、stepAll 整本步进下限、LastPosition 编解码往返与坏串）。recite 的 JudgeHarness 需外部 TSV 数据文件（仓内无夹具）未跑，与本版改动无关
-- 构建与包身份：`bash build-manual.sh` 全量通过，aapt badging 实测 versionCode 61 / versionName 1.37.0；本机正式环境构建 APK size 43054239、md5 64b919ab334aace4f5ab7de3cbd02583（发布与通道回读由主助理复核放行后另行回填）
+- 构建与包身份：`bash build-manual.sh` 全量通过，aapt badging 实测 versionCode 61 / versionName 1.37.0；本机正式环境构建 APK size 43054239、md5 b2b93bb014397ffc6a1ccf70caf968cc（HEAD 源码重构建实测；发布与通道回读由主助理复核放行后另行回填）
 - 真机未验（如实）：多句选区手感与系统选区菜单共存、复制纯净度、5.0× 滑杆手感、冷启动恢复滚动落点、步进器点按手感、章末弹框时机与 1.5 秒时长、念注/跟读时两处播放钮不翻态——均待用户装机验收。本机无 KVM、安卓模拟器起不来，本版为功能版（非修 bug 版）按规矩以代码复核＋harness＋构建校验交付
 
 ## [1.36.0] - 2026-11-28
