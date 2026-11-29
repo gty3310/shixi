@@ -5,7 +5,7 @@
 
 ## [1.37.0] - 2026-11-29
 
-发布提交：待主助理复核后填（本版七件由用户 2026-11-28/29 逐条提出并定稿版式，任务清单见 `docs/v1370/TASKLIST.md`）
+发布提交：73034c7 · 对比：https://github.com/gty3310/shixi/compare/v1.36.0...v1.37.0 · 标签 v1.37.0（本版七件由用户 2026-11-28/29 逐条提出并定稿版式，任务清单见 `docs/v1370/TASKLIST.md`）
 
 ### 新增
 - 阅读页多句连选标色：长按拖选可一次选多句，选区按整句吸附（拖到的首尾句整句纳入），点颜色后范围内每一句一起上该色；新选区颜色覆盖与之重叠的旧标记（被覆盖到的句子整句改色）。笔记仍按原口径挂选区首句，单句内选区与点句标色行为不变。实现：reader.html 监听系统选区回溯句界上报，ReaderActivity 范围面板逐句写入既有 per-sentence 标记存储，纯逻辑 `MarkRange` 定吸附/覆盖口径
@@ -23,7 +23,8 @@
 
 ### 验收
 - 桌面 harness 全量：check_single_writer 绿灯（新基线）；PassHarness 33/33；NoteCueHarness 49/49；NoteCueSliceHarness 108/108；SpeedControlHarness 34/34（已更新 5.0 口径并补边界用例）；SpeedHarness 14/14；PlanHarness 43/43；CompletionHarness 13/13；BookCountHarness 11/11；ChapterEditHarness 36/36；NotesHarness 6/6；HandleHarness 8/8；UpdateHarness 62/62；reader_note（node）20/20；新 V1370Harness 24/24（MarkRange 吸附/覆盖、stepAll 整本步进下限、LastPosition 编解码往返与坏串）。recite 的 JudgeHarness 需外部 TSV 数据文件（仓内无夹具）未跑，与本版改动无关
-- 构建与包身份：`bash build-manual.sh` 全量通过，aapt badging 实测 versionCode 61 / versionName 1.37.0；本机正式环境构建 APK size 43054239、md5 b2b93bb014397ffc6a1ccf70caf968cc（HEAD 源码重构建实测；发布与通道回读由主助理复核放行后另行回填）
+- 构建与包身份：发布前在本机正式环境重跑 `tools/check_single_writer.sh` 绿灯、`bash build-manual.sh` 全量通过，aapt badging 实测 versionCode 61 / versionName 1.37.0；出货 APK size 43054239、md5 ad4355e6ec6a44feb161e58289184a8f、sha256 e77395ea87351cad8d1bca70800068d5377a02fb00e65d52921f048fe2931136（构建非确定性，与开发阶段 HEAD 重构建的 md5 不同、size 不变）
+- 通道回读：GitHub 已推送 main（73034c7）与 tag v1.37.0、Release（「弦歌 v1.37.0」）已建，整件下载回读 APK md5/sha256 与本地逐字一致、update.json 逐字节相同（1,941 B）；Drive「安装文件」弦歌-v1370.apk（file/d/1dyVilBWMulKYS0JtCJ7XMn1jBZbr85e5）回读 size/md5 一致，v1.36.0 已移回收站（夹内只留最新版）；Gitee 发行仓 Release（id 1381790）已建、update.json 已传（1,941 B，附件清单 size 级一致，私有仓直链内容回读 403 系既有现象），但 **APK 附件两次上传均在发送后等响应时被服务端断开**（RemoteDisconnected，分别约 5.4 分钟、约 4.7 分钟；其后复查附件清单只有 update.json），附件未落盘、该通道未完成——App 更新走 GitHub 兜底不受影响，Gitee 附件（本版及 v1.33.0/v1.34.0/v1.36.0 三版）待换时段补传
 - 真机未验（如实）：多句选区手感与系统选区菜单共存、复制纯净度、5.0× 滑杆手感、冷启动恢复滚动落点、步进器点按手感、章末弹框时机与 1.5 秒时长、念注/跟读时两处播放钮不翻态——均待用户装机验收。本机无 KVM、安卓模拟器起不来，本版为功能版（非修 bug 版）按规矩以代码复核＋harness＋构建校验交付
 
 ## [1.36.0] - 2026-11-28
