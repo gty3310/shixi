@@ -14,12 +14,13 @@ public final class SpeedControl {
     public static final float[] PRESETS = {0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f};
     public static final String[] PRESET_LABELS = {"0.75×", "1.0×", "1.25×", "1.5×", "2.0×", "3.0×"};
 
-    /** 自定义滑杆范围与步进（用户 2026-11-26 冻结：0.5–3.0×、步进 0.05） */
+    /** 自定义滑杆范围与步进（2026-11-26 冻结 0.5 起、步进 0.05；上限 v1.37.0
+     *  由 3.0 放开到 5.0——用户听熟后要更快，预设档仍最高 3.0，3.0 以上走自定义） */
     public static final float MIN = 0.5f;
-    public static final float MAX = 3.0f;
+    public static final float MAX = 5.0f;
     public static final float STEP = 0.05f;
-    /** 滑杆格数：(3.0−0.5)/0.05＝50 */
-    public static final int SLIDER_STEPS = 50;
+    /** 滑杆格数：(5.0−0.5)/0.05＝90（由范围推导，不再手写死数） */
+    public static final int SLIDER_STEPS = Math.round((MAX - MIN) / STEP);
 
     private SpeedControl() {
     }

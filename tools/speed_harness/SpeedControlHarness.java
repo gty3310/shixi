@@ -38,7 +38,9 @@ public class SpeedControlHarness {
         check("quantize 1.33→1.35", eq(SpeedControl.quantize(1.33f), 1.35f));
         check("quantize 1.35→1.35", eq(SpeedControl.quantize(1.35f), 1.35f));
         check("quantize 下限夹 0.5", eq(SpeedControl.quantize(0.4f), 0.5f));
-        check("quantize 上限夹 3.0", eq(SpeedControl.quantize(3.2f), 3.0f));
+        check("quantize 3.2 不再夹（v1.37 上限 5.0）", eq(SpeedControl.quantize(3.2f), 3.2f));
+        check("quantize 上限夹 5.0", eq(SpeedControl.quantize(5.4f), 5.0f));
+        check("quantize 4.97→4.95", eq(SpeedControl.quantize(4.97f), 4.95f));
 
         // 微吸附：半步内吸到整档、半步外不动
         check("snap 1.48→1.5", eq(SpeedControl.snap(1.48f), 1.5f));
@@ -56,17 +58,19 @@ public class SpeedControlHarness {
             if (!eq(v - prev, 0.05f)) mono = false;
             prev = v;
         }
-        check("进度 0..50 单调步长 0.05、末值 3.0", mono && eq(prev, 3.0f));
+        check("进度 0..90 单调步长 0.05、末值 5.0", mono && eq(prev, 5.0f));
+        check("SLIDER_STEPS=90 由范围推导", SpeedControl.SLIDER_STEPS == 90);
         check("toProgress(1.35)=17", SpeedControl.toProgress(1.35f) == 17);
         check("toProgress(0.5)=0", SpeedControl.toProgress(0.5f) == 0);
-        check("toProgress(3.0)=50", SpeedControl.toProgress(3.0f) == 50);
+        check("toProgress(3.0)=50（旧值兼容）", SpeedControl.toProgress(3.0f) == 50);
+        check("toProgress(5.0)=90", SpeedControl.toProgress(5.0f) == 90);
         boolean roundTrip = true;
         for (int p = 0; p <= SpeedControl.SLIDER_STEPS; p++) {
             if (SpeedControl.toProgress(SpeedControl.fromProgress(p)) != p) roundTrip = false;
         }
         check("进度↔速度全程往返一致", roundTrip);
         check("fromProgress 越界夹紧", eq(SpeedControl.fromProgress(-3), 0.5f)
-                && eq(SpeedControl.fromProgress(99), 3.0f));
+                && eq(SpeedControl.fromProgress(999), 5.0f));
 
         // 显示格式：去尾零、至少一位小数
         check("format 1.35", "1.35×".equals(SpeedControl.format(1.35f)));
@@ -74,6 +78,8 @@ public class SpeedControlHarness {
         check("format 2.0", "2.0×".equals(SpeedControl.format(2.0f)));
         check("format 0.75", "0.75×".equals(SpeedControl.format(0.75f)));
         check("format 3.0", "3.0×".equals(SpeedControl.format(3.0f)));
+        check("format 5.0", "5.0×".equals(SpeedControl.format(5.0f)));
+        check("4.0 非预设（走自定义）", !SpeedControl.isPresetValue(4.0f));
         check("format 1.10→1.1", "1.1×".equals(SpeedControl.format(1.10f)));
         check("labelOf 预设 1.25", "1.25×".equals(SpeedControl.labelOf(1.25f)));
         check("labelOf 自定义 1.35", "1.35×".equals(SpeedControl.labelOf(1.35f)));
