@@ -357,6 +357,16 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
                 }
             }
         }
+        if (jumpFlat < 0) {
+            // v1.37.0 恢复上次位置：无显式跳句时，若上次停的就是本曲，
+            // 定位到上次那一句（待播定位、不自动出声——播放与否仍归用户/服务）
+            LastPosition.Data lp = LastPosition.load(this);
+            if (lp != null && track.id.equals(lp.trackId)
+                    && lp.flat >= 0 && lp.flat < book.flat.size()) {
+                jumpFlat = lp.flat;
+                curSentence = lp.flat;
+            }
+        }
         refreshReciteButton();
         btnRNotes.setOnClickListener(v -> {
             if (notesOn) {
@@ -1060,7 +1070,13 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
     private void pollOnce() {
         PlayerService svc = PlayerService.instance;
         boolean mine = svc != null && svc.current != null && svc.current.id.equals(track.id);
-        String toggleLabel = (mine && svc.playing) ? "❚❚" : "▶";
+        // v1.37.0 推进门：本页在前台且显示的就是当前曲才武装；pending 出现即弹框
+        if (svc != null) {
+            svc.chapterGateArmed = mine && !isFinishing();
+            checkChapterAdvancePopup(svc, mine);
+        }
+        // v1.37.0：读会话级状态——念注/跟读停顿期间正文播放器虽停，会话仍在播，钮不翻态
+        String toggleLabel = (mine && svc.isSessionPlaying()) ? "❚❚" : "▶";
         if (!toggleLabel.equals(lastToggleLabel)) {
             lastToggleLabel = toggleLabel;
             btnRToggle.setText(toggleLabel);
@@ -1158,6 +1174,11 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
         if (flatIdx != curSentence) {
             curSentence = flatIdx;
             sentChanged = true;
+            // v1.37.0 上次位置：当前句变化即落盘（书/篇/句全量口径）
+            if (flatIdx >= 0 && book != null) {
+                LastPosition.updateReader(this, track.id, book.bookId,
+                        chapterIndexOfFlat(flatIdx), flatIdx);
+            }
             // v1.19.0：普通播放滚不滚只看跟随状态机；跟读模式沿用旧闩锁口径
             boolean scroll = fOn ? !followPaused : followGate.isFollowing();
             web.evaluateJavascript("setCur(" + flatIdx + "," + scroll + ")", null);
@@ -1379,7 +1400,7 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
         PlayerService svc = PlayerService.instance;
         if (svc != null) {
             if (svc.followEnabled) svc.setFollowEnabled(false);
-            if (svc.playing) svc.pause();
+            if (svc.isSessionPlaying()) svc.pause();
         }
         // 识读接管高亮期间「跟随」钮不掺和（轮询在识读中不刷新它的显隐）
         followBtnShown = false;
@@ -1460,6 +1481,125 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
             acc += ch.sentences.size();
         }
         return "";
+    }
+
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    /** flat → 篇序（0 起）；找不到返回 -1 */
+    private int chapterIndexOfFlat(int flat) {
+        if (book == null) return -1;
+        int acc = 0;
+        for (int i = 0; i < book.chapters.size(); i++) {
+            acc += book.chapters.get(i).sentences.size();
+            if (flat < acc) return i;
+        }
+        return -1;
+    }
+
+    // ===== v1.37.0 章末弹框（推进门的用户裁决口）=====
+    private PopupWindow advancePopup;
+    private final Runnable advanceAutoConfirm = new Runnable() {
+        @Override
+        public void run() {
+            PlayerService svc = PlayerService.instance;
+            if (svc == null || svc.pendingAdvanceKind == PlayerService.ADV_NONE) {
+                dismissAdvancePopup();
+                return;
+            }
+            String targetId = svc.pendingAdvanceTargetTrackId;
+            svc.confirmChapterAdvance();
+            dismissAdvancePopup();
+            // 跨篇：阅读页跟着换到下一篇（篇内跨章由轮询 setCur 自然跟随）
+            if (targetId != null && !targetId.equals(track.id)) {
+                Track nt = store.findTrack(targetId);
+                if (nt != null) {
+                    startActivity(new Intent(ReaderActivity.this, ReaderActivity.class)
+                            .putExtra(ReaderActivity.EXTRA_TRACK_ID, nt.id));
+                    finish();
+                }
+            }
+        }
+    };
+
+    private void checkChapterAdvancePopup(PlayerService svc, boolean mine) {
+        boolean pendingMine = mine && svc.pendingAdvanceKind != PlayerService.ADV_NONE
+                && track.id.equals(svc.pendingAdvanceFromTrackId);
+        if (!pendingMine) {
+            if (advancePopup != null && advancePopup.isShowing()
+                    && svc.pendingAdvanceKind == PlayerService.ADV_NONE) {
+                dismissAdvancePopup();
+            }
+            return;
+        }
+        if (advancePopup != null && advancePopup.isShowing()) return;
+        showAdvancePopup();
+    }
+
+    private void showAdvancePopup() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(18), dp(14), dp(18), dp(14));
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setColor(getColor(R.color.paper));
+        bg.setCornerRadius(dp(12));
+        bg.setStroke(dp(1), getColor(R.color.border));
+        box.setBackground(bg);
+        TextView msg = new TextView(this);
+        msg.setText("本章阅读完毕，正在跳转下一章");
+        msg.setTextSize(15);
+        msg.setTextColor(getColor(R.color.ink));
+        box.addView(msg);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.topMargin = dp(10);
+        row.setLayoutParams(rlp);
+        TextView btnReread = advancePopupBtn("重读本章");
+        btnReread.setOnClickListener(v -> {
+            handler.removeCallbacks(advanceAutoConfirm);
+            if (PlayerService.instance != null) PlayerService.instance.rereadChapter();
+            dismissAdvancePopup();
+        });
+        row.addView(btnReread);
+        TextView btnHold = advancePopupBtn("暂停于此");
+        btnHold.setOnClickListener(v -> {
+            handler.removeCallbacks(advanceAutoConfirm);
+            if (PlayerService.instance != null) PlayerService.instance.holdChapterAdvance();
+            dismissAdvancePopup();
+        });
+        row.addView(btnHold);
+        box.addView(row);
+        advancePopup = new PopupWindow(box, ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        advancePopup.setOutsideTouchable(false);
+        advancePopup.showAtLocation(web, android.view.Gravity.BOTTOM
+                | android.view.Gravity.CENTER_HORIZONTAL, 0, dp(96));
+        // 约 1.5 秒不点＝自动确认跳转
+        handler.removeCallbacks(advanceAutoConfirm);
+        handler.postDelayed(advanceAutoConfirm, 1500);
+    }
+
+    private TextView advancePopupBtn(String text) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextSize(14);
+        tv.setTextColor(getColor(R.color.accent));
+        tv.setBackgroundResource(R.drawable.pill_outline);
+        tv.setPadding(dp(14), dp(7), dp(14), dp(7));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.rightMargin = dp(10);
+        tv.setLayoutParams(lp);
+        return tv;
+    }
+
+    private void dismissAdvancePopup() {
+        handler.removeCallbacks(advanceAutoConfirm);
+        if (advancePopup != null && advancePopup.isShowing()) advancePopup.dismiss();
+        advancePopup = null;
     }
 
     private NotesStore.Item panelItem() {
@@ -1787,6 +1927,13 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
     @Override
     protected void onPause() {
         handler.removeCallbacks(poll);
+        // v1.37.0：退出/切走时落盘上次位置并撤下推进门武装与弹框
+        if (curSentence >= 0 && book != null) {
+            LastPosition.updateReader(this, track.id, book.bookId,
+                    chapterIndexOfFlat(curSentence), curSentence);
+        }
+        if (PlayerService.instance != null) PlayerService.instance.chapterGateArmed = false;
+        dismissAdvancePopup();
         // v1.33.0 切篇/锁屏回来倍速滑杆一律收起、面板藏回（状态表 5）
         if (speedPanel != null) speedPanel.collapse();
         if (speedPanelWrap != null) speedPanelWrap.setVisibility(View.GONE);

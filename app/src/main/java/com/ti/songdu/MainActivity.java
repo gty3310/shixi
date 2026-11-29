@@ -336,6 +336,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         }
 
         showPage(0);
+        restoreLastPositionScroll(); // v1.37.0 冷启动回到上次的书与篇
         // 上次听到章尾时进程被杀掉的那一遍，先补进账再画列表，打开就能看见
         PassCounter.get(this).settleSavedSession();
         refreshAll();
@@ -1452,7 +1453,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         boolean isCurrent = PlayerService.instance != null
                 && PlayerService.instance.current != null
                 && PlayerService.instance.current.id.equals(ct.id);
-        boolean isPlaying = isCurrent && PlayerService.instance.playing;
+        boolean isPlaying = isCurrent && PlayerService.instance.isSessionPlaying(); // v1.37.0 会话态
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -1844,7 +1845,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         boolean isCurrent = PlayerService.instance != null
                 && PlayerService.instance.current != null
                 && PlayerService.instance.current.id.equals(t.id);
-        boolean isPlaying = isCurrent && PlayerService.instance.playing;
+        boolean isPlaying = isCurrent && PlayerService.instance.isSessionPlaying(); // v1.37.0 会话态
         View root = card.findViewById(R.id.cardRoot);
         if (isCurrent) {
             root.setBackgroundResource(R.drawable.card_bg_playing);
@@ -2759,6 +2760,31 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         t.setBackground(g);
     }
 
+    /** v1.37.0 冷启动恢复：展开上次所在书组、滚到上次那一篇/曲（只定位、不出声） */
+    private void restoreLastPositionScroll() {
+        LastPosition.Data d = LastPosition.load(this);
+        if (d == null || listContainer == null) return;
+        Track target = null;
+        for (Track t : store.tracks) {
+            if (t.id.equals(d.trackId)) { target = t; break; }
+        }
+        if (target == null) return;
+        if (target.group != null && !target.group.isEmpty()
+                && !expandedGroups.contains(target.group)) {
+            expandedGroups.add(target.group);
+            getSharedPreferences("ui_prefs", MODE_PRIVATE).edit()
+                    .putStringSet("expandedGroups", new HashSet<>(expandedGroups)).apply();
+            buildTrackList();
+        }
+        final String tid = d.trackId;
+        ScrollView sv = findViewById(R.id.listScroll);
+        if (sv == null) return;
+        sv.post(() -> {
+            View row = listContainer.findViewWithTag(tid);
+            if (row != null) sv.scrollTo(0, Math.max(0, row.getTop() - dp(8)));
+        });
+    }
+
     private void postShowReviewWeak() {
         // onCreate 时机 showPage 依赖的视图尚未全绑定完，延到首帧后落页
         if (pageReviewWrap != null) pageReviewWrap.post(() -> showPage(1));
@@ -2888,11 +2914,13 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         } else if (svc.followEnabled && svc.followPhase == PlayerService.FOLLOW_PLAYING) {
             nowTitle.setText("跟读已暂停 · " + cur.title);
         } else {
-            nowTitle.setText((svc.playing
+            // v1.37.0：标题与钮都读会话态——念注期间正文播放器停着，会话没停，
+            // 不许显示「已暂停」、钮不许翻 ▶（跟读 gap 有上方专属分支，不走这里）
+            nowTitle.setText((svc.isSessionPlaying()
                     ? (loopOn ? "正在循环播放 · " : "正在播放 · ")
                     : "已暂停 · ") + cur.title);
         }
-        btnBarToggle.setText(svc.playing ? "❚❚" : "▶");
+        btnBarToggle.setText(svc.isSessionPlaying() ? "❚❚" : "▶");
         // v1.17.0：总时长/进度按当前声音口径（AI 音轨时长与原声不同）
         long effDur = svc.effDurationMs();
         nowDur.setText(Store.fmtTimeAt(effDur, store.speed));

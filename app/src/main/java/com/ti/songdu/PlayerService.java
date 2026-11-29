@@ -316,6 +316,104 @@ public class PlayerService extends Service {
         }
     }
 
+    // ===== v1.37.0 章界推进门（阅读页自动跟随翻章）=====
+    // 阅读页在前台且正显示当前曲时置 chapterGateArmed。跨章/跨篇去向在真正
+    // 执行前先经本门：暂停在章尾、存 pendingAdvance，阅读页弹框让用户选
+    // （重读本章/暂停于此），约 1.5 秒无操作由阅读页调 confirm 续行。
+    // 记账一律在进门之前已完成（各调用点原有口径），本门只押后去向、不碰账。
+    // 单章循环回绕、章级播放停章、跨书接播不经本门（不是「下一章」语义）。
+    public static final int ADV_NONE = 0;
+    /** 同一曲内跨章（大学/中庸）：确认＝seek 到下一章首续播 */
+    public static final int ADV_WITHIN_NEXT_CHAPTER = 1;
+    /** 跨曲接下一篇（论语）：确认＝playTrack 目标曲 */
+    public static final int ADV_NEXT_TRACK = 2;
+    /** 整书循环书末回绕首篇：确认＝playTrack 首曲 */
+    public static final int ADV_FIRST_TRACK = 3;
+    public boolean chapterGateArmed = false;
+    public int pendingAdvanceKind = ADV_NONE;
+    public String pendingAdvanceFromTrackId = null;
+    public String pendingAdvanceTargetTrackId = null;
+    public int pendingAdvanceChapterLocal = -1;
+    private Track pendingAdvanceTarget = null;
+
+    /** 去向进门：存 pending 并暂停在章尾/曲尾。门未武装或已有 pending 时返回 false（调用方照旧直行）。 */
+    private boolean gateAdvance(int kind, Track target, int chapterLocal) {
+        if (!chapterGateArmed || pendingAdvanceKind != ADV_NONE || current == null) return false;
+        pendingAdvanceKind = kind;
+        pendingAdvanceFromTrackId = current.id;
+        pendingAdvanceTarget = target;
+        pendingAdvanceTargetTrackId = target != null ? target.id : null;
+        pendingAdvanceChapterLocal = chapterLocal;
+        if (mp != null && prepared) {
+            try { mp.pause(); } catch (Exception ignored) {
+            }
+        }
+        playing = false;
+        saveCurrentPosition();
+        updateNotification();
+        notifyState();
+        return true;
+    }
+
+    private void clearPendingAdvance() {
+        pendingAdvanceKind = ADV_NONE;
+        pendingAdvanceFromTrackId = null;
+        pendingAdvanceTargetTrackId = null;
+        pendingAdvanceTarget = null;
+        pendingAdvanceChapterLocal = -1;
+    }
+
+    /** 弹框超时/确认：执行存下的去向 */
+    public void confirmChapterAdvance() {
+        int kind = pendingAdvanceKind;
+        Track target = pendingAdvanceTarget;
+        int local = pendingAdvanceChapterLocal;
+        clearPendingAdvance();
+        if (kind == ADV_WITHIN_NEXT_CHAPTER) {
+            if (mp != null && prepared && local >= 0 && local + 1 < chStarts.length) {
+                long start = chStarts[local + 1];
+                try { mp.seekTo((int) start, MediaPlayer.SEEK_CLOSEST_SYNC); } catch (Exception ignored) {
+                }
+                if (current != null) current.positionMs = start;
+                resyncNoteCues(start);
+                resumeMainAfterNote(); // 复用「取焦点＋定速＋start」起播原语
+            }
+        } else if ((kind == ADV_NEXT_TRACK || kind == ADV_FIRST_TRACK) && target != null) {
+            playTrack(target);
+        }
+        updateNotification();
+        notifyState();
+    }
+
+    /** 「重读本章」：篇内回本章首续播；整曲已播完的回整曲开头重播本篇 */
+    public void rereadChapter() {
+        int kind = pendingAdvanceKind;
+        int local = pendingAdvanceChapterLocal;
+        clearPendingAdvance();
+        if (kind == ADV_WITHIN_NEXT_CHAPTER && mp != null && prepared
+                && local >= 0 && local < chStarts.length) {
+            long start = chStarts[local];
+            try { mp.seekTo((int) start, MediaPlayer.SEEK_CLOSEST_SYNC); } catch (Exception ignored) {
+            }
+            if (current != null) current.positionMs = start;
+            passMonitor.rewindTo(local, start); // 与回绕同口径：明确的下一遍
+            persistPass();
+            resyncNoteCues(start);
+            resumeMainAfterNote();
+        } else {
+            replayFromStart();
+        }
+        updateNotification();
+        notifyState();
+    }
+
+    /** 「暂停于此」：清门、保持暂停（位置已停在章尾/曲尾） */
+    public void holdChapterAdvance() {
+        clearPendingAdvance();
+        updateNotification();
+        notifyState();
+    }
+
     /**
      * 章监测一拍（250ms）。记不记只问 PassMonitor；这里只在「已经记上」之后
      * 决定回绕还是停。跟读也喂位置（否则跟读听完的章不会进分章账），
@@ -361,6 +459,18 @@ public class PlayerService extends Service {
             markBoundaryHandled();
             if (deferChapterForNote(localIdx, false, pos)) return;
             wrapToChapterStart(localIdx);
+        }
+        if (!chapterPlayback && act == CompletionPolicy.ChapterAction.CONTINUE
+                && chapterGateArmed && pendingAdvanceKind == ADV_NONE
+                && localIdx >= 0 && localIdx < chEnds.length - 1) {
+            // v1.37.0 普通续播跨章（非末章）：账已在上方记完。先问念注——
+            // 有注到点则先念注（注后正文续进下一章、本门让行这一次）；
+            // 无注则停回章尾、进推进门等阅读页弹框裁决。
+            if (deferChapterForNote(localIdx, false, pos)) return;
+            try { mp.seekTo((int) chEnds[localIdx], MediaPlayer.SEEK_CLOSEST_SYNC); } catch (Exception ignored) {
+            }
+            if (current != null) current.positionMs = chEnds[localIdx];
+            gateAdvance(ADV_WITHIN_NEXT_CHAPTER, null, localIdx);
         }
     }
 
@@ -1067,11 +1177,15 @@ public class PlayerService extends Service {
             Track nextInBook = nextTrackInBook();
             switch (CompletionPolicy.loopTarget(loopScopeChapter, nextInBook != null, currentBookMultiTrack())) {
                 case NEXT_IN_BOOK:
-                    playTrack(nextInBook);
+                    // v1.37.0：跟读跨篇同样过推进门（跟读状态已在上方复位，
+                    // 确认后 playTrack 会在新篇重建跟读）
+                    if (!gateAdvance(ADV_NEXT_TRACK, nextInBook, -1)) playTrack(nextInBook);
                     break;
                 case FIRST_OF_BOOK: {
                     Track first = firstTrackOfBook();
-                    if (first != null) playTrack(first);
+                    if (first != null) {
+                        if (!gateAdvance(ADV_FIRST_TRACK, first, -1)) playTrack(first);
+                    }
                     else replayFromStart();
                     break;
                 }
@@ -1080,10 +1194,17 @@ public class PlayerService extends Service {
                     break;
             }
         } else {
-            switch (CompletionPolicy.decide(loopEnabled, nextPlayableTrack() != null)) {
-                case ADVANCE:
-                    advanceToNextTrack();
+            Track nextPlayable = nextPlayableTrack();
+            switch (CompletionPolicy.decide(loopEnabled, nextPlayable != null)) {
+                case ADVANCE: {
+                    Track nib = nextTrackInBook();
+                    if (nib != null && nib.id.equals(nextPlayable.id)) {
+                        if (!gateAdvance(ADV_NEXT_TRACK, nib, -1)) advanceToNextTrack();
+                    } else {
+                        advanceToNextTrack();
+                    }
                     break;
+                }
                 case STOP:
                     playing = false;
                     break;
@@ -1762,7 +1883,7 @@ public class PlayerService extends Service {
                 | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_STOP
                 | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS
                 | PlaybackState.ACTION_SEEK_TO;
-        int state = playing ? PlaybackState.STATE_PLAYING
+        int state = isSessionPlaying() ? PlaybackState.STATE_PLAYING
                 : (current != null ? PlaybackState.STATE_PAUSED : PlaybackState.STATE_STOPPED);
         session.setPlaybackState(new PlaybackState.Builder()
                 .setActions(actions)
@@ -1929,11 +2050,14 @@ public class PlayerService extends Service {
             Track nextInBook = nextTrackInBook();
             switch (CompletionPolicy.loopTarget(loopScopeChapter, nextInBook != null, currentBookMultiTrack())) {
                 case NEXT_IN_BOOK:
-                    playTrack(nextInBook);
+                    // v1.37.0：跨篇先过推进门（阅读页开着时弹框裁决）
+                    if (!gateAdvance(ADV_NEXT_TRACK, nextInBook, -1)) playTrack(nextInBook);
                     break;
                 case FIRST_OF_BOOK: {
                     Track first = firstTrackOfBook();
-                    if (first != null) playTrack(first);
+                    if (first != null) {
+                        if (!gateAdvance(ADV_FIRST_TRACK, first, -1)) playTrack(first);
+                    }
                     else replayFromStart();
                     break;
                 }
@@ -1942,10 +2066,19 @@ public class PlayerService extends Service {
                     break;
             }
         } else {
-            switch (CompletionPolicy.decide(loopEnabled, nextPlayableTrack() != null)) {
-                case ADVANCE:
-                    advanceToNextTrack();
+            Track nextPlayable = nextPlayableTrack();
+            switch (CompletionPolicy.decide(loopEnabled, nextPlayable != null)) {
+                case ADVANCE: {
+                    // v1.37.0：接播目标就在本书内（论语下一篇）才算「下一章」过门；
+                    // 跨书接播照旧直行（阅读页是本书的页，不替别书弹框）
+                    Track nib = nextTrackInBook();
+                    if (nib != null && nib.id.equals(nextPlayable.id)) {
+                        if (!gateAdvance(ADV_NEXT_TRACK, nib, -1)) advanceToNextTrack();
+                    } else {
+                        advanceToNextTrack();
+                    }
                     break;
+                }
                 case STOP:
                     playing = false;
                     break;
@@ -2104,6 +2237,8 @@ public class PlayerService extends Service {
 
     public void playTrack(Track t) {
         if (t == null) return;
+        clearPendingAdvance(); // v1.37.0：手动切曲作废待裁决的推进门
+        LastPosition.touchTrack(this, t.id, t.positionMs); // v1.37.0 上次位置
         if (!cpSetupArmed) chapterPlayback = false; // v1.21.0：普通播放退出章级播放态
         replayRetryUsed = false; // v1.20.7：新装载起，播完重播的兜底次数重新计
         // v1.17.0 首播选声门：双声音书尚未选过 → 任何入口都先拉选声页，
@@ -2195,6 +2330,11 @@ public class PlayerService extends Service {
     }
 
     public void pause() {
+        if (pendingAdvanceKind != ADV_NONE) {
+            // v1.37.0：推进门待裁决时点暂停＝「暂停于此」
+            holdChapterAdvance();
+            return;
+        }
         if (noteState != NOTE_IDLE) {
             // 念注中点暂停＝中止本条注、不去自动跳下一首。已经记下的那一遍不撤回。
             cancelNoteCue();
@@ -2230,6 +2370,11 @@ public class PlayerService extends Service {
 
     public void resume() {
         if (current == null) return;
+        if (pendingAdvanceKind != ADV_NONE) {
+            // v1.37.0：推进门待裁决时点播放＝确认跳转
+            confirmChapterAdvance();
+            return;
+        }
         if (noteState == NOTE_SPEAKING) {
             // v1.31.0：念注中点播放＝跳过本条注，按触发时记下的去向续行
             concludeNote();
@@ -2262,12 +2407,28 @@ public class PlayerService extends Service {
         }
     }
 
+    /**
+     * v1.37.0 会话级播放状态（单一出处）：正文在播，或念注在途且触发时正文
+     * 在播，或跟读句间停顿中且未被用户暂停——对用户都是「正在播放」。
+     * UI（阅读页底栏、主页播放条/卡片、悬浮窗图标、MediaSession）一律读它，
+     * 不再直读 playing：playing 只表示正文播放器本身的态，念注/gap 期间它
+     * 为 false 是内部实现，不是用户眼里的暂停。焦点被抢的真暂停走
+     * pausePlayer（playing=false 且无念注/gap 在途），会话态自然为假、
+     * 照常翻暂停态，pausedByFocusLoss 口径不变。
+     */
+    public boolean isSessionPlaying() {
+        if (playing) return true;
+        if (noteState != NOTE_IDLE && noteWasPlaying) return true;
+        return followPhase == FOLLOW_GAP && !followGapPaused;
+    }
+
     public void toggle() {
-        if (playing) pause();
+        if (isSessionPlaying()) pause();
         else resume();
     }
 
     public void stopAll() {
+        clearPendingAdvance(); // v1.37.0
         commitPass(passMonitor.onLeave());
         cancelNoteCue(); // v1.31.0：停止时先把念注播放器摘掉，别留孤儿声音
         saveCurrentPosition();
@@ -2447,6 +2608,9 @@ public class PlayerService extends Service {
             try {
                 current.positionMs = mp.getCurrentPosition();
                 store.saveTracks();
+                // v1.37.0 上次位置：进度随暂停/切曲落盘（只更新曲目+进度，
+                // 书/篇/句由阅读页维护）
+                LastPosition.touchTrack(this, current.id, current.positionMs);
             } catch (Exception ignored) {
             }
         }

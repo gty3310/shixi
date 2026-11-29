@@ -773,7 +773,7 @@ public class OverlayController {
     private void onCardTextTap() {
         try {
             PlayerService svc = PlayerService.instance;
-            if (svc != null && svc.current != null && !svc.playing) svc.resume();
+            if (svc != null && svc.current != null && !svc.isSessionPlaying()) svc.resume(); // v1.37.0 会话态：念注/gap 中不算暂停，不误触 resume
         } catch (Exception ignored) {
         }
         openReaderPage();
@@ -857,7 +857,7 @@ public class OverlayController {
      *  prefs 后 ≤500ms 生效），状态没变不动 UI；CARD 态再刷新卡内容 */
     private void refreshIcon() {
         PlayerService svc = PlayerService.instance;
-        boolean playingNow = svc != null && svc.playing;
+        boolean playingNow = svc != null && svc.isSessionPlaying(); // v1.37.0 会话态
         if (playingNow != shownPlaying) {
             shownPlaying = playingNow;
             if (dockedView != null) dockedView.setPlaying(playingNow);
