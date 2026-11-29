@@ -42,6 +42,17 @@ public class ChapterListActivity extends Activity {
         wholeCount = findViewById(R.id.chWholeCount);
         findViewById(R.id.chWholeMinus).setOnClickListener(v -> adjustWhole(-1));
         findViewById(R.id.chWholePlus).setOnClickListener(v -> adjustWhole(1));
+        scroll = findViewById(R.id.chScroll);
+        wholeStats = findViewById(R.id.chWholeStats);
+        findViewById(R.id.chWholeRead).setOnClickListener(v -> openWholeReader());
+        findViewById(R.id.chWholePlay).setOnClickListener(v -> playWhole());
+        TextView toggle = findViewById(R.id.chToggleList);
+        toggle.setOnClickListener(v -> {
+            listExpanded = !listExpanded;
+            if (scroll != null) scroll.setVisibility(listExpanded ? android.view.View.VISIBLE
+                    : android.view.View.GONE);
+            toggle.setText(listExpanded ? "收起篇目" : "展开篇目");
+        });
         findViewById(R.id.chBack).setOnClickListener(v -> finish());
         PlanBooks.BookInfo info = PlanBooks.infoOf(bookId);
         if (info != null) unitName = info.unitName;
@@ -85,6 +96,10 @@ public class ChapterListActivity extends Activity {
         loopScopeBtn.setText(isScopeChapter() ? "循环范围 单章" : "循环范围 整书");
     }
 
+    private android.widget.ScrollView scroll;
+    private TextView wholeStats;
+    private boolean listExpanded = true;
+
     private Track trackForChapter(int chapterIndex) {
         if ("lunyu".equals(bookId)) {
             String id = String.format(java.util.Locale.ROOT, "preset-lunyu-%02d", chapterIndex + 1);
@@ -95,15 +110,65 @@ public class ChapterListActivity extends Activity {
         return ts.isEmpty() ? null : ts.get(0);
     }
 
-    /** v1.26.0 整本增减：对每一章各增减 1 遍今日（逐章下限 0），随后整表刷新 */
+    /** v1.26.0 整本增减：对每一章各增减 1 遍今日（逐章下限 0），随后整表刷新。
+     *  v1.37.0：写入收口到 PassCounter 手动入口（红线：遍数写入只经 PassCounter）。 */
     private void adjustWhole(int delta) {
         if (book == null) return;
-        ChapterStatsStore stats = ChapterStatsStore.get(this);
-        LocalDate today = LocalDate.now();
-        for (int i = 0; i < book.chapters.size(); i++) {
-            stats.adjustChapterToday(bookId, i, today, delta);
-        }
+        PassCounter.get(this).manualStepWholeBook(bookId, book.chapters.size(), delta);
         buildList();
+    }
+
+    /** v1.37.0 整本阅读：进整本第一篇；若上次位置就在本书，阅读页会自行恢复到上次那一篇。 */
+    private void openWholeReader() {
+        if (book == null || book.chapters.isEmpty()) return;
+        String sentId = null;
+        for (ContentRepo.Sentence sn : book.chapters.get(0).sentences) {
+            sentId = sn.id;
+            break;
+        }
+        openReader(0, sentId);
+    }
+
+    /** v1.37.0 整本播放：顺序播整本——当前正播本书任一篇时切换暂停/继续，
+     *  否则从第一篇起播（单曲书从第一章章首播到书末）。 */
+    private void playWhole() {
+        if (book == null) return;
+        PlayerService svc = PlayerService.instance;
+        Track first = trackForChapter(0);
+        if (first == null) {
+            Toast.makeText(this, "这本书不在列表里", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (svc != null && svc.current != null) {
+            java.util.List<Track> ts = PlanBooks.tracksOfBook(store, bookId);
+            for (Track t : ts) {
+                if (t.id.equals(svc.current.id)) {
+                    startService(new android.content.Intent(this, PlayerService.class)
+                            .setAction(PlayerService.ACTION_TOGGLE));
+                    return;
+                }
+            }
+        }
+        if ("lunyu".equals(bookId)) {
+            startService(new android.content.Intent(this, PlayerService.class)
+                    .setAction(PlayerService.ACTION_PLAY_TRACK)
+                    .putExtra(PlayerService.EXTRA_TRACK_ID, first.id));
+        } else {
+            long start = -1, end = -1;
+            double scale = ContentRepo.scaleFor(first, book);
+            for (ContentRepo.Chapter ch : book.chapters) {
+                for (ContentRepo.Sentence sn : ch.sentences) {
+                    if (sn.noAudio || sn.startMs < 0) continue;
+                    if (start < 0) start = sn.startMs;
+                    if (sn.endMs > end) end = sn.endMs;
+                }
+            }
+            if (start < 0 || end <= start) {
+                Toast.makeText(this, "这本书还没有音频", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            playChapter(0, start, end, scale);
+        }
     }
 
     private void buildList() {
@@ -126,6 +191,15 @@ public class ChapterListActivity extends Activity {
         }
         if (wholeCount != null) {
             wholeCount.setText(BookCountFormat.wholeBookToday(sumToday, book.chapters.size()));
+        }
+        if (wholeStats != null) {
+            int n = book.chapters.size();
+            wholeStats.setText("今日 " + BookCountFormat.wholeBookToday(sumToday, n) + " 遍"
+                    + " · 昨日 " + BookCountFormat.wholeBook(stats.bookTotalOn(bookId, today.minusDays(1)), n) + " 遍"
+                    + " · 本周 " + BookCountFormat.wholeBook(stats.bookSumBetween(bookId, Store.thisMonday(), today), n) + " 遍"
+                    + " · 上周 " + BookCountFormat.wholeBook(stats.bookSumBetween(bookId, Store.lastMonday(), Store.lastSunday()), n) + " 遍"
+                    + " · 本月 " + BookCountFormat.wholeBook(stats.bookSumBetween(bookId, Store.monthFirst(), today), n) + " 遍"
+                    + " · 总计 " + BookCountFormat.wholeBook(stats.bookTotal(bookId), n) + " 遍");
         }
         Track wholeTrack = trackForChapter(0);
         double scale = wholeTrack != null ? ContentRepo.scaleFor(wholeTrack, book) : 1.0;
@@ -170,16 +244,54 @@ public class ChapterListActivity extends Activity {
             line1.addView(cnt);
             card.addView(line1);
 
-            TextView sub = new TextView(this);
+            // v1.37.0 篇行步进器：「今日 − N + 遍」字形无框，±1 走 PassCounter
+            // 手动入口；原「补记 +1 遍」与 pill −/＋ 即此步进器，合并删去。
             int todayCnt = stats.chapterToday(bookId, i, today);
+            LinearLayout stepRow = new LinearLayout(this);
+            stepRow.setOrientation(LinearLayout.HORIZONTAL);
+            stepRow.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams stlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            stlp.topMargin = dp(2);
+            stepRow.setLayoutParams(stlp);
+            TextView labT = new TextView(this);
+            labT.setText("今日");
+            labT.setTextSize(12.5f);
+            labT.setTextColor(getColor(R.color.muted));
+            stepRow.addView(labT);
+            TextView gMinus = stepGlyph("−");
+            gMinus.setOnClickListener(v -> {
+                PassCounter.get(this).manualAdjustChapterToday(bookId, idx, -1);
+                buildList();
+            });
+            stepRow.addView(gMinus);
+            TextView num = new TextView(this);
+            num.setText(String.valueOf(todayCnt));
+            num.setTextSize(16);
+            num.setTypeface(null, Typeface.BOLD);
+            num.setTextColor(getColor(R.color.accent));
+            num.setPadding(dp(2), dp(6), dp(2), dp(6));
+            stepRow.addView(num);
+            TextView gPlus = stepGlyph("＋");
+            gPlus.setOnClickListener(v -> {
+                PassCounter.get(this).manualAdjustChapterToday(bookId, idx, 1);
+                buildList();
+            });
+            stepRow.addView(gPlus);
+            TextView labB = new TextView(this);
+            labB.setText("遍");
+            labB.setTextSize(12.5f);
+            labB.setTextColor(getColor(R.color.muted));
+            stepRow.addView(labB);
+            card.addView(stepRow);
+
+            TextView sub = new TextView(this);
             LocalDate last = stats.chapterLastDate(bookId, i);
             StringBuilder sb = new StringBuilder();
-            sb.append("今日 ").append(todayCnt).append(" 遍");
-            if (last != null) sb.append(" · 上次 ").append(last.getMonthValue()).append(" 月 ")
-                    .append(last.getDayOfMonth()).append(" 日");
             if (rawStart >= 0 && rawEnd > rawStart) {
                 long mins = Math.round((rawEnd - rawStart) / 60000.0);
-                sb.append(" · 约 ").append(Math.max(1, mins)).append(" 分钟");
+                if (sb.length() > 0) sb.append(" · ");
+                sb.append("约 ").append(Math.max(1, mins)).append(" 分钟");
             }
             sub.setText(sb.toString());
             sub.setTextSize(12.5f);
@@ -203,28 +315,21 @@ public class ChapterListActivity extends Activity {
             TextView btnRead = actionBtn("读");
             btnRead.setOnClickListener(v -> openReader(idx, sentId));
             actions.addView(btnRead);
-            TextView btnAdd = actionBtn("补记 +1 遍");
-            btnAdd.setOnClickListener(v -> {
-                ChapterStatsStore.get(this).addManual(bookId, idx, LocalDate.now(), 1);
-                Toast.makeText(this, "已补记 1 遍（手动）", Toast.LENGTH_SHORT).show();
-                buildList();
-            });
-            actions.addView(btnAdd);
-            TextView btnMinus = actionBtn("−");
-            btnMinus.setOnClickListener(v -> {
-                ChapterStatsStore.get(this).adjustChapterToday(bookId, idx, LocalDate.now(), -1);
-                buildList();
-            });
-            actions.addView(btnMinus);
-            TextView btnPlus = actionBtn("＋");
-            btnPlus.setOnClickListener(v -> {
-                ChapterStatsStore.get(this).adjustChapterToday(bookId, idx, LocalDate.now(), 1);
-                buildList();
-            });
-            actions.addView(btnPlus);
             card.addView(actions);
             list.addView(card);
         }
+    }
+
+    /** v1.37.0 步进器字形：纯字形 − / ＋，无框无底色，内边距撑大点按区。 */
+    private TextView stepGlyph(String g) {
+        TextView tv = new TextView(this);
+        tv.setText(g);
+        tv.setTextSize(20);
+        tv.setTypeface(null, Typeface.BOLD);
+        tv.setTextColor(getColor(R.color.accent));
+        tv.setGravity(Gravity.CENTER);
+        tv.setPadding(dp(11), dp(4), dp(11), dp(4));
+        return tv;
     }
 
     private TextView actionBtn(String text) {

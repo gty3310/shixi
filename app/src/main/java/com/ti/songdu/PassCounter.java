@@ -179,6 +179,29 @@ public final class PassCounter {
         loadSealFrom(readSession());
     }
 
+    // ---------- 手动改数入口（v1.37.0 收口）----------
+    // 红线（AGENTS.md）：遍数写入只能经本类。v1.35 时手动改数暂留各页面直写
+    // ChapterStatsStore（基线注记「手动改数的写入点不动」）；本版步进器落地时
+    // 一并收口：主页弹框、章列表页与新步进器全部改走下面两个方法，语义与
+    // ChapterStatsStore 既有口径完全一致（以今日合计为口径、下限 0、增入 m 路）。
+
+    /** 手动增减某篇今日遍数（±1 步进器、改数弹框的差值都走这里）。 */
+    public void manualAdjustChapterToday(String bookId, int chapterIndex, int delta) {
+        if (bookId == null || chapterIndex < 0 || delta == 0) return;
+        ChapterStatsStore.get(app).adjustChapterToday(bookId, chapterIndex,
+                LocalDate.now(), delta);
+    }
+
+    /** 手动整本步进：每一篇今日同增减 delta（单篇下限 0，由账本口径保证）。 */
+    public void manualStepWholeBook(String bookId, int chapterCount, int delta) {
+        if (bookId == null || chapterCount <= 0 || delta == 0) return;
+        ChapterStatsStore cs = ChapterStatsStore.get(app);
+        LocalDate today = LocalDate.now();
+        for (int i = 0; i < chapterCount; i++) {
+            cs.adjustChapterToday(bookId, i, today, delta);
+        }
+    }
+
     private void writeChapter(String bookId, int idx, LocalDate day) {
         ChapterStatsStore.get(app).addAuto(bookId, idx, day, 1);
     }

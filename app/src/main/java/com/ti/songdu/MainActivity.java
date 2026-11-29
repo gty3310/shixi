@@ -957,8 +957,8 @@ public class MainActivity extends Activity implements PlayerService.Listener {
 
     /**
      * v1.30.0 篇行「今日 X 遍」编辑弹框：− ＋ 步进与直接输数都先落到输入框，
-     * 点「存」才写回分章账（目标值与今日现值之差走 ChapterStatsStore
-     * .adjustChapterToday，与章列表页 − ＋ 同一本账同一口径、下限 0）；
+     * 点「存」才写回分章账（目标值与今日现值之差走 PassCounter 手动入口——
+     * v1.37.0 起手动改数收口，不再直写 ChapterStatsStore；口径不变、下限 0）；
      * 非法输入（空/非数字/负数/超 int 上限，ChapterTodayEdit.parseInput 判定）
      * 拦截不写、弹框不关。写回后 refreshAll，组头整本数与篇行即时刷新。
      */
@@ -1026,7 +1026,8 @@ public class MainActivity extends Activity implements PlayerService.Listener {
                     }
                     LocalDate today = LocalDate.now();
                     int delta = target - stats.chapterToday(bookId, chapterIndex, today);
-                    if (delta != 0) stats.adjustChapterToday(bookId, chapterIndex, today, delta);
+                    if (delta != 0) PassCounter.get(this).manualAdjustChapterToday(
+                            bookId, chapterIndex, delta);
                     dlg.dismiss();
                     refreshAll();
                 }));
@@ -1187,6 +1188,12 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         col.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         row.addView(col);
 
+        // v1.37.0：分章书判定提前到第一行——整本步进器要挂在第一行右上角
+        final PlanBooks.BookInfo hdrInfo = bookId != null ? PlanBooks.infoOf(bookId) : null;
+        final boolean hdrChaptered = hdrInfo != null && hdrInfo.chapterCount == to - from;
+        final int hdrSumToday = hdrChaptered
+                ? ChapterStatsStore.get(this).bookTotalOn(bookId, LocalDate.now()) : 0;
+
         LinearLayout line1 = new LinearLayout(this);
         line1.setOrientation(LinearLayout.HORIZONTAL);
         line1.setGravity(Gravity.CENTER_VERTICAL);
@@ -1211,9 +1218,49 @@ public class MainActivity extends Activity implements PlayerService.Listener {
                     .putExtra(ChapterListActivity.EXTRA_BOOK_ID, "lunyu")));
             line1.addView(chEntry);
         }
+        if (hdrChaptered) {
+            // v1.37.0 整本步进器（用户定稿版式）：第一行右上角「今日 − N + 遍」，
+            // 左上只留书名＋全书篇数（不另写「今日遍数」字样）；−/+ 字形无框，
+            // 整本 + ＝每一篇今日 +1、− ＝每一篇 −1（单篇下限 0），走
+            // PassCounter.manualStepWholeBook；数字仍是分章账派生平均。
+            View sp = new View(this);
+            sp.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1));
+            line1.addView(sp);
+            final String hbid = bookId;
+            final int hnCh = hdrInfo.chapterCount;
+            TextView labT = new TextView(this);
+            labT.setText("今日");
+            labT.setTextSize(13);
+            labT.setTextColor(getColor(R.color.muted));
+            line1.addView(labT);
+            TextView gMinus = stepGlyph("−");
+            gMinus.setOnClickListener(v -> {
+                PassCounter.get(this).manualStepWholeBook(hbid, hnCh, -1);
+                refreshAll();
+            });
+            line1.addView(gMinus);
+            TextView num = new TextView(this);
+            num.setText(BookCountFormat.wholeBookToday(hdrSumToday, hnCh));
+            num.setTextSize(22);
+            num.setTypeface(null, Typeface.BOLD);
+            num.setTextColor(getColor(R.color.accent));
+            num.setPadding(dp(2), dp(4), dp(2), dp(4));
+            line1.addView(num);
+            TextView gPlus = stepGlyph("＋");
+            gPlus.setOnClickListener(v -> {
+                PassCounter.get(this).manualStepWholeBook(hbid, hnCh, 1);
+                refreshAll();
+            });
+            line1.addView(gPlus);
+            TextView labB = new TextView(this);
+            labB.setText("遍");
+            labB.setTextSize(13);
+            labB.setTextColor(getColor(R.color.muted));
+            line1.addView(labB);
+        }
         col.addView(line1);
 
-        PlanBooks.BookInfo gInfo = bookId != null ? PlanBooks.infoOf(bookId) : null;
+        PlanBooks.BookInfo gInfo = hdrInfo;
         if (gInfo != null && gInfo.chapterCount == to - from) {
             // v1.30.0 分章书组头与整本书卡同式样：今日整本大字＋五档统计行，
             // 数字全走分章账（ChapterStatsStore，与章列表页同一本账）：今日＝
@@ -1233,44 +1280,12 @@ public class MainActivity extends Activity implements PlayerService.Listener {
             for (int c = 0; c < nCh; c++) {
                 if (stats.chapterSumBetween(bookId, c, Store.monthFirst(), today) > 0) monthPian++;
             }
-            LinearLayout line2 = new LinearLayout(this);
-            line2.setOrientation(LinearLayout.HORIZONTAL);
-            line2.setGravity(Gravity.CENTER_VERTICAL);
-            TextView lab = new TextView(this);
-            lab.setText("今日 ");
-            lab.setTextSize(14);
-            lab.setTextColor(getColor(R.color.muted));
-            line2.addView(lab);
-            TextView big = new TextView(this);
-            big.setText(BookCountFormat.wholeBookToday(sumToday, nCh));
-            big.setTextSize(30);
-            big.setTypeface(null, Typeface.BOLD);
-            big.setTextColor(getColor(R.color.accent));
-            line2.addView(big);
-            TextView unit = new TextView(this);
-            unit.setText(" 遍");
-            unit.setTextSize(14);
-            unit.setTypeface(null, Typeface.BOLD);
-            unit.setTextColor(getColor(R.color.accent));
-            line2.addView(unit);
-            TextView prog = new TextView(this);
-            prog.setText("本月进度 " + monthPian + " / " + nCh + " " + gInfo.unitName);
-            prog.setTextSize(13);
-            prog.setTextColor(getColor(R.color.muted));
-            prog.setGravity(Gravity.RIGHT);
-            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
-            plp.leftMargin = dp(10);
-            prog.setLayoutParams(plp);
-            line2.addView(prog);
-            LinearLayout.LayoutParams l2lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            l2lp.topMargin = dp(4);
-            line2.setLayoutParams(l2lp);
-            col.addView(line2);
-
+            // v1.37.0：今日大字行撤销——今日数已并入第一行步进器（定稿版式），
+            // 这里只留整行统计（补「昨日」，与每篇行同为六档）＋本月进度小行。
             TextView statsLine = new TextView(this);
+            int sumYesterday = stats.bookTotalOn(bookId, today.minusDays(1));
             statsLine.setText("今日 " + BookCountFormat.wholeBookToday(sumToday, nCh) + " 遍"
+                    + " · 昨日 " + BookCountFormat.wholeBook(sumYesterday, nCh) + " 遍"
                     + " · 本周 " + BookCountFormat.wholeBook(sumWeek, nCh) + " 遍"
                     + " · 上周 " + BookCountFormat.wholeBook(sumLastWeek, nCh) + " 遍"
                     + " · 本月 " + BookCountFormat.wholeBook(sumMonth, nCh) + " 遍"
@@ -1279,9 +1294,48 @@ public class MainActivity extends Activity implements PlayerService.Listener {
             statsLine.setTextColor(getColor(R.color.muted));
             LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            slp.topMargin = dp(2);
+            slp.topMargin = dp(4);
             statsLine.setLayoutParams(slp);
             col.addView(statsLine);
+
+            TextView progLine = new TextView(this);
+            progLine.setText("本月进度 " + monthPian + " / " + nCh + " " + gInfo.unitName);
+            progLine.setTextSize(12);
+            progLine.setTextColor(getColor(R.color.muted));
+            LinearLayout.LayoutParams pglp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            pglp.topMargin = dp(2);
+            progLine.setLayoutParams(pglp);
+            col.addView(progLine);
+
+            // v1.37.0 主卡内整本「阅读」「播放」钮：阅读进整本第一篇（阅读页会按
+            // 上次位置恢复到上次那一篇那一句）；播放＝整本顺序播（当前正在播
+            // 本组任一篇时改为暂停/继续切换，否则从第一篇起播）。
+            LinearLayout btnRow = new LinearLayout(this);
+            btnRow.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams brlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            brlp.topMargin = dp(8);
+            btnRow.setLayoutParams(brlp);
+            final Track firstTrack = store.tracks.get(from);
+            TextView btnRead = headerActionBtn("阅读");
+            btnRead.setOnClickListener(v -> openReader(firstTrack));
+            btnRow.addView(btnRead);
+            TextView btnPlay = headerActionBtn("播放");
+            final int gFrom = from, gTo = to;
+            btnPlay.setOnClickListener(v -> {
+                PlayerService svc = PlayerService.instance;
+                boolean inGroup = false;
+                if (svc != null && svc.current != null) {
+                    for (int k = gFrom; k < gTo; k++) {
+                        if (store.tracks.get(k).id.equals(svc.current.id)) { inGroup = true; break; }
+                    }
+                }
+                if (inGroup) sendService(PlayerService.ACTION_TOGGLE, null);
+                else sendService(PlayerService.ACTION_PLAY_TRACK, firstTrack.id);
+            });
+            btnRow.addView(btnPlay);
+            col.addView(btnRow);
         } else {
             int todayPian = 0, todaySum = 0, monthPian = 0;
             for (int k = from; k < to; k++) {
@@ -1330,6 +1384,21 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         return row;
     }
 
+    /** v1.37.0 组头动作钮（描边 pill，与章列表页同式样） */
+    private TextView headerActionBtn(String text) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextSize(13.5f);
+        tv.setTextColor(getColor(R.color.ink));
+        tv.setBackgroundResource(R.drawable.pill_outline);
+        tv.setPadding(dp(14), dp(6), dp(14), dp(6));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.rightMargin = dp(8);
+        tv.setLayoutParams(lp);
+        return tv;
+    }
+
     private void toggleGroup(String group) {
         if (expandedGroups.contains(group)) expandedGroups.remove(group);
         else expandedGroups.add(group);
@@ -1357,6 +1426,18 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         tv.setTag("group:" + group);
         tv.setOnClickListener(v -> toggleGroup(group));
         tv.setOnDragListener(trackDragListener);
+        return tv;
+    }
+
+    /** v1.37.0 步进器字形：纯字形 − / ＋，无按钮框无底色，靠内边距撑大点按区。 */
+    private TextView stepGlyph(String g) {
+        TextView tv = new TextView(this);
+        tv.setText(g);
+        tv.setTextSize(20);
+        tv.setTypeface(null, Typeface.BOLD);
+        tv.setTextColor(getColor(R.color.accent));
+        tv.setGravity(Gravity.CENTER);
+        tv.setPadding(dp(11), dp(4), dp(11), dp(4));
         return tv;
     }
 
@@ -1414,23 +1495,47 @@ public class MainActivity extends Activity implements PlayerService.Listener {
             line1.addView(tag);
         }
         if (groupBookId != null) {
-            // v1.30.0 篇行直接带分章账的「今日 X 遍」，点它弹框改数
+            // v1.37.0 篇行步进器（用户看示意稿定稿）：「今日 − N + 遍」，−/+ 是
+            // 纯字形（无框无底色、点按区放大），点按 ±1 走 PassCounter 手动入口；
+            // 点数字本身仍开 v1.30 的改数弹框。数出分章账，与组头/章列表页同账。
             View spacer = new View(this);
             spacer.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1));
             line1.addView(spacer);
-            TextView chip = new TextView(this);
-            int chToday = ChapterStatsStore.get(this)
-                    .chapterToday(groupBookId, chapterIndex, LocalDate.now());
-            chip.setText("今日 " + chToday + " 遍");
-            chip.setTextSize(12.5f);
-            chip.setTextColor(getColor(R.color.accent));
-            chip.setBackgroundResource(R.drawable.pill_outline);
-            chip.setPadding(dp(10), dp(4), dp(10), dp(4));
             final String bid = groupBookId;
             final int chIdx = chapterIndex;
             final String rowTitle = t;
-            chip.setOnClickListener(v -> showChapterTodayEditor(bid, chIdx, rowTitle));
-            line1.addView(chip);
+            int chToday = ChapterStatsStore.get(this)
+                    .chapterToday(groupBookId, chapterIndex, LocalDate.now());
+            TextView labT = new TextView(this);
+            labT.setText("今日");
+            labT.setTextSize(12.5f);
+            labT.setTextColor(getColor(R.color.muted));
+            line1.addView(labT);
+            TextView gMinus = stepGlyph("−");
+            gMinus.setOnClickListener(v -> {
+                PassCounter.get(this).manualAdjustChapterToday(bid, chIdx, -1);
+                refreshAll();
+            });
+            line1.addView(gMinus);
+            TextView num = new TextView(this);
+            num.setText(String.valueOf(chToday));
+            num.setTextSize(16);
+            num.setTypeface(null, Typeface.BOLD);
+            num.setTextColor(getColor(R.color.accent));
+            num.setPadding(dp(2), dp(6), dp(2), dp(6));
+            num.setOnClickListener(v -> showChapterTodayEditor(bid, chIdx, rowTitle));
+            line1.addView(num);
+            TextView gPlus = stepGlyph("＋");
+            gPlus.setOnClickListener(v -> {
+                PassCounter.get(this).manualAdjustChapterToday(bid, chIdx, 1);
+                refreshAll();
+            });
+            line1.addView(gPlus);
+            TextView labB = new TextView(this);
+            labB.setText("遍");
+            labB.setTextSize(12.5f);
+            labB.setTextColor(getColor(R.color.muted));
+            line1.addView(labB);
         }
         root.addView(line1);
 
