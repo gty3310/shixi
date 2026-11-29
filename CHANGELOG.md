@@ -3,6 +3,29 @@
 本项目按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 维护，
 版本号遵循语义化版本。每版条目记发布提交短 hash 与对比链接。
 
+## [1.37.0] - 2026-11-29
+
+发布提交：待主助理复核后填（本版七件由用户 2026-11-28/29 逐条提出并定稿版式，任务清单见 `docs/v1370/TASKLIST.md`）
+
+### 新增
+- 阅读页多句连选标色：长按拖选可一次选多句，选区按整句吸附（拖到的首尾句整句纳入），点颜色后范围内每一句一起上该色；新选区颜色覆盖与之重叠的旧标记（被覆盖到的句子整句改色）。笔记仍按原口径挂选区首句，单句内选区与点句标色行为不变。实现：reader.html 监听系统选区回溯句界上报，ReaderActivity 范围面板逐句写入既有 per-sentence 标记存储，纯逻辑 `MarkRange` 定吸附/覆盖口径
+- 阅读页自动跟随翻章：听读跨章/跨篇时若阅读页开着，本章最后一句念完先停在章尾，出约 1.5 秒小弹框「本章阅读完毕，正在跳转下一章」，框内可点「重读本章」（回本章首重播）或「暂停于此」（停住不跳）；不点则自动载入下一章/下一篇并定位首句。整书循环在末篇回绕第一篇时同样走弹框；单章循环不弹（本就回绕）；跨书接播不弹。跟读跨篇同样跟随。实现：PlayerService 立「章界推进门」单一拦截层（chapterStep 章界、navigateAfterTrackEnd、finishFollowPass 三处去向统一先进门存 pending），记账一律在进门前按原口径完成、本门只押后去向不碰账；念注在章界有注到点时优先念注、本门让行该次
+- 恢复上次位置：持久化上次所在曲目/书/篇、阅读页停在哪一句、播放进度（`LastPosition`，走 SharedPreferences 单串、编解码纯逻辑）。冷启动主页自动展开上次书组并滚到上次那一篇；进阅读页定位到上次那一句；播放待播定位沿用 per-track positionMs 老口径、不自动出声。落盘点：阅读页当前句变化与退出、播放服务暂停与切曲
+
+### 改进
+- 首页/书页遍数步进器（版式经用户看示意稿三稿定稿）：每篇行原「今日 X 遍」chip 改为「今日 − N + 遍」——−/+ 是纯字形（无按钮框无底色、点按区放大），点按 ±1 改该篇今日遍数，点数字本身仍开原改数弹框。整本主卡：左上书名＋「全书X篇」，右上角放整本「今日 − N + 遍」步进器（整本 + ＝每一篇今日 +1、− ＝每一篇 −1、单篇下限 0；数字仍为分章账派生平均 Σ÷篇数 HALF_UP 一位小数）；原今日大字行撤销（数字已并入步进器）；统计行补「昨日」成六档（今日/昨日/本周/上周/本月/总计，与每篇行同式、全由分章账派生）；主卡内加整本「阅读」「播放」钮（播放＝整本顺序播），展开/收起沿用原组头开关。章列表页同式：整本 −/＋ 由 pill 改字形、篇行步进器取代原「补记 +1 遍」与 pill −/＋、页顶加整本统计行与整本阅读/播放/展开收起
+- 手动改数收口（红线一的既定路线）：主页改数弹框、章列表页全部手动写入点迁入 `PassCounter` 手动入口（`manualAdjustChapterToday` / `manualStepWholeBook`），分章账写入点自此只剩 PassCounter 一处；`tools/check_single_writer.sh` 基线经人工逐条复核后重生成（ChapterListActivity 与 MainActivity 的 adjustChapterToday/addManual 写入点归零，PassCounter 新增 adjustChapterToday×2），检查绿灯
+- 倍速自定义滑杆上限 3.0× → 5.0×：预设档不变（0.75/1.0/1.25/1.5/2.0/3.0＋自定义钮），`SpeedControl.SLIDER_STEPS` 改由范围推导（90 格）；已存 customSpeed（≤3.0）原样兼容
+
+### 修复
+- 复制选段带拼音：阅读页复制走 WebView 系统选区，ruby 的拼音层被一并带进剪贴板。改为 copy 事件拦截——克隆选区、删拼音层（rt）与注释块（.ntb）后只把正文汉字与标点写入剪贴板，并经 Bridge.copyText 由原生 ClipboardManager 兜底同内容；选区显示与标色不受影响
+- 播放按钮在念注/跟读停顿期间乱翻态：念注时正文播放器被暂停、跟读句间停顿同理，UI 各处直读正文播放器态 `playing` 必然翻成待播样（用户实报「自作主张」）。在 PlayerService 立会话级播放状态 `isSessionPlaying()` 单一出处（正文在播 ∨ 念注在途且触发时在播 ∨ 跟读 gap 中且未被用户暂停），阅读页底栏、主页播放条/篇行/卡片、悬浮窗图标、MediaSession 全部改读它；`toggle()` 改按会话态分流（念注中点钮＝整体停、走既有 pause 的 cancelNoteCue 语义，正文/注释/跟读计时一并停）。跟随边沿判定仍读原始 playing（口径不动）；音频焦点被抢的真暂停走 pausePlayer、会话态自然为假照常翻暂停、焦点回来照常续播（pausedByFocusLoss 不变）
+
+### 验收
+- 桌面 harness 全量：check_single_writer 绿灯（新基线）；PassHarness 33/33；NoteCueHarness 49/49；NoteCueSliceHarness 108/108；SpeedControlHarness 34/34（已更新 5.0 口径并补边界用例）；SpeedHarness 14/14；PlanHarness 43/43；CompletionHarness 13/13；BookCountHarness 11/11；ChapterEditHarness 36/36；NotesHarness 6/6；HandleHarness 8/8；UpdateHarness 62/62；reader_note（node）20/20；新 V1370Harness 24/24（MarkRange 吸附/覆盖、stepAll 整本步进下限、LastPosition 编解码往返与坏串）。recite 的 JudgeHarness 需外部 TSV 数据文件（仓内无夹具）未跑，与本版改动无关
+- 构建与包身份：`bash build-manual.sh` 全量通过，aapt badging 实测 versionCode 61 / versionName 1.37.0；本机正式环境构建 APK size 43054239、md5 64b919ab334aace4f5ab7de3cbd02583（发布与通道回读由主助理复核放行后另行回填）
+- 真机未验（如实）：多句选区手感与系统选区菜单共存、复制纯净度、5.0× 滑杆手感、冷启动恢复滚动落点、步进器点按手感、章末弹框时机与 1.5 秒时长、念注/跟读时两处播放钮不翻态——均待用户装机验收。本机无 KVM、安卓模拟器起不来，本版为功能版（非修 bug 版）按规矩以代码复核＋harness＋构建校验交付
+
 ## [1.36.0] - 2026-11-28
 
 发布提交：0af06b7 · 合并提交 0a49a48（PR #1，与 v1.35.0 合并发布）· 对比：https://github.com/gty3310/shixi/compare/v1.34.0...v1.36.0 · 标签 v1.36.0
