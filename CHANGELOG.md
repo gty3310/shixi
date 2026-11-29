@@ -5,7 +5,7 @@
 
 ## [1.37.1] - 2026-11-29
 
-发布提交：待回填（开发完成、未发版）· 对比：https://github.com/gty3310/shixi/compare/v1.37.0...v1.37.1
+发布提交：058d638· 对比：https://github.com/gty3310/shixi/compare/v1.37.0...v1.37.1
 
 ### 修复
 - 首页每篇行的统计行与篇目页对不上账（用户真机实报）：篇行下方的昨日/本周/上周/本月/总计读的是老账（records），而「今日」步进器和手动改数只写分章账（chapter_stats）——在首页把某篇今日点到 5 遍，本周、总计纹丝不动，甚至出现今日比总计还多。根子是两本账各记各的、展示面各读各的（遍数重构「展示改派生」未收口的一块）。修法不是给老账补写（那是延续双账），而是首页篇行六档全部改由分章账派生、与篇目页同账同源：窗口派生收口为纯逻辑 `ChapterStatLine`（窗口边界与老账口径逐一对齐：周一起、月 1 日起），篇行只负责取数拼串。自此在首页手动改某篇今日，本周/本月/总计随之增减；个别篇的总计等数字可能较旧显示跳变，那是旧账此前漏记手动遍数所致，新数与篇目页一致为准。同一展示面顺手收口两处同病：篇行标题旁的「今日」小标、收起态「只露今天读过的篇」的筛选，此前也读老账——只有手动遍数时小标不亮、篇会被误藏，现同改分章账判定。单曲整本书（大学/中庸的整本卡）与对不上分章账的分组仍走老账，不受影响；自动记账的双写现状不动（老账退役是重构后续阶段）
@@ -18,6 +18,7 @@
 - 桌面 harness：新增 `tools/chapterstat_harness/ChapterStatHarness` 38/38——合成的分章账逐日数据（自动 a 与手动 m 两路、跨日/跨周/跨月）喂派生函数，断言八档手算对值、手动今日 +4 后本周/本月/总计同增而昨日/前日/上周/上月不变、与逐日直算（篇目页 chapterToday/chapterTotal 口径）同源同值、周界、以及勾选拼串（仅勾昨日/本周/总计时统计行只含此三项且数值来自分章账派生）与整本适配派生
 - 全量回归：PassHarness 33/33；NoteCueHarness 49/49；NoteCueSliceHarness 108/108；SpeedControlHarness 34/34；SpeedHarness 14/14；PlanHarness 43/43；CompletionHarness 13/13；BookCountHarness 11/11；ChapterEditHarness 36/36；NotesHarness 6/6；HandleHarness 8/8；UpdateHarness 62/62；V1370Harness 24/24；reader_note（node）20/20；`tools/check_single_writer.sh` 绿灯（本版未新增任何记账写入点，只改展示派生）
 - 构建与包身份：`bash build-manual.sh` 全量通过，aapt badging 实测 versionCode 62 / versionName 1.37.1（校验值见发版回填）
+- 通道回读：GitHub 已推送 main（058d638）与 tag v1.37.1、Release（「弦歌 v1.37.1」）已建，整件下载回读 APK md5/sha256 与本地逐字一致、update.json 逐字节相同（1,129 B）；出货 APK size 43058335、md5 9d13bb386924fb2e34d4c1f3d0fa280e、sha256 59f5045ee245056f28078af5dbca04e869d15eeebad5d030b4dec308eef70e2f（发版前复算与开发值一致）；Drive「安装文件」弦歌-v1371.apk（file/d/1hM6anboviXXJqqHQJHMSc_8roWpoanim）回读 size/md5 一致，v1.37.0 已移回收站（夹内只留最新版）；Gitee 发行仓 Release（id 1381890）已建、update.json 已传（1,129 B，附件清单 size 级一致，私有仓直链内容回读 403 系既有现象），**APK 附件本次一次上传成功**（201，附件清单 size 43058335 一致）；此前欠账的 v1.37.0、v1.36.0、v1.34.0、v1.33.0 四版 APK 附件同日全部补传成功（各版条目已各补更正行），Gitee 双源自此齐全
 - 真机未验（如实）：本版为 bug 修复版，本机无 KVM、安卓模拟器起不来，未声称模拟器或真机验证；最终验收在用户真机——首页篇行点 +/− 改今日后看本周/本月/总计随动、与篇目页逐篇对数；改设置勾选后看组头/篇行/篇目页整本行只显勾选项；顶栏「弦歌」横排
 
 ## [1.37.0] - 2026-11-29
@@ -42,6 +43,7 @@
 - 桌面 harness 全量：check_single_writer 绿灯（新基线）；PassHarness 33/33；NoteCueHarness 49/49；NoteCueSliceHarness 108/108；SpeedControlHarness 34/34（已更新 5.0 口径并补边界用例）；SpeedHarness 14/14；PlanHarness 43/43；CompletionHarness 13/13；BookCountHarness 11/11；ChapterEditHarness 36/36；NotesHarness 6/6；HandleHarness 8/8；UpdateHarness 62/62；reader_note（node）20/20；新 V1370Harness 24/24（MarkRange 吸附/覆盖、stepAll 整本步进下限、LastPosition 编解码往返与坏串）。recite 的 JudgeHarness 需外部 TSV 数据文件（仓内无夹具）未跑，与本版改动无关
 - 构建与包身份：发布前在本机正式环境重跑 `tools/check_single_writer.sh` 绿灯、`bash build-manual.sh` 全量通过，aapt badging 实测 versionCode 61 / versionName 1.37.0；出货 APK size 43054239、md5 ad4355e6ec6a44feb161e58289184a8f、sha256 e77395ea87351cad8d1bca70800068d5377a02fb00e65d52921f048fe2931136（构建非确定性，与开发阶段 HEAD 重构建的 md5 不同、size 不变）
 - 通道回读：GitHub 已推送 main（73034c7）与 tag v1.37.0、Release（「弦歌 v1.37.0」）已建，整件下载回读 APK md5/sha256 与本地逐字一致、update.json 逐字节相同（1,941 B）；Drive「安装文件」弦歌-v1370.apk（file/d/1dyVilBWMulKYS0JtCJ7XMn1jBZbr85e5）回读 size/md5 一致，v1.36.0 已移回收站（夹内只留最新版）；Gitee 发行仓 Release（id 1381790）已建、update.json 已传（1,941 B，附件清单 size 级一致，私有仓直链内容回读 403 系既有现象），但 **APK 附件两次上传均在发送后等响应时被服务端断开**（RemoteDisconnected，分别约 5.4 分钟、约 4.7 分钟；其后复查附件清单只有 update.json），附件未落盘、该通道未完成——App 更新走 GitHub 兜底不受影响，Gitee 附件（本版及 v1.33.0/v1.34.0/v1.36.0 三版）待换时段补传
+- 更正（2026-11-29）：上行所记 Gitee APK 附件未落盘一事已了结——随 v1.37.1 发版补传成功（201，附件清单 size 级核对一致），本版 Gitee Release 双附件（update.json＋APK）齐全
 - 真机未验（如实）：多句选区手感与系统选区菜单共存、复制纯净度、5.0× 滑杆手感、冷启动恢复滚动落点、步进器点按手感、章末弹框时机与 1.5 秒时长、念注/跟读时两处播放钮不翻态——均待用户装机验收。本机无 KVM、安卓模拟器起不来，本版为功能版（非修 bug 版）按规矩以代码复核＋harness＋构建校验交付
 
 ## [1.36.0] - 2026-11-28
@@ -58,6 +60,7 @@
 - 全量编译：`build-manual.sh`（JDK 17）通过，aapt badging 为 versionCode 60 / versionName 1.36.0。本环境预置音频与识读原生库仍缺，调试包不能拿去覆盖手机上的正式版。真机未跑：同一段注在 1.5 倍、改速、切到阅读页再回来、单章循环各听一遍，不应连着念两遍；拖回该句开头应再念一遍
 - 正式构建与包身份：合并后在本机正式环境（预置音频与识读库齐全，PR 环境的调试包未使用）复跑 PassHarness 33/33、NoteCueHarness 49/49、tools/check_single_writer.sh 绿灯；bash build-manual.sh 全量通过，aapt badging 实测 versionCode 60 / versionName 1.36.0。APK size 43046047、md5 5dd45e2de84719c67cbc6e9a4c093284、sha256 e2236d65f66f71fe03c031c20c06d359cb9b0c9bda7167c2888c278af8a10cc2
 - 通道回读：GitHub 已推送 tag v1.36.0、Release（「弦歌 v1.36.0」）已建，整件下载回读 APK md5/sha256 与本地逐字一致、update.json 逐字节相同；Drive「安装文件」弦歌-v1360.apk（file/d/1UUUH80VwvfgfrHcBDoON_Q54vUDQ--lZ）回读 size/md5 一致，v1.34.0 已移回收站（夹内只留最新版）；Gitee 发行仓 Release（id 1379467）已建、update.json 已传（1,308 B，附件清单 size 级一致，私有仓直链内容回读 403 系既有现象），但 **APK 附件两次上传均在发送途中被服务端断开**（ssl.SSLEOFError，分别约 5.5 分钟、约 5.2 分钟；其后复查附件清单只有 update.json），附件未落盘、该通道未完成——App 更新走 GitHub 兜底不受影响，Gitee 附件待换时段补传
+- 更正（2026-11-29）：上行所记 Gitee APK 附件未落盘一事已了结——随 v1.37.1 发版补传成功（201，附件清单 size 级核对一致），本版 Gitee Release 双附件（update.json＋APK）齐全
 
 ## [1.35.0] - 2026-11-28
 
@@ -86,6 +89,7 @@
 - 缺陷 2 仅代码层确认、**待真机息屏验证**：锁纪律处置与真空期核查见上；本 VM 无 KVM、安卓模拟器起不来，本版未过模拟器——按修 bug 规矩如实标注，不称已验证修复。真机待验：息屏/切后台时注照常念完并接回正文、前导期息屏不冻住、连续多条注锁无泄漏（10 分钟硬上限兜底）
 - 构建与包身份：bash build-manual.sh 全量通过；aapt badging 实测 versionCode 58 / versionName 1.34.0；dex 内实查 rebase、songdu:noteCue 在位。APK size 43037855、md5 a7adcd748829ba2e79758be354524e6c、sha256 c7044187b3fbc871cf5db7a4d039c9729502ff6af28aebbce730f08b07ca277d；tools/check_single_writer.sh 绿灯（未触碰遍数记账）
 - 通道回读：GitHub 已推送 main 与 tag v1.34.0、Release（「弦歌 v1.34.0」）已建，整件下载回读 APK md5/sha256 与本地逐字一致、update.json 逐字节相同；Drive「安装文件」弦歌-v1340.apk（file/d/1IuZbi2jgGUUomE2Luk_jFFL9tI397dXY）回读 size/md5 一致，v1.33.0 已移回收站（夹内只留最新版）；Gitee 发行仓 Release（id 1377040）已建、update.json 已传（1,090 B，附件清单 size 级一致，私有仓直链内容回读 403 系既有现象），但 **APK 附件两次上传均被服务端断开**（一次发送途中 SSL EOF、一次整件发完等响应时 RemoteDisconnected），附件未落盘、该通道未完成——App 更新走 GitHub 兜底不受影响，Gitee 附件待换时段补传
+- 更正（2026-11-29）：上行所记 Gitee APK 附件未落盘一事已了结——随 v1.37.1 发版补传成功（201，附件清单 size 级核对一致），本版 Gitee Release 双附件（update.json＋APK）齐全
 
 ## [1.33.0] - 2026-11-27
 
@@ -103,6 +107,7 @@
 - 构建与包身份：bash build-manual.sh 全量通过；aapt badging 实测 versionCode 57 / versionName 1.33.0；dex 内实查 SpeedPanelView、SpeedControl、applySpeedLive、customSpeed/speedCustom 与「↺ 回到上次自定义值」文案在位。APK size 43033759、md5 2de65934140290160b0d84953a381467、sha256 4ecfc9d8158d715f7cb362bf1b2fbf85aea10d00d3c0511cd8579d570c03ffa0
 - 行为层未验：本版为新功能、非修 bug，按规矩未过模拟器（本 VM 无 KVM）；面板状态机属 Android 视图层，靠逐条对照冻结状态表的代码复核自证，无桌面 harness 覆盖。真机待验：拖动手感与音质（拖动中直改参数可能有轻微毛刺、松手定版后走内部重启恢复干净）、3 秒自动收起计时、阅读页面板展开占位、自定义值重启保留
 - 通道回读（终局）：GitHub 已推送 main 与 tag v1.33.0、Release 已建，整件下载回读 APK md5/sha256 与本地逐字一致、update.json 逐字节相同；Drive「安装文件」弦歌-v1330.apk 回读 size/md5 一致（其后于 v1.34.0 发版时移入回收站，夹内只留最新版）；Gitee 发行仓 Release（id 1376753）已建、update.json 已传（984 B，size 级一致），但 **APK 附件当晚三次上传均被服务端断开、其后随 v1.34.0 发版再试亦未成，附件至今缺失**、该通道未完成——App 更新走 GitHub 兜底不受影响
+- 更正（2026-11-29）：上行所记 Gitee APK 附件未落盘一事已了结——随 v1.37.1 发版补传成功（201，附件清单 size 级核对一致），本版 Gitee Release 双附件（update.json＋APK）齐全
 
 ## [1.32.0] - 2026-11-26
 
