@@ -542,6 +542,50 @@ function setMark(i, mk){
   if (mk) sentMarks[i] = mk; else delete sentMarks[i];
   paintSent(i);
 }
+function setMarkRange(a, b, mk){
+  for (var i = a; i <= b; i++) setMark(i, mk);
+}
+/* ===== 多句连选标色＋复制不带拼音（v1.37.0）=====
+   标色：监听系统选区，两端回溯到句子 span（.s）得句界、整句吸附
+   （MarkRange 同口径在原生侧），多句选区经 Bridge.rangeSelected 交原生
+   面板；点色后原生逐句落存储并以 setMarkRange 一次刷回。单句内选区
+   不上报，点句/单句标色行为不变。选区显示本身不受任何影响。
+   复制：拦截 copy 事件，克隆选区后删拼音层（rt）与注释块（.ntb），
+   只把正文汉字与标点写进剪贴板，并经 Bridge.copyText 交原生兜底。 */
+function sentElOfNode(node){
+  while (node && node !== document.body){
+    if (node.nodeType === 1 && node.classList && node.classList.contains('s')) return node;
+    node = node.parentNode;
+  }
+  return null;
+}
+var selReportTimer = 0;
+document.addEventListener('selectionchange', function(){
+  clearTimeout(selReportTimer);
+  selReportTimer = setTimeout(function(){
+    var sel = window.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
+    var a = sentElOfNode(sel.anchorNode), b = sentElOfNode(sel.focusNode);
+    if (!a || !b) return;
+    var ia = parseInt(a.getAttribute('data-i'), 10), ib = parseInt(b.getAttribute('data-i'), 10);
+    if (isNaN(ia) || isNaN(ib)) return;
+    var lo = Math.min(ia, ib), hi = Math.max(ia, ib);
+    if (hi - lo < 1) return;
+    if (window.Bridge && Bridge.rangeSelected) Bridge.rangeSelected(lo, hi);
+  }, 250);
+});
+document.addEventListener('copy', function(e){
+  var sel = window.getSelection();
+  if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
+  var div = document.createElement('div');
+  for (var r = 0; r < sel.rangeCount; r++) div.appendChild(sel.getRangeAt(r).cloneContents());
+  div.querySelectorAll('rt, .ntb').forEach(function(n){ n.remove(); });
+  var text = (div.textContent || '').trim();
+  if (!text) return;
+  e.preventDefault();
+  if (e.clipboardData) e.clipboardData.setData('text/plain', text);
+  if (window.Bridge && Bridge.copyText) Bridge.copyText(text);
+});
 function paintSent(i){
   var el = document.getElementById('si' + i);
   if (!el) return;

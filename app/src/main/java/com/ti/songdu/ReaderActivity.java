@@ -124,6 +124,8 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
     private android.widget.EditText sentNoteEdit;
     private TextView btnSentNote, btnMark1, btnMark2, btnMark3;
     private int panelFlat = -1;
+    /** v1.37.0 多句选区面板的末句（-1 或等于 panelFlat 时为单句面板） */
+    private int panelLastFlat = -1;
     private int jumpFlat = -1;
     private int jumpTries = 0;
 
@@ -1469,6 +1471,7 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
     private void showSentPanel(int flat) {
         if (flat < 0 || flat >= book.flat.size()) return;
         panelFlat = flat;
+        panelLastFlat = flat;
         ContentRepo.Sentence s = book.flat.get(flat);
         sentPanelText.setText(s.textT != null ? s.textT : s.textS);
         sentNoteEditRow.setVisibility(View.GONE);
@@ -1476,8 +1479,24 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
         sentPanel.setVisibility(View.VISIBLE);
     }
 
+    /** v1.37.0 多句选区面板：笔记仍挂首句（锚），标色作用于整段 */
+    private void showRangePanel(int first, int last) {
+        if (book == null || book.bookId == null) return;
+        int[] r = MarkRange.normalize(first, last);
+        if (r[0] < 0 || r[1] >= book.flat.size() || !MarkRange.isRange(r[0], r[1])) return;
+        panelFlat = r[0];
+        panelLastFlat = r[1];
+        ContentRepo.Sentence s = book.flat.get(r[0]);
+        sentPanelText.setText((s.textT != null ? s.textT : s.textS)
+                + " ……（已选 " + (r[1] - r[0] + 1) + " 句，标色整段一起上）");
+        sentNoteEditRow.setVisibility(View.GONE);
+        refreshPanelMarkButtons();
+        sentPanel.setVisibility(View.VISIBLE);
+    }
+
     private void hideSentPanel() {
         panelFlat = -1;
+        panelLastFlat = -1;
         sentPanel.setVisibility(View.GONE);
         sentNoteEditRow.setVisibility(View.GONE);
     }
@@ -1499,14 +1518,29 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
 
     private void togglePanelMark(int mark) {
         if (panelFlat < 0 || book.bookId == null) return;
-        ContentRepo.Sentence s = book.flat.get(panelFlat);
-        NotesStore.Item it = panelItem();
-        int cur = it != null ? it.mark : NotesStore.MARK_NONE;
-        int next = cur == mark ? NotesStore.MARK_NONE : mark;
-        NotesStore.get(this).upsert(book.bookId, chapterIdOf(panelFlat), s.id, panelFlat,
-                s.textT != null ? s.textT : s.textS, next,
-                it != null && it.note != null ? it.note : "");
-        web.evaluateJavascript("setMark(" + panelFlat + "," + next + ")", null);
+        NotesStore.Item anchor = panelItem();
+        int cur = anchor != null ? anchor.mark : NotesStore.MARK_NONE;
+        int next = MarkRange.targetMark(cur, mark);
+        if (panelLastFlat > panelFlat) {
+            // v1.37.0 范围标色：范围内每一句一起改色（覆盖旧标记整句改色），
+            // 各句自己的笔记原样保留；锚句现色即所点色则整段清除。
+            NotesStore ns = NotesStore.get(this);
+            for (int f = panelFlat; f <= panelLastFlat; f++) {
+                ContentRepo.Sentence sf = book.flat.get(f);
+                NotesStore.Item itf = ns.getItem(book.bookId, sf.id);
+                ns.upsert(book.bookId, chapterIdOf(f), sf.id, f,
+                        sf.textT != null ? sf.textT : sf.textS, next,
+                        itf != null && itf.note != null ? itf.note : "");
+            }
+            web.evaluateJavascript("setMarkRange(" + panelFlat + "," + panelLastFlat
+                    + "," + next + ")", null);
+        } else {
+            ContentRepo.Sentence s = book.flat.get(panelFlat);
+            NotesStore.get(this).upsert(book.bookId, chapterIdOf(panelFlat), s.id, panelFlat,
+                    s.textT != null ? s.textT : s.textS, next,
+                    anchor != null && anchor.note != null ? anchor.note : "");
+            web.evaluateJavascript("setMark(" + panelFlat + "," + next + ")", null);
+        }
         refreshPanelMarkButtons();
     }
 
@@ -1560,6 +1594,24 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
                     playAtSentence(flatIdx);
                 }
                 showSentPanel(flatIdx);
+            });
+        }
+
+        /** v1.37.0 多句选区（整句吸附后）上报：开范围面板 */
+        @JavascriptInterface
+        public void rangeSelected(final int first, final int last) {
+            runOnUiThread(() -> showRangePanel(first, last));
+        }
+
+        /** v1.37.0 复制兜底：JS 已剥拼音的正文文本，原生侧再落一次剪贴板 */
+        @JavascriptInterface
+        public void copyText(final String text) {
+            runOnUiThread(() -> {
+                if (text == null || text.isEmpty()) return;
+                android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                        getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+                if (cm != null) cm.setPrimaryClip(
+                        android.content.ClipData.newPlainText("reader", text));
             });
         }
 
