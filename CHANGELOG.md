@@ -5,7 +5,7 @@
 
 ## [1.38.0] - 2026-12-03
 
-发布提交：待回填 · 对比：https://github.com/gty3310/shixi/compare/v1.37.1...v1.38.0（本版需求由用户 2026-11-29 定稿、2026-12-03 开工，任务清单见 `docs/v1380/TASKLIST.md`）
+发布提交：86389a7 · 对比：https://github.com/gty3310/shixi/compare/v1.37.1...v1.38.0（本版需求由用户 2026-11-29 定稿、2026-12-03 开工，任务清单见 `docs/v1380/TASKLIST.md`）
 
 ### 新增
 - 三书首页主卡统一（用户定稿）：《大学》《中庸》的首页卡由单曲式改为与《论语》完全同式的可展开组头卡——书名＋「全X节/小节」、右上角整本今日步进器（常显、裸字符 −/＋、无圈无框；整本 + ＝每一节今日 +1，走 `PassCounter.manualStepWholeBook`，数字为分章账派生平均）、整本统计行、本月进度（本月有遍数的节数／总节数，口径与论语一致）、整本阅读/播放钮、「章列表 ›」入口、展开/收起（状态持久化）。展开后逐节成行：节名、今日小标、今日步进器（`manualAdjustChapterToday`，点数字开改数弹框）、该节统计行、阅读钮（落本节首句）、播放钮（播整轨内的本节范围）；收起态只露今日有遍数的节＋提示行，与论语组同式
@@ -20,6 +20,7 @@
 - 全量回归：PassHarness 33/33；NoteCueHarness 49/49；NoteCueSliceHarness 108/108；SpeedControlHarness 34/34；SpeedHarness 14/14；PlanHarness 43/43；CompletionHarness 13/13；BookCountHarness 11/11；NotesHarness 6/6；HandleHarness 8/8；UpdateHarness 62/62；V1370Harness 24/24；ChapterStatHarness 38/38；reader_note（node）20/20；`tools/check_single_writer.sh` 绿灯。ChapterEditHarness 34/36——失败 2 条（本周档/上周档）为既有日期敏感问题：其合成周数据锚在固定「今日」假设上、随日历漂移；已在未含本版改动的 pristine HEAD 树复跑，同为 34/36，与本版无关（同窗口的 ChapterStatHarness 以固定今日锚定、38/38 全过）
 - 构建与包身份：`bash build-manual.sh` 全量通过，aapt badging 实测 versionCode 63 / versionName 1.38.0；APK size 43062431、md5 6798f4713d0ff376c6c0166b58027a48、sha256 531b1a1de008910abbc9bc409593e5f664d72fc207c888cd638f687b9764f92e
 - 真机未验（如实）：本机无 KVM、安卓模拟器起不来，未声称模拟器或真机验证；最终验收在用户真机——大学/中庸主卡与论语同式（步进器无圈、整本 ± 各节齐动、统计与篇目页逐节对数、展开逐节成行、节行播放只播本节且落点正确、阅读落本节首句、中庸单位词为小节）
+- 通道回读：GitHub 已推送 main（86389a7）与 tag v1.38.0、Release（「弦歌 v1.38.0」）已建，整件下载回读 APK md5/sha256 与本地逐字一致、update.json 逐字节相同（976 B）；出货 APK size 43062431、md5 6798f4713d0ff376c6c0166b58027a48、sha256 531b1a1de008910abbc9bc409593e5f664d72fc207c888cd638f687b9764f92e（发版前复算与开发值一致）；Drive「安装文件」弦歌-v1380.apk（file/d/19grIFbbJ9YVAYxtIIU_2IXbg2xIzivSr）回读 size/md5 一致，v1.37.1 已移回收站（夹内只留最新版）；Gitee 发行仓 Release（id 1402378）已建、update.json 已传（976 B，附件清单 size 级一致，私有仓直链内容回读 403 系既有现象），**APK 附件本次一次上传成功**（201，附件清单 size 43062431 一致）；此前仅剩的旧欠账 v1.27.0、v1.28.0、v1.29.0 三版 APK 附件同日全部补传成功（各版条目已各补更正行），Gitee 附件积压自此全部清零
 
 ## [1.37.1] - 2026-11-29
 
@@ -199,6 +200,7 @@
 - 数据自验（生成器对账）：499/499 章落位、零低相似落位；抽查 6 章导读逐字一致、块界吻合；两次生成差异仅微子 18.6 一块，截断面已清
 - 模板实跑：node 直跑 reader.html 的 noteFor/noteFooter——选 dd 取 dd 且页脚为「导读来源：lunyu.ai · 本注管第 X–Y 句」；选 zj 仍取 zj（无回归）；只有 dd 时回退 dd 且页脚如实；无 nt 返回 null
 - 构建与包身份：aapt badging 实测 versionCode 53 / versionName 1.29.0；BuildInfo 构建短号＝发布提交 52dac03（dex 内实查）；APK 内 assets/notes/lunyu_notes.json 回读可解析（499 块）；dex 内实查 daodu / daoduSpan / 「导读来源：lunyu.ai」/「lunyu.ai 白话导读」字符串齐备；APK size 43009183、md5 d8c1720a53e2e96dad76ddc332829403、sha256 307f5381944f59abf4cd95ce7fb00566d1276d2dd04c5002397b4844abd6e687。通道：GitHub Release 下载回读 size/md5 逐字一致；Drive「安装文件」新版 弦歌-v1290.apk（file/d/1FM1dN1HtijMFamPIPRMmUcf_2dErRgAP）回读 size/md5 一致、旧版 v1.28 已移回收站；Gitee 发行仓已建 Release（id 1322806）并挂 update.json（896 B），但 APK 整件流式上传约 6.5 分钟后被网络掐断（RemoteDisconnected）、附件未落地（无残件，附件列表只有 update.json）——与 v1.27/v1.28 同一症结，App 更新取不到 Gitee 包时自动走 GitHub 兜底、不受影响，补传脚本 ~/workspace/xiange-release-v1290/gitee_apk_v1290.py 幂等、列入补传待办（连同 v1.27/v1.28 两版）
+- 更正（2026-12-03）：上行所记 Gitee APK 附件未落地一事已了结——随 v1.38.0 发版补传成功（201，附件清单 size 43009183 与本地一致），本版 Gitee Release 双附件（update.json＋APK）齐全；至此 v1.27.0–v1.29.0 三版旧欠账全部清零
 - 行为层未验：本版为新功能、非修 bug，按规矩不过模拟器；真机上选版窗第四家、横排注块、竖排注栏的实际呈现待用户真机验收
 - 版权口径如实记：导读系 lunyu.ai 站方编辑成果、无开放授权；站方全站无公开邮箱/联系表单、匿名运营，授权申请信已拟好但无处投递。入 App 系用户 2026-11-18 知悉上述状态后的明示决定（此前已定「先抓供个人参考」并拟信问授权，本日改定直接入 App、以站名作版本名）；版本名与每处来源行即署名。若站方日后提出异议，按用户承诺口径处理（配合撤下）
 
@@ -216,6 +218,7 @@
 - 未经模拟器／真机验证（未验先发）：本机 VM 无 KVM、安卓模拟器未能启动，用户 2026-11-17 亲令未验先发（照 v1.26.0 先例）；弹框四选项与标红加重在真机上的呈现待用户验收
 - 代码级验证：构建后 dexdump 复查发布 APK——finishRead 的 runOnUiThread lambda（lambda$finishRead$7）中 setMessage／setTitle 调用已消失，setCustomTitle／setItems／setOnCancelListener／show 各一处在位，两行标题的 TextView.setText 与弹框前的 store.increment 均在，四选项与计数行字符串常量齐备；node 实跑包内 reader.html 的 sentHTML 与 clauseHTML 两条路径渲染旗舰句「如惡惡臭，如好好色，此之謂自謙」，均恰含 3 个 class="gd"（惡 wù、好 hào、謙 qiè，位点与 v1.27 清单一致），包内 CSS 已为新色值＋粗体；改动面仅 ReaderActivity.java 与 reader.html 两文件（另版本/日志/README/WhatsNew 例行项），清单数据、遍数／循环／播放逻辑未动
 - aapt badging 实测 versionCode 52 / versionName 1.28.0；BuildInfo 构建短号＝发布提交 210600d（dex 内实查）；APK size 42964052、sha256 8fd346fdf7a99a44d090009410060f37b1accbc4505dde9f88583176cbf22658、md5 2c9350e8e9436e1a90c11b3b593b8bb8。通道：GitHub Release 下载回读 size/md5/sha256 逐字一致、update.json 内容回读正确；Drive「安装文件」回读 size/md5 一致、旧版已移回收站；Gitee 发行仓已建 Release（id 1320666）并挂 update.json（795 B），但 APK 整件两次流式上传均在约 5 分钟时被网络掐断（RemoteDisconnected）、附件未落地（无残件），App 更新取不到 Gitee 包时自动走 GitHub 兜底、不受影响，补传待办（~/workspace/xiange-release-v1280/gitee_apk_v1280.py 幂等）；v1.27.0 的 Gitee APK 补传亦未成——第三次脱离会话重试以 SSLEOFError 告终、附件列表至今只有 update.json，同列补传待办
+- 更正（2026-12-03）：上行所记 Gitee APK 附件未落地一事已了结——随 v1.38.0 发版补传成功（201，附件清单 size 42964052 与本地一致），本版 Gitee Release 双附件（update.json＋APK）齐全
 
 ## [1.27.0] - 2026-11-17
 
@@ -232,6 +235,7 @@
 - 例字抽查：《大学》好 hào 10、恶 wù 7、乐 yào 1（「如恶恶臭，如好好色，此之谓自谦」句内：恶 wù、好 hào、自谦 qiè 标红，恶 è、好 hǎo 不标）；《中庸》知 zhì 8、辟 bì 2、好 hào 4、恶 wù 4；《论语》好 hào 14、说 yuè 3、恶 wù 3、知 zhì 1。《论语》「知者乐水，仁者乐山」书中拼音作 lè（非 yào），清单忠实于书中拼音、未标
 - 行为层未验：真机上标红呈现、开关开闭效果、跟读模式同步呈现，待用户真机验收（本版为新功能、非修 bug，按规矩不过模拟器；已验为清单数据自验＋构建与包身份＋通道回读）
 - aapt badging 实测 versionCode 51 / versionName 1.27.0；BuildInfo 构建短号＝发布提交 608c50c（dex 内实查）；reader.html 脚本过 node 语法检查；APK size 42964052、sha256 5ac0c872e36fb389674bf33fae3f2e224c3352dc84793be59f6f10e53c4b6b19、md5 8465bd0a9dc6594a7380e7e94281f497；包内含三份 gd 清单资产（assets/content/gd/daxue.json、zhongyong.json、lunyu.json）与识读原生库
+- 更正（2026-12-03）：本版 Gitee 发行仓 Release（id 1320389）当年只有 update.json、APK 附件缺失一事已了结——随 v1.38.0 发版补传成功（201，附件清单 size 42964052 与本地一致），双附件齐全
 
 ## [1.26.0] - 2026-11-17
 
