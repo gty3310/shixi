@@ -26,7 +26,7 @@ $BT/aapt2 link -o $B/base.apk -I $AJAR \
   --java $B/gen \
   -A $SRC/assets \
   --min-sdk-version 26 --target-sdk-version 34 \
-  --version-code 63 --version-name 1.38.0 \
+  --version-code 64 --version-name 1.39.0 \
   $B/compiled.zip
 
 echo "[2.5/6] gen BuildInfo（构建提交短号：从 git HEAD 注入，不手写）"
@@ -36,8 +36,8 @@ cat > $B/gen/com/ti/songdu/BuildInfo.java <<EOF
 package com.ti.songdu;
 // 构建时由 build-manual.sh 生成；源文件在 build 目录内，永不提交。
 public final class BuildInfo {
-    public static final String VERSION_NAME = "1.38.0";
-    public static final int VERSION_CODE = 63;
+    public static final String VERSION_NAME = "1.39.0";
+    public static final int VERSION_CODE = 64;
     public static final String GIT_SHORT = "$GIT_SHORT";
     private BuildInfo() {}
 }
@@ -56,6 +56,21 @@ package com.ti.songdu;
 public final class StoreSecrets {
     public static final String GITEE_TOKEN = "$TOK";
     private StoreSecrets() {}
+}
+EOF
+
+echo "[2.6/6] gen AiChatSecrets（AI 记遍数 publishable key：只进 build 目录，永不入库）"
+if [ -f ai_chat_key.txt ]; then
+  AKEY=$(tr -d '[:space:]' < ai_chat_key.txt | tr -d '"\\')
+else
+  AKEY=""
+fi
+cat > $B/gen/com/ti/songdu/AiChatSecrets.java <<EOF
+package com.ti.songdu;
+// 构建时由 build-manual.sh 从 ai_chat_key.txt 生成；源文件在 build 目录内，永不提交。
+public final class AiChatSecrets {
+    public static final String SUPABASE_PUBLISHABLE_KEY = "$AKEY";
+    private AiChatSecrets() {}
 }
 EOF
 

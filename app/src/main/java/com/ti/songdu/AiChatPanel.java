@@ -1,0 +1,530 @@
+package com.ti.songdu;
+
+import android.app.Activity;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.graphics.Outline;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * v1.39.0 AI 记遍数对话层（首页/篇目页共用，DESIGN.md §2）：
+ * 底部升起面板——消息流、输入与草稿、确认卡、落账与回执都在这里。
+ *
+ * 纪律（与设计稿逐条对位）：
+ * - 解析走 AiChatClient → xiange-chat；校验/换算走 AiPassPlanner；
+ *   落账只经 PassCounter，确认卡点「确认记账」才落，取消整卡作废。
+ * - 确认卡文案由本地结构化字段拼装，不用模型原话；落账回执的数值
+ *   落账后再读一次账本回显，不拿预览值冒充结果。
+ * - 草稿存 reader_prefs（aiChatDraft），进程被杀/无网/误关都不丢；
+ *   对话上下文只存本机最近 10 轮（aiChatContext），供解析消指代。
+ * - 无网/失败：明示原因，原话留在对话里并回填草稿，绝不假装已记。
+ */
+public final class AiChatPanel {
+
+    /** 落账成功后通知宿主刷新它自己的统计显示。 */
+    public interface Host {
+        void onAiPassRecorded();
+    }
+
+    static final String PREF = "reader_prefs";
+    static final String KEY_ENABLED = "aiChatEnabled";
+    static final String KEY_DRAFT = "aiChatDraft";
+    static final String KEY_CONTEXT = "aiChatContext";
+    static final String KEY_HINT_SHOWN = "aiChatHintShown";
+    private static final int MAX_CONTEXT_MSGS = 20; // 10 轮＝用户+助手各 10 条
+
+    private final Activity activity;
+    private final Context ctx;
+    private final String stickyBookId;
+    private final Host host;
+    private final SharedPreferences prefs;
+
+    private final View root;
+    private final View sheet;
+    private final LinearLayout messages;
+    private final ScrollView scroll;
+    private final EditText input;
+    private final Button sendBtn;
+
+    private AiPassPlanner.Catalog catalog; // 懒建缓存
+    private boolean sending;
+
+    public AiChatPanel(Activity activity, String stickyBookId, Host host) {
+        this.activity = activity;
+        this.ctx = activity;
+        this.stickyBookId = stickyBookId;
+        this.host = host;
+        this.prefs = activity.getSharedPreferences(PREF, Context.MODE_PRIVATE);
+        this.root = activity.findViewById(R.id.aiChatRoot);
+        this.sheet = activity.findViewById(R.id.aiChatSheet);
+        this.messages = activity.findViewById(R.id.aiChatMessages);
+        this.scroll = activity.findViewById(R.id.aiChatScroll);
+        this.input = activity.findViewById(R.id.aiChatInput);
+        this.sendBtn = activity.findViewById(R.id.aiChatSend);
+
+        activity.findViewById(R.id.aiChatScrim).setOnClickListener(v -> hide());
+        activity.findViewById(R.id.aiChatClose).setOnClickListener(v -> hide());
+        sendBtn.setOnClickListener(v -> sendCurrent());
+        input.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(Editable s) {
+                prefs.edit().putString(KEY_DRAFT, s.toString()).apply();
+            }
+        });
+        restoreHistory();
+    }
+
+    public static boolean enabled(Context ctx) {
+        return ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+                .getBoolean(KEY_ENABLED, true);
+    }
+
+    /** 设置页「一键清空」：对话上下文＋输入草稿（账本不受影响）。 */
+    public static void clearLocalData(Context ctx) {
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
+                .remove(KEY_DRAFT).remove(KEY_CONTEXT).apply();
+    }
+
+    // ---------------- 悬浮钮 ----------------
+
+    /** 给悬浮钮装圆形裁切与点击行为；显隐听设置开关，由宿主在 onResume 调 refreshFab。 */
+    public void bindFab(ImageView fab) {
+        fab.setOutlineProvider(new ViewOutlineProvider() {
+            @Override public void getOutline(View view, Outline outline) {
+                outline.setOval(0, 0, view.getWidth(), view.getHeight());
+            }
+        });
+        fab.setClipToOutline(true);
+        fab.setOnClickListener(v -> show());
+        refreshFab(fab);
+    }
+
+    public void refreshFab(ImageView fab) {
+        if (fab != null) fab.setVisibility(enabled(ctx) ? View.VISIBLE : View.GONE);
+    }
+
+    // ---------------- 开关面板 ----------------
+
+    public void show() {
+        if (!enabled(ctx)) return;
+        int h = activity.getResources().getDisplayMetrics().heightPixels;
+        ViewGroup.LayoutParams lp = sheet.getLayoutParams();
+        lp.height = h * 2 / 3;
+        sheet.setLayoutParams(lp);
+        root.setVisibility(View.VISIBLE);
+        String draft = prefs.getString(KEY_DRAFT, "");
+        if (draft != null && draft.length() > 0 && input.getText().length() == 0) {
+            input.setText(draft);
+            input.setSelection(draft.length());
+        }
+        if (!prefs.getBoolean(KEY_HINT_SHOWN, false)) {
+            addSystemNote("这里的话会经云端解析，只适合记诵读遍数，别说敏感私事。");
+            prefs.edit().putBoolean(KEY_HINT_SHOWN, true).apply();
+        }
+        scrollToBottom();
+    }
+
+    public void hide() {
+        root.setVisibility(View.GONE);
+    }
+
+    public boolean isShown() {
+        return root.getVisibility() == View.VISIBLE;
+    }
+
+    // ---------------- 发送与响应 ----------------
+
+    private void sendCurrent() {
+        if (sending) return;
+        String text = input.getText().toString().trim();
+        if (text.length() == 0) return;
+        input.setText("");
+        prefs.edit().remove(KEY_DRAFT).apply();
+        addUserBubble(text);
+        appendContext("user", text);
+        final TextView pending = addSystemNote("正在解析…");
+        sending = true;
+        sendBtn.setEnabled(false);
+        AiChatClient.parse(ctx, text, LocalDate.now(), catalog(), contextTurns(),
+                stickyBookId, new AiChatClient.Callback() {
+                    @Override public void onResponse(String responseJson) {
+                        sending = false;
+                        sendBtn.setEnabled(true);
+                        removeView(pending);
+                        handleResponse(responseJson);
+                    }
+
+                    @Override public void onFailure(AiChatClient.Failure f, String friendly) {
+                        sending = false;
+                        sendBtn.setEnabled(true);
+                        removeView(pending);
+                        addAssistantBubble(friendly);
+                        // 原话回填草稿，连上网/服务恢复后改一下就能重发
+                        prefs.edit().putString(KEY_DRAFT, text).apply();
+                        if (input.getText().length() == 0) {
+                            input.setText(text);
+                            input.setSelection(text.length());
+                        }
+                    }
+                });
+    }
+
+    private void handleResponse(String responseJson) {
+        AiPassPlanner.Result r = AiPassPlanner.plan(
+                responseJson, catalog(), LocalDate.now(), counts());
+        switch (r.kind) {
+            case OK:
+                appendContext("assistant", "已解析出 " + r.ops.size() + " 条记账操作，请核对确认卡");
+                addConfirmCard(r.ops);
+                break;
+            case CLARIFY:
+                appendContext("assistant", r.question);
+                addAssistantBubble(r.question);
+                break;
+            case UNPARSABLE: {
+                String msg = r.message != null && r.message.length() > 0 ? r.message
+                        : "这句我没听出要记哪本书哪一篇，可以像这样说：《论语》陽貨加两遍";
+                appendContext("assistant", msg);
+                addAssistantBubble(msg);
+                break;
+            }
+            default: // INVALID：函数回的东西不合契约，整单丢弃
+                addAssistantBubble(AiChatClient.friendly(AiChatClient.Failure.BAD_RESPONSE));
+                break;
+        }
+        scrollToBottom();
+    }
+
+    // ---------------- 确认卡 ----------------
+
+    private void addConfirmCard(List<AiPassPlanner.PlannedOp> ops) {
+        LinearLayout card = new LinearLayout(ctx);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackgroundResource(R.drawable.card_bg);
+        card.setPadding(dp(14), dp(12), dp(14), dp(12));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.topMargin = dp(8);
+        clp.bottomMargin = dp(4);
+        card.setLayoutParams(clp);
+
+        TextView head = new TextView(ctx);
+        head.setText("记账确认");
+        head.setTextSize(15);
+        head.setTextColor(ctx.getColor(R.color.ink));
+        head.setTypeface(head.getTypeface(), android.graphics.Typeface.BOLD);
+        card.addView(head);
+
+        for (AiPassPlanner.PlannedOp op : ops) {
+            TextView line = new TextView(ctx);
+            line.setText(opLine(op));
+            line.setTextSize(14);
+            line.setTextColor(ctx.getColor(R.color.ink));
+            line.setPadding(0, dp(5), 0, 0);
+            card.addView(line);
+        }
+
+        LinearLayout btnRow = new LinearLayout(ctx);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setPadding(0, dp(12), 0, 0);
+        Button confirm = new Button(ctx);
+        confirm.setText("确认记账");
+        confirm.setTextSize(14);
+        confirm.setTextColor(0xFFFFFFFF);
+        confirm.setBackgroundResource(R.drawable.pill_ink);
+        confirm.setMinWidth(0);
+        confirm.setPadding(dp(18), dp(8), dp(18), dp(8));
+        Button cancel = new Button(ctx);
+        cancel.setText("取消");
+        cancel.setTextSize(14);
+        cancel.setTextColor(ctx.getColor(R.color.ink));
+        cancel.setBackgroundResource(R.drawable.pill_outline);
+        cancel.setMinWidth(0);
+        cancel.setPadding(dp(18), dp(8), dp(18), dp(8));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.leftMargin = dp(10);
+        btnRow.addView(confirm);
+        btnRow.addView(cancel, blp);
+        card.addView(btnRow);
+
+        confirm.setOnClickListener(v -> {
+            applyOps(ops);
+            card.removeView(btnRow);
+            TextView receipt = new TextView(ctx);
+            receipt.setText(receiptText(ops));
+            receipt.setTextSize(13.5f);
+            receipt.setTextColor(ctx.getColor(R.color.muted));
+            receipt.setPadding(0, dp(10), 0, 0);
+            card.addView(receipt);
+            appendContext("assistant", "已记上账");
+            if (host != null) host.onAiPassRecorded();
+            scrollToBottom();
+        });
+        cancel.setOnClickListener(v -> {
+            card.removeView(btnRow);
+            TextView receipt = new TextView(ctx);
+            receipt.setText("已取消，没记");
+            receipt.setTextSize(13.5f);
+            receipt.setTextColor(ctx.getColor(R.color.muted));
+            receipt.setPadding(0, dp(10), 0, 0);
+            card.addView(receipt);
+            scrollToBottom();
+        });
+
+        messages.addView(card);
+        scrollToBottom();
+    }
+
+    /** 确认卡一行：书/篇 · 日期 · 动作（现值 → 落账后），全由本地结构化字段拼。 */
+    private String opLine(AiPassPlanner.PlannedOp op) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("《").append(bookTitle(op.bookId)).append("》");
+        if (op.bookScope) {
+            sb.append("全书 ").append(op.chapterCount).append(" 篇");
+        } else {
+            sb.append(chapterName(op));
+        }
+        sb.append(" · ").append(dateLabel(op.date));
+        sb.append(" · ");
+        if (op.set) sb.append("改为 ").append(op.value).append(" 遍");
+        else if (op.value > 0) sb.append("+").append(op.value).append(" 遍");
+        else sb.append("−").append(-op.value).append(" 遍");
+        sb.append("（");
+        if (op.bookScope) {
+            sb.append(BookCountFormat.wholeBook(op.before, op.chapterCount))
+                    .append(" → ")
+                    .append(BookCountFormat.wholeBook(op.after, op.chapterCount))
+                    .append(" 遍");
+        } else {
+            sb.append(op.before).append(" → ").append(op.after).append(" 遍");
+        }
+        sb.append("）");
+        return sb.toString();
+    }
+
+    private void applyOps(List<AiPassPlanner.PlannedOp> ops) {
+        PassCounter pc = PassCounter.get(ctx);
+        for (AiPassPlanner.PlannedOp op : ops) {
+            if (op.bookScope) {
+                pc.manualStepWholeBookOn(op.bookId, op.chapterCount, op.date, op.delta);
+            } else {
+                pc.manualAdjustChapter(op.bookId, op.chapterIndex, op.date, op.delta);
+            }
+        }
+    }
+
+    /** 回执：落账后再读一次账本的真实值，不拿预览冒充结果（§2）。 */
+    private String receiptText(List<AiPassPlanner.PlannedOp> ops) {
+        StringBuilder sb = new StringBuilder("已记上：");
+        ChapterStatsStore cs = ChapterStatsStore.get(ctx);
+        for (int i = 0; i < ops.size(); i++) {
+            AiPassPlanner.PlannedOp op = ops.get(i);
+            if (i > 0) sb.append("；");
+            sb.append("《").append(bookTitle(op.bookId)).append("》");
+            if (op.bookScope) {
+                int sum = 0;
+                for (int c = 0; c < op.chapterCount; c++) {
+                    sum += cs.chapterToday(op.bookId, c, op.date);
+                }
+                sb.append("全书").append(dateLabel(op.date)).append(" ")
+                        .append(BookCountFormat.wholeBook(sum, op.chapterCount)).append(" 遍");
+            } else {
+                sb.append(chapterName(op)).append(dateLabel(op.date)).append(" ")
+                        .append(cs.chapterToday(op.bookId, op.chapterIndex, op.date)).append(" 遍");
+            }
+        }
+        sb.append("\n记错了可用首页步进器改");
+        return sb.toString();
+    }
+
+    // ---------------- 消息气泡 ----------------
+
+    private void addUserBubble(String text) {
+        LinearLayout row = row(Gravity.END);
+        TextView tv = bubble(text, true);
+        row.addView(tv);
+        messages.addView(row);
+        scrollToBottom();
+    }
+
+    private void addAssistantBubble(String text) {
+        LinearLayout row = row(Gravity.START);
+        TextView tv = bubble(text, false);
+        row.addView(tv);
+        messages.addView(row);
+        scrollToBottom();
+    }
+
+    private TextView addSystemNote(String text) {
+        TextView tv = new TextView(ctx);
+        tv.setText(text);
+        tv.setTextSize(12);
+        tv.setTextColor(ctx.getColor(R.color.muted));
+        tv.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(8);
+        lp.bottomMargin = dp(2);
+        tv.setLayoutParams(lp);
+        messages.addView(tv);
+        scrollToBottom();
+        return tv;
+    }
+
+    private LinearLayout row(int gravity) {
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(gravity);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(8);
+        row.setLayoutParams(lp);
+        return row;
+    }
+
+    private TextView bubble(String text, boolean user) {
+        TextView tv = new TextView(ctx);
+        tv.setText(text);
+        tv.setTextSize(14.5f);
+        tv.setPadding(dp(12), dp(8), dp(12), dp(8));
+        tv.setMaxWidth(dp(280));
+        if (user) {
+            tv.setBackgroundResource(R.drawable.pill_ink);
+            tv.setTextColor(0xFFFFFFFF);
+        } else {
+            tv.setBackgroundResource(R.drawable.card_bg);
+            tv.setTextColor(ctx.getColor(R.color.ink));
+        }
+        return tv;
+    }
+
+    private void removeView(View v) {
+        if (v != null && v.getParent() instanceof ViewGroup) {
+            ((ViewGroup) v.getParent()).removeView(v);
+        }
+    }
+
+    private void scrollToBottom() {
+        scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+    }
+
+    // ---------------- 目录与现值 ----------------
+
+    private AiPassPlanner.Catalog catalog() {
+        if (catalog != null) return catalog;
+        catalog = new AiPassPlanner.Catalog();
+        for (PlanBooks.BookInfo info : PlanBooks.KNOWN) {
+            ContentRepo.Book b = ContentRepo.load(ctx, info.bookId);
+            if (b == null || b.chapters.isEmpty()) continue;
+            List<String> titles = new ArrayList<>();
+            for (int i = 0; i < b.chapters.size(); i++) {
+                String t = b.chapters.get(i).title;
+                if (t == null || t.trim().isEmpty()) {
+                    t = "第" + (i + 1) + info.unitName;
+                }
+                titles.add(t.trim());
+            }
+            String title = b.title != null && !b.title.isEmpty() ? b.title : info.title;
+            catalog.books.add(new AiPassPlanner.Book(info.bookId, title, titles));
+        }
+        return catalog;
+    }
+
+    private AiPassPlanner.CurrentCounts counts() {
+        return (bookId, idx, date) ->
+                ChapterStatsStore.get(ctx).chapterToday(bookId, idx, date);
+    }
+
+    private String bookTitle(String bookId) {
+        AiPassPlanner.Book b = catalog().find(bookId);
+        return b != null ? b.title : bookId;
+    }
+
+    private String chapterName(AiPassPlanner.PlannedOp op) {
+        AiPassPlanner.Book b = catalog().find(op.bookId);
+        if (b == null || op.chapterIndex < 0 || op.chapterIndex >= b.chapterCount()) {
+            return "第" + (op.chapterIndex + 1) + "篇";
+        }
+        String t = b.chapterTitles.get(op.chapterIndex);
+        PlanBooks.BookInfo info = PlanBooks.infoOf(op.bookId);
+        String unit = info != null ? info.unitName : "篇";
+        if (t.startsWith("第")) return t;
+        return t + unit;
+    }
+
+    private String dateLabel(LocalDate date) {
+        LocalDate today = LocalDate.now();
+        if (date.equals(today)) return "今日";
+        String md = "（" + date.getMonthValue() + "月" + date.getDayOfMonth() + "日）";
+        if (date.equals(today.minusDays(1))) return "昨日" + md;
+        if (date.equals(today.minusDays(2))) return "前日" + md;
+        return date.toString();
+    }
+
+    // ---------------- 上下文（只存本机最近 10 轮） ----------------
+
+    private final List<String[]> context = new ArrayList<>();
+
+    private void restoreHistory() {
+        String raw = prefs.getString(KEY_CONTEXT, "");
+        if (raw == null || raw.isEmpty()) return;
+        try {
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String role = o.optString("role", "");
+                String text = o.optString("text", "");
+                context.add(new String[]{role, text});
+                // 历史回放：只回放对话气泡，确认卡不重建（账以账本为准）
+                if ("user".equals(role)) addUserBubble(text);
+                else if (!text.startsWith("已解析出")) addAssistantBubble(text);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void appendContext(String role, String text) {
+        context.add(new String[]{role, text});
+        while (context.size() > MAX_CONTEXT_MSGS) context.remove(0);
+        try {
+            JSONArray arr = new JSONArray();
+            for (String[] t : context) {
+                JSONObject o = new JSONObject();
+                o.put("role", t[0]);
+                o.put("text", t[1]);
+                arr.put(o);
+            }
+            prefs.edit().putString(KEY_CONTEXT, arr.toString()).apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private List<String[]> contextTurns() {
+        return new ArrayList<>(context);
+    }
+
+    private int dp(int v) {
+        return Math.round(v * ctx.getResources().getDisplayMetrics().density);
+    }
+}

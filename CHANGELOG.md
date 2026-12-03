@@ -3,6 +3,23 @@
 本项目按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 维护，
 版本号遵循语义化版本。每版条目记发布提交短 hash 与对比链接。
 
+## [1.39.0] - 2026-12-03
+
+发布提交：待回填（本版由发版流程回填）· 需求与设计：`docs/ai-chat-bubble/DESIGN.md`，任务清单：`docs/ai-chat-bubble/TASKLIST-V1390.md`
+
+### 新增
+- AI 记遍数（气泡本体，v1.40.0 建议消息不在本版）：首页与篇目页右下角新增朱砂圈点悬浮钮（定稿图 `quandian-icon-final.png` 圆形裁切；首页浮在迷你播放条上方、播放条高度变化时跟随让位；阅读页不放）。点开底部升起对话层「记遍数」：说一句读了什么（如「陽貨加两遍」「中庸昨天读了一遍」），云端函数解析成记账操作，先出确认卡（书/篇/日期/动作/现值→落账后，全部由 App 用本地结构化字段拼装，不用模型文案），点「确认记账」才落账、取消整卡作废；落账回执的数值落账后重读账本回显。支持整本/单篇、相对增减、单篇绝对值（改成 N 遍，App 侧按「目标值−现值」换算 delta）、今日/昨日/前天（更早或含糊由函数反问），一句多事同卡同进同退
+- 落账纪律：AI 路径只经 `PassCounter`——新增带日期转调入口 `manualAdjustChapter` / `manualStepWholeBookOn`（内部仍是 `ChapterStatsStore.adjustChapterToday`，store 方法本就带 date 参数），旧 `manualAdjustChapterToday` / `manualStepWholeBook` 改为转调、语义不变；`tools/check_single_writer.sh` 绿灯且基线未动（PassCounter 内 `adjustChapterToday` 调用点计数不变）。解析与校验收口为纯逻辑 `AiPassPlanner`（请求组装、响应三态、§3 字段约束双边校验、set→delta 换算、确认卡预览逐篇钳 0 求和），网络收口为 `AiChatClient`（非流式 POST、离线/未配置/未部署/异常五态分开转大白话，无网明示并保留草稿，绝不假装已记）
+- 云端函数源码入仓：`supabase/functions/xiange-chat/index.ts`——固定系统提示词、严格 JSON 三态响应、上游强制 `provider.data_collection=deny`、按 IP 限速（默认 10/分、100/天，内存计数 best-effort，硬闸为 OpenRouter 月度上限，注释如实标注）；只读 `OPENROUTER_API_KEY` 一个 Secret，不连数据库、不读 service_role。App 侧只有函数 URL 与 publishable key（访客牌）——key 值不进源码，构建时由 `build-manual.sh` 从 `ai_chat_key.txt`（.gitignore）生成 `AiChatSecrets`（与 StoreSecrets 同办法）；OpenRouter key 只在云端 Secrets
+- 对话上下文只存本机最近 10 轮（供「它再加一遍」消指代）、草稿存 reader_prefs 不丢；设置页新增「AI 记遍数」组：开关（默认开，关掉悬浮钮消失）、隐私说明、清空 AI 对话（上下文＋草稿，账本不动）；对话层预留 v1.40.0 建议 chip 容器（本版恒空 GONE）
+
+### 验收
+- 桌面 harness：新增 `tools/ai_chat_harness/AiPassPlannerHarness` 48/48——§5 样例表的 App 侧一半（ok 例 ops 与应调 PassCounter 入口/参数逐条对位、set→delta 换算、整本逐篇钳 0 预览、日期下界）＋clarify/unparsable 透传＋19 条非法响应反例（整单 INVALID）＋请求组装（目录/上下文/stickyBookId）；输出存 `tools/ai_chat_harness/harness_output_v1390.txt`
+- 全量回归：PassHarness 33/33；NoteCueHarness 49/49；NoteCueSliceHarness 108/108；SpeedControlHarness 34/34；SpeedHarness 14/14；PlanHarness 43/43；CompletionHarness 13/13；BookCountHarness 11/11；ChapterStatHarness 38/38；BookCardHarness 60/60；NotesHarness 6/6；HandleHarness 8/8；UpdateHarness 62/62；V1370Harness 24/24；reader_note（node）20/20；`tools/check_single_writer.sh` 绿灯。ChapterEditHarness 34/36——失败 2 条与 v1.38.0 条目所记为同一既有日期敏感问题（pristine HEAD 同为 34/36），与本版无关
+- 构建与包身份：`bash build-manual.sh` 全量通过，aapt badging 实测 versionCode 64 / versionName 1.39.0；APK size 43140414、md5 0d0dadf2ec495cc8779a78082d2d38e9、sha256 e665b33c13c2a9b828e92ee5dba879b37437b69f91060790dc265138c733b851
+- 函数部署状态（如实）：**xiange-chat 尚未部署**。部署需要 Supabase Management API 访问令牌（PAT）：本机无 supabase CLI/令牌，`custom.supabase` 连接器只有 PostgREST 数据通道（实测 keepalive 读 200、通道本身是通的），Drive 旧 PAT 已于 2026-11-25 实测失效；函数端点实测 404（未部署）。因此 §7.2 的 golden 联测未跑——App 侧契约已由 fixture harness 验通，待用户提供新 PAT（或本人在控制台部署）后补部署＋联测，App 不用改。未部署期间 App 内发送会明示「云端服务还没上线」，不假装能记
+- 真机未验（如实）：本机无 KVM、安卓模拟器起不来，未声称模拟器或真机验证；最终验收在用户真机——悬浮钮不挡播放条按钮、对话层升起/关闭、确认卡数值与落账回执对账、断网草稿保留、设置关开关钮消失（且须待函数部署后才能验在线解析全程）
+
 ## [1.38.0] - 2026-12-03
 
 发布提交：86389a7 · 对比：https://github.com/gty3310/shixi/compare/v1.37.1...v1.38.0（本版需求由用户 2026-11-29 定稿、2026-12-03 开工，任务清单见 `docs/v1380/TASKLIST.md`）

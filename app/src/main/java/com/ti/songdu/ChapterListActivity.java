@@ -7,6 +7,7 @@ import android.graphics.Typeface;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.ViewGroup;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -30,6 +31,9 @@ public class ChapterListActivity extends Activity {
     private ContentRepo.Book book;
     private LinearLayout list;
     private TextView loopScopeBtn, hint, wholeCount;
+    // v1.39.0 AI 记遍数：本页同挂悬浮钮＋对话层，粘性书＝本页这本书
+    private AiChatPanel aiPanel;
+    private ImageView fabAi;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -79,12 +83,17 @@ public class ChapterListActivity extends Activity {
         });
         refreshScopeBtn();
         buildList();
+        // v1.39.0 AI 记遍数挂载（落账后回调 buildList 刷新本页数字）
+        aiPanel = new AiChatPanel(this, bookId, this::buildList);
+        fabAi = findViewById(R.id.fabAiChat);
+        aiPanel.bindFab(fabAi);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         buildList();
+        if (aiPanel != null) aiPanel.refreshFab(fabAi);
     }
 
     private boolean isScopeChapter() {

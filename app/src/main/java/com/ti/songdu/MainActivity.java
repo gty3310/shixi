@@ -29,6 +29,8 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.GridLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -67,6 +69,9 @@ public class MainActivity extends Activity implements PlayerService.Listener {
     public static final String EXTRA_OPEN_ADD = "open_add_dialog";
 
     private TextView tvDate, tvEmpty;
+    // v1.39.0 AI 记遍数：悬浮钮＋对话层（篇目页同挂一份，阅读页不放）
+    private AiChatPanel aiPanel;
+    private ImageView fabAi;
     private TextView nowTitle, nowPos, nowDur, btnBarToggle, nowLoop;
     /** v1.11.0 播放器栏「悬浮字幕」钮（状态靠样式，见 refreshOverlayBtn） */
     private TextView btnOverlaySub;
@@ -222,6 +227,14 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         btnOverlaySub = findViewById(R.id.btnOverlaySub);
         btnOverlaySub.setOnClickListener(v -> toggleOverlayWanted());
         refreshOverlayBtn();
+
+        // v1.39.0 AI 记遍数挂载：悬浮钮浮在迷你播放条上方，播放条高度变化时跟随让位
+        aiPanel = new AiChatPanel(this, null, this::refreshAll);
+        fabAi = findViewById(R.id.fabAiChat);
+        aiPanel.bindFab(fabAi);
+        findViewById(R.id.playerBar).addOnLayoutChangeListener(
+                (v, l, t, r, b, ol, ot, orr, ob) -> placeAiFab());
+        placeAiFab();
 
         speedPanel = new SpeedPanelView(this, store, speedApplier);
         speedRow.addView(speedPanel, new LinearLayout.LayoutParams(
@@ -3691,6 +3704,8 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         }
         PlayerService.listener = this;
         refreshAll();
+        if (aiPanel != null) aiPanel.refreshFab(fabAi); // 设置页可能刚关掉 AI 记遍数开关
+        placeAiFab();
         refreshOverlayBtn(); // 设置页可能刚改过显示意愿，回来同步钮的样式
         // v1.10.0：从系统设置授权页回来——权限已给就立即把悬浮件拉起来，不等下次冷启动
         if (pendingOverlayGrant) {
@@ -3704,6 +3719,24 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         if (speedPanel != null) speedPanel.collapse(); // v1.33.0 锁屏/切走收起倍速滑杆（状态表 5）
         if (PlayerService.listener == this) PlayerService.listener = null;
         super.onPause();
+    }
+
+    /** v1.39.0 悬浮钮定位：底边落在迷你播放条上沿再高 16dp（播放条高度随内容变，量实高不写死）。 */
+    private void placeAiFab() {
+        if (fabAi == null) return;
+        View bar = findViewById(R.id.playerBar);
+        View overlay = findViewById(R.id.aiOverlay);
+        if (bar == null || overlay == null || overlay.getHeight() == 0) return;
+        int[] bl = new int[2];
+        int[] ol = new int[2];
+        bar.getLocationOnScreen(bl);
+        overlay.getLocationOnScreen(ol);
+        int margin = (ol[1] + overlay.getHeight()) - bl[1] + dp(16);
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) fabAi.getLayoutParams();
+        if (lp.bottomMargin != margin) {
+            lp.bottomMargin = margin;
+            fabAi.setLayoutParams(lp);
+        }
     }
 
     private int dp(int v) {

@@ -427,6 +427,38 @@ public class SettingsActivity extends Activity {
 
         addDivider(root);
 
+        // ---------- AI 记遍数组（v1.39.0） ----------
+        addGroupTitle(root, "AI 记遍数");
+        TextView aiHint = new TextView(this);
+        aiHint.setText("首页和篇目页右下角的朱砂圈点钮：点开说一句读了什么，解析成遍数、"
+                + "你确认了才记账。解析经云端进行，钥匙（OpenRouter key）只在云端、"
+                + "不在手机里；这里只适合记诵读遍数，别说敏感私事。");
+        aiHint.setTextSize(13);
+        aiHint.setTextColor(getColor(R.color.muted));
+        aiHint.setPadding(0, dp(2), 0, dp(2));
+        root.addView(aiHint);
+        addSegRow(root, "AI 记遍数", new String[]{"开", "关"},
+                AiChatPanel.enabled(this) ? 0 : 1,
+                idx -> getSharedPreferences("reader_prefs", MODE_PRIVATE).edit()
+                        .putBoolean(AiChatPanel.KEY_ENABLED, idx == 0).apply());
+        LinearLayout rowAiClear = rowLine();
+        TextView labAiClear = rowLabel("清空 AI 对话");
+        labAiClear.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        rowAiClear.addView(labAiClear);
+        TextView aiClearGo = new TextView(this);
+        aiClearGo.setText("清 ›");
+        aiClearGo.setTextSize(14);
+        aiClearGo.setTextColor(getColor(R.color.accent));
+        rowAiClear.addView(aiClearGo);
+        rowAiClear.setOnClickListener(v -> {
+            AiChatPanel.clearLocalData(this);
+            Toast.makeText(this, "AI 对话与草稿已清空（账本没动）", Toast.LENGTH_SHORT).show();
+        });
+        root.addView(rowAiClear);
+
+        addDivider(root);
+
         // ---------- 关于组（v1.18.0：更新日志常驻入口＋版本显示） ----------
         addGroupTitle(root, "关于");
         LinearLayout rowVer = rowLine();

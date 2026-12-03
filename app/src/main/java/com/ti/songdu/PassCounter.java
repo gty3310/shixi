@@ -187,18 +187,30 @@ public final class PassCounter {
 
     /** 手动增减某篇今日遍数（±1 步进器、改数弹框的差值都走这里）。 */
     public void manualAdjustChapterToday(String bookId, int chapterIndex, int delta) {
-        if (bookId == null || chapterIndex < 0 || delta == 0) return;
-        ChapterStatsStore.get(app).adjustChapterToday(bookId, chapterIndex,
-                LocalDate.now(), delta);
+        manualAdjustChapter(bookId, chapterIndex, LocalDate.now(), delta);
+    }
+
+    /**
+     * v1.39.0 手动增减某篇指定日期的遍数（AI 记遍数的昨天/前天补记走这里）。
+     * 与今日版同一入口、同一账本口径（合计为口径、下限 0、增入 m 路），
+     * 只是日期由调用方给——写入口仍只此一家，红线不破。
+     */
+    public void manualAdjustChapter(String bookId, int chapterIndex, LocalDate day, int delta) {
+        if (bookId == null || chapterIndex < 0 || day == null || delta == 0) return;
+        ChapterStatsStore.get(app).adjustChapterToday(bookId, chapterIndex, day, delta);
     }
 
     /** 手动整本步进：每一篇今日同增减 delta（单篇下限 0，由账本口径保证）。 */
     public void manualStepWholeBook(String bookId, int chapterCount, int delta) {
-        if (bookId == null || chapterCount <= 0 || delta == 0) return;
+        manualStepWholeBookOn(bookId, chapterCount, LocalDate.now(), delta);
+    }
+
+    /** v1.39.0 手动整本步进·指定日期版（AI 记遍数的昨天/前天整本补记走这里）。 */
+    public void manualStepWholeBookOn(String bookId, int chapterCount, LocalDate day, int delta) {
+        if (bookId == null || chapterCount <= 0 || day == null || delta == 0) return;
         ChapterStatsStore cs = ChapterStatsStore.get(app);
-        LocalDate today = LocalDate.now();
         for (int i = 0; i < chapterCount; i++) {
-            cs.adjustChapterToday(bookId, i, today, delta);
+            cs.adjustChapterToday(bookId, i, day, delta);
         }
     }
 
