@@ -125,6 +125,10 @@ public class MainActivity extends Activity implements PlayerService.Listener {
     private final Map<String, View> groupHeaderViews = new HashMap<>();
     /** 组名 → 当前可见的组内行（篇行＋可能的提示行，按显示顺序；重排子视图用） */
     private final Map<String, java.util.List<View>> groupRowViews = new HashMap<>();
+    /** v1.38.0 单轨分章书（大学/中庸）：已展开的 bookId 集合（持久化 ui_prefs/expandedBooks） */
+    private final Set<String> expandedBooks = new HashSet<>();
+    /** v1.38.0 单轨分章书：轨 id → 当前可见的节行（＋可能的提示行；重排子视图用） */
+    private final Map<String, java.util.List<View>> bookRowViews = new HashMap<>();
     /** v1.14.1：拖拽中已投递待执行的视图重排（合并多次 ENTERED 只排一次，见 postRebuildChildOrder） */
     private boolean dragRebuildPosted = false;
     private boolean showingCalendar = false;
@@ -196,6 +200,8 @@ public class MainActivity extends Activity implements PlayerService.Listener {
 
         expandedGroups.addAll(getSharedPreferences("ui_prefs", MODE_PRIVATE)
                 .getStringSet("expandedGroups", new HashSet<>()));
+        expandedBooks.addAll(getSharedPreferences("ui_prefs", MODE_PRIVATE)
+                .getStringSet("expandedBooks", new HashSet<>()));
 
         LocalDate today = LocalDate.now();
         tvDate.setText(String.format("%d年%d月%d日 · %s",
@@ -1100,16 +1106,43 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         cardViews.clear();
         groupHeaderViews.clear();
         groupRowViews.clear();
+        bookRowViews.clear();
         LayoutInflater inflater = LayoutInflater.from(this);
         int n = store.tracks.size();
         int i = 0;
         while (i < n) {
             Track t = store.tracks.get(i);
             if (t.group == null) {
-                View card = inflater.inflate(R.layout.item_track, listContainer, false);
-                bindCard(card, t);
-                cardViews.put(t.id, card);
-                listContainer.addView(card);
+                SingleBook sb = chapteredSingleBook(t);
+                if (sb == null) {
+                    View card = inflater.inflate(R.layout.item_track, listContainer, false);
+                    bindCard(card, t);
+                    cardViews.put(t.id, card);
+                    listContainer.addView(card);
+                } else {
+                    // v1.38.0 单轨分章书（大学/中庸）：与论语组同式的主卡＋节行，
+                    // 不再走单曲卡（带圈步进器/老账统计随之退场）
+                    View header = buildBookHeader(t, sb);
+                    cardViews.put(t.id, header);
+                    listContainer.addView(header);
+                    java.util.List<View> rows = new ArrayList<>();
+                    int nCh = sb.book.chapters.size();
+                    if (expandedBooks.contains(sb.bookId)) {
+                        for (int c = 0; c < nCh; c++) rows.add(buildBookChapterRow(t, sb, c));
+                    } else {
+                        int shown = 0;
+                        for (int c = 0; c < nCh; c++) {
+                            if (ChapterStatsStore.get(this).chapterToday(sb.bookId, c, LocalDate.now()) > 0) {
+                                rows.add(buildBookChapterRow(t, sb, c));
+                                shown++;
+                            }
+                        }
+                        int hidden = nCh - shown;
+                        if (hidden > 0) rows.add(buildBookHintRow(t, sb, hidden));
+                    }
+                    bookRowViews.put(t.id, rows);
+                    for (View r : rows) listContainer.addView(r);
+                }
                 i++;
             } else {
                 int j = i + 1;
@@ -1418,10 +1451,471 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         buildTrackList();
     }
 
+    // ---------- v1.38.0 单轨分章书（大学/中庸）主卡：与论语组头同式 ----------
+    /**
+     * 单轨分章书的识别：整本书在列表里只有一轨（group==null 的整轨）、对得上
+     * PlanBooks 分章口径（chapterCount>1）、内容包章数与 PlanBooks 一致——四条
+     * 全合才按组头卡渲染。大学（12 节）/中庸（24 小节）即此形态；其余单曲书
+     * （自加音频、无内容包、章数对不上）维持单曲卡原样。
+     */
+    private static final class SingleBook {
+        final String bookId;
+        final PlanBooks.BookInfo info;
+        final ContentRepo.Book book;
+        SingleBook(String bookId, PlanBooks.BookInfo info, ContentRepo.Book book) {
+            this.bookId = bookId; this.info = info; this.book = book;
+        }
+    }
+
+    private SingleBook chapteredSingleBook(Track t) {
+        String bid = PlanBooks.bookIdOfTrackFull(t);
+        if (bid == null) return null;
+        PlanBooks.BookInfo info = PlanBooks.infoOf(bid);
+        if (info == null || info.chapterCount <= 1) return null;
+        java.util.List<Track> ts = PlanBooks.tracksOfBook(store, bid);
+        if (ts.size() != 1 || !ts.get(0).id.equals(t.id)) return null;
+        ContentRepo.Book book = homeBook(bid);
+        if (book == null || book.chapters.size() != info.chapterCount) return null;
+        return new SingleBook(bid, info, book);
+    }
+
+    /** 首页用内容包：与篇目页同口径——已选 AI 声音时章界走该声音的时间轴 */
+    private ContentRepo.Book homeBook(String bookId) {
+        ContentRepo.Book b = ContentRepo.load(this, bookId);
+        if (b != null && VoicePref.isAssetVoice(VoicePref.getVoice(this, bookId))) {
+            ContentRepo.Book vb = ContentRepo.loadVoice(this, bookId,
+                    VoicePref.getVoice(this, bookId));
+            if (vb != null) b = vb;
+        }
+        return b;
+    }
+
+    /** 本版首页主卡内的单位词：中庸按用户定稿口径称「小节」，余用 PlanBooks 口径 */
+    private static String displayUnit(PlanBooks.BookInfo info) {
+        return "zhongyong".equals(info.bookId) ? "小节" : info.unitName;
+    }
+
+    private void toggleBook(String bookId) {
+        if (expandedBooks.contains(bookId)) expandedBooks.remove(bookId);
+        else expandedBooks.add(bookId);
+        getSharedPreferences("ui_prefs", MODE_PRIVATE).edit()
+                .putStringSet("expandedBooks", new HashSet<>(expandedBooks)).apply();
+        buildTrackList();
+    }
+
+    private View buildBookHintRow(Track t, SingleBook sb, int hidden) {
+        TextView tv = buildHintRow(displayUnit(sb.info), hidden, v -> toggleBook(sb.bookId));
+        tv.setTag(t.id);
+        return tv;
+    }
+
+    /**
+     * 单轨分章书组头（与 buildGroupHeader 的分章账分支同式）：朱砂竖条＋米色底；
+     * 第一行书名＋「全X节/小节」＋章列表入口，右上角整本步进器；其下整本统计行
+     * （分章账派生＋设置勾选，拼法与组头逐字一致）、本月进度、整本阅读/播放钮；
+     * 右端展开三角，整卡点击切换展开、长按按轨拖动。
+     */
+    private View buildBookHeader(Track t, final SingleBook sb) {
+        final PlanBooks.BookInfo info = sb.info;
+        final String bookId = sb.bookId;
+        final int nCh = info.chapterCount;
+        final String unit = displayUnit(info);
+        ChapterStatsStore stats = ChapterStatsStore.get(this);
+        LocalDate today = LocalDate.now();
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xFFF3ECDC);
+        bg.setCornerRadius(dp(14));
+        row.setBackground(bg);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.bottomMargin = dp(12);
+        row.setLayoutParams(rlp);
+        row.setTag(t.id);
+
+        View bar = new View(this);
+        bar.setBackgroundColor(getColor(R.color.accent));
+        LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(dp(5),
+                ViewGroup.LayoutParams.MATCH_PARENT);
+        barLp.topMargin = dp(10);
+        barLp.bottomMargin = dp(10);
+        barLp.leftMargin = dp(8);
+        bar.setLayoutParams(barLp);
+        row.addView(bar);
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(12), dp(11), dp(6), dp(11));
+        col.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        row.addView(col);
+
+        LinearLayout line1 = new LinearLayout(this);
+        line1.setOrientation(LinearLayout.HORIZONTAL);
+        line1.setGravity(Gravity.CENTER_VERTICAL);
+        TextView name = new TextView(this);
+        name.setText("《" + info.title + "》");
+        name.setTextSize(18);
+        name.setTypeface(null, Typeface.BOLD);
+        name.setTextColor(getColor(R.color.ink));
+        line1.addView(name);
+        TextView all = new TextView(this);
+        all.setText("  全" + cnNum(nCh) + unit);
+        all.setTextSize(13);
+        all.setTextColor(getColor(R.color.muted));
+        line1.addView(all);
+        TextView chEntry = new TextView(this);
+        chEntry.setText("  章列表 ›");
+        chEntry.setTextSize(13);
+        chEntry.setTextColor(getColor(R.color.accent));
+        chEntry.setOnClickListener(v -> startActivity(new Intent(this, ChapterListActivity.class)
+                .putExtra(ChapterListActivity.EXTRA_BOOK_ID, bookId)));
+        line1.addView(chEntry);
+        // 整本步进器（与组头定稿版式一致）：字形 −/＋ 无框，整本 + ＝每一节
+        // 今日 +1，走 PassCounter.manualStepWholeBook；数字为分章账派生平均
+        View sp = new View(this);
+        sp.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1));
+        line1.addView(sp);
+        TextView labT = new TextView(this);
+        labT.setText("今日");
+        labT.setTextSize(13);
+        labT.setTextColor(getColor(R.color.muted));
+        line1.addView(labT);
+        TextView gMinus = stepGlyph("−");
+        gMinus.setOnClickListener(v -> {
+            PassCounter.get(this).manualStepWholeBook(bookId, nCh, -1);
+            refreshAll();
+        });
+        line1.addView(gMinus);
+        TextView num = new TextView(this);
+        num.setText(BookCountFormat.wholeBookToday(stats.bookTotalOn(bookId, today), nCh));
+        num.setTextSize(22);
+        num.setTypeface(null, Typeface.BOLD);
+        num.setTextColor(getColor(R.color.accent));
+        num.setPadding(dp(2), dp(4), dp(2), dp(4));
+        line1.addView(num);
+        TextView gPlus = stepGlyph("＋");
+        gPlus.setOnClickListener(v -> {
+            PassCounter.get(this).manualStepWholeBook(bookId, nCh, 1);
+            refreshAll();
+        });
+        line1.addView(gPlus);
+        TextView labB = new TextView(this);
+        labB.setText("遍");
+        labB.setTextSize(13);
+        labB.setTextColor(getColor(R.color.muted));
+        line1.addView(labB);
+        col.addView(line1);
+
+        // 整本统计行：与组头同一拼法——ChapterStatLine 整本窗口派生＋cardStatKeys
+        // 勾选＋BookCountFormat.wholeBook 折算，不另写第二套派生/拼串
+        TextView statsLine = new TextView(this);
+        ChapterStatLine.Counts bookCounts = new ChapterStatLine.Counts() {
+            @Override public int on(LocalDate d) { return stats.bookTotalOn(bookId, d); }
+            @Override public int total() { return stats.bookTotal(bookId); }
+        };
+        StringBuilder bsb = new StringBuilder();
+        for (String k : cardStatKeys()) {
+            if (bsb.length() > 0) bsb.append(" · ");
+            bsb.append(cardStatLabel(k)).append(' ')
+                    .append(BookCountFormat.wholeBook(ChapterStatLine.count(k, bookCounts, today), nCh))
+                    .append(" 遍");
+        }
+        statsLine.setText(bsb.toString());
+        statsLine.setTextSize(12);
+        statsLine.setTextColor(getColor(R.color.muted));
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = dp(4);
+        statsLine.setLayoutParams(slp);
+        col.addView(statsLine);
+
+        int monthPian = 0;
+        for (int c = 0; c < nCh; c++) {
+            if (stats.chapterSumBetween(bookId, c, Store.monthFirst(), today) > 0) monthPian++;
+        }
+        TextView progLine = new TextView(this);
+        progLine.setText("本月进度 " + monthPian + " / " + nCh + " " + unit);
+        progLine.setTextSize(12);
+        progLine.setTextColor(getColor(R.color.muted));
+        LinearLayout.LayoutParams pglp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pglp.topMargin = dp(2);
+        progLine.setLayoutParams(pglp);
+        col.addView(progLine);
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams brlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        brlp.topMargin = dp(8);
+        btnRow.setLayoutParams(brlp);
+        TextView btnRead = headerActionBtn("阅读");
+        btnRead.setOnClickListener(v -> openReader(t));
+        btnRow.addView(btnRead);
+        TextView btnPlay = headerActionBtn("播放");
+        btnPlay.setOnClickListener(v -> playWholeBook(t, sb));
+        btnRow.addView(btnPlay);
+        col.addView(btnRow);
+
+        TextView tri = new TextView(this);
+        tri.setText(expandedBooks.contains(bookId) ? "▲" : "▼");
+        tri.setTextSize(15);
+        tri.setTextColor(getColor(R.color.accent));
+        tri.setPadding(dp(6), dp(10), dp(12), 0);
+        row.addView(tri);
+
+        row.setOnClickListener(v -> toggleBook(bookId));
+        // 长按拖动排序：与单曲卡同一手势（整轨一个条目，节序固定不单独拖）
+        row.setOnLongClickListener(v -> {
+            ClipData.Item item = new ClipData.Item(t.id);
+            ClipData data = new ClipData("track", new String[]{ClipDescription.MIMETYPE_TEXT_PLAIN}, item);
+            v.startDragAndDrop(data, new View.DragShadowBuilder(v), v, 0);
+            v.setVisibility(View.INVISIBLE);
+            return true;
+        });
+        row.setOnDragListener(trackDragListener);
+        return row;
+    }
+
+    /** 某节在整本原始时间轴上的 [起, 止)（未缩放）；无可播句子返回 null（与篇目页同口径） */
+    private static long[] chapterRange(ContentRepo.Book book, int idx) {
+        long start = -1, end = -1;
+        for (ContentRepo.Sentence sn : book.chapters.get(idx).sentences) {
+            if (sn.noAudio || sn.startMs < 0) continue;
+            if (start < 0) start = sn.startMs;
+            if (sn.endMs > end) end = sn.endMs;
+        }
+        return (start < 0 || end <= start) ? null : new long[]{start, end};
+    }
+
+    private void playBookChapter(Track t, SingleBook sb, int idx, long start, long end) {
+        Intent i = new Intent(this, PlayerService.class)
+                .setAction(PlayerService.ACTION_PLAY_CHAPTER)
+                .putExtra(PlayerService.EXTRA_TRACK_ID, t.id)
+                .putExtra(PlayerService.EXTRA_CH_BOOK, sb.bookId)
+                .putExtra(PlayerService.EXTRA_CH_INDEX, idx)
+                .putExtra(PlayerService.EXTRA_CH_START, start)
+                .putExtra(PlayerService.EXTRA_CH_END, end);
+        startService(i);
+    }
+
+    /**
+     * 整本播放（镜像篇目页 playWhole 的单轨书分支）：正播本书则暂停/继续切换，
+     * 否则以全书音频范围从头播——逐节遍数由播放服务的分章监测照常记账。
+     */
+    private void playWholeBook(Track t, SingleBook sb) {
+        PlayerService svc = PlayerService.instance;
+        if (svc != null && svc.current != null && svc.current.id.equals(t.id)) {
+            sendService(PlayerService.ACTION_TOGGLE, null);
+            return;
+        }
+        double scale = ContentRepo.scaleFor(t, sb.book);
+        long start = -1, end = -1;
+        for (int c = 0; c < sb.book.chapters.size(); c++) {
+            long[] r = chapterRange(sb.book, c);
+            if (r == null) continue;
+            if (start < 0) start = r[0];
+            if (r[1] > end) end = r[1];
+        }
+        if (start < 0 || end <= start) {
+            Toast.makeText(this, "这本书还没有音频", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        playBookChapter(t, sb, 0, Math.round(start * scale), Math.round(end * scale));
+    }
+
+    /**
+     * 单轨分章书的节行（与 buildPianRow 同式）：节题＋今日小标、今日步进器
+     * （PassCounter 手动入口，点数字开改数弹框）、统计行（章时长＋分章账派生，
+     * 与篇目页同账）、金色阅读钮、圆形播放钮。与篇行的不得已差异（单轨书本质）：
+     * 播放播的是整轨内的本节范围（ACTION_PLAY_CHAPTER）、阅读落本节首句、
+     * 时长为本节音频范围、「正在播本节」按播放位置落在该节范围内判定（播放
+     * 服务未公开当前章序号）；节题用内容包章题（如「第一節」），不用篇目页的
+     * 「第 N 节 · 章题」拼接，避免同义重复。
+     */
+    private View buildBookChapterRow(Track t, final SingleBook sb, final int chapterIndex) {
+        final String bookId = sb.bookId;
+        final String unit = displayUnit(sb.info);
+        ContentRepo.Chapter ch = sb.book.chapters.get(chapterIndex);
+        ChapterStatsStore stats = ChapterStatsStore.get(this);
+        double scale = ContentRepo.scaleFor(t, sb.book);
+        long[] range = chapterRange(sb.book, chapterIndex);
+        long chDurMs = range != null ? Math.round((range[1] - range[0]) * scale) : 0;
+
+        PlayerService svc = PlayerService.instance;
+        boolean isCurrent = false, isPlaying = false;
+        if (svc != null && svc.current != null && svc.current.id.equals(t.id) && range != null) {
+            try {
+                long pos = svc.currentPosition();
+                isCurrent = pos >= Math.round(range[0] * scale) && pos < Math.round(range[1] * scale);
+            } catch (Exception e) {
+                isCurrent = false;
+            }
+            isPlaying = isCurrent && svc.isSessionPlaying();
+        }
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setTag(t.id);
+        root.setBackgroundResource(isCurrent ? R.drawable.card_bg_playing : R.drawable.card_bg);
+        root.setPadding(dp(12), dp(10), dp(12), dp(10));
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.leftMargin = dp(16);
+        rlp.bottomMargin = dp(10);
+        root.setLayoutParams(rlp);
+
+        LinearLayout line1 = new LinearLayout(this);
+        line1.setOrientation(LinearLayout.HORIZONTAL);
+        line1.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = new TextView(this);
+        final String rowTitle = ch.title != null && !ch.title.trim().isEmpty()
+                ? ch.title.trim() : "第 " + (chapterIndex + 1) + " " + unit;
+        title.setText(rowTitle);
+        title.setTextSize(16);
+        title.setTypeface(null, Typeface.BOLD);
+        title.setTextColor(getColor(R.color.ink));
+        line1.addView(title);
+        int chToday = stats.chapterToday(bookId, chapterIndex, LocalDate.now());
+        if (chToday > 0) {
+            TextView tag = new TextView(this);
+            tag.setText("今日");
+            tag.setTextSize(10);
+            tag.setTypeface(null, Typeface.BOLD);
+            tag.setTextColor(0xFFFFFFFF);
+            tag.setPadding(dp(8), dp(2), dp(8), dp(2));
+            GradientDrawable gb = new GradientDrawable();
+            gb.setColor(getColor(R.color.accent));
+            gb.setCornerRadius(dp(999));
+            tag.setBackground(gb);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tlp.leftMargin = dp(8);
+            tag.setLayoutParams(tlp);
+            line1.addView(tag);
+        }
+        View spacer = new View(this);
+        spacer.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1));
+        line1.addView(spacer);
+        TextView labT = new TextView(this);
+        labT.setText("今日");
+        labT.setTextSize(12.5f);
+        labT.setTextColor(getColor(R.color.muted));
+        line1.addView(labT);
+        TextView gMinus = stepGlyph("−");
+        gMinus.setOnClickListener(v -> {
+            PassCounter.get(this).manualAdjustChapterToday(bookId, chapterIndex, -1);
+            refreshAll();
+        });
+        line1.addView(gMinus);
+        TextView num = new TextView(this);
+        num.setText(String.valueOf(chToday));
+        num.setTextSize(16);
+        num.setTypeface(null, Typeface.BOLD);
+        num.setTextColor(getColor(R.color.accent));
+        num.setPadding(dp(2), dp(6), dp(2), dp(6));
+        num.setOnClickListener(v -> showChapterTodayEditor(bookId, chapterIndex, rowTitle));
+        line1.addView(num);
+        TextView gPlus = stepGlyph("＋");
+        gPlus.setOnClickListener(v -> {
+            PassCounter.get(this).manualAdjustChapterToday(bookId, chapterIndex, 1);
+            refreshAll();
+        });
+        line1.addView(gPlus);
+        TextView labB = new TextView(this);
+        labB.setText("遍");
+        labB.setTextSize(12.5f);
+        labB.setTextColor(getColor(R.color.muted));
+        line1.addView(labB);
+        root.addView(line1);
+
+        LinearLayout line2 = new LinearLayout(this);
+        line2.setOrientation(LinearLayout.HORIZONTAL);
+        line2.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams l2 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        l2.topMargin = dp(5);
+        line2.setLayoutParams(l2);
+        TextView statsTv = new TextView(this);
+        String statText = chapterCardStatText(bookId, chapterIndex);
+        statsTv.setText(chDurMs > 0
+                ? String.format("%s · %s", Store.fmtDurationAt(chDurMs, store.speed), statText)
+                : statText);
+        statsTv.setTextSize(12.5f);
+        statsTv.setTextColor(getColor(R.color.muted));
+        statsTv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        line2.addView(statsTv);
+
+        if (ContentRepo.hasContent(t)) {
+            String firstSentId = null;
+            for (ContentRepo.Sentence sn : ch.sentences) { firstSentId = sn.id; break; }
+            final String sentId = firstSentId;
+            Button btnRead = new Button(this);
+            btnRead.setText("阅读");
+            btnRead.setTextSize(13);
+            btnRead.setTextColor(getColor(R.color.gold));
+            btnRead.setPadding(dp(13), 0, dp(13), 0);
+            GradientDrawable rb = new GradientDrawable();
+            rb.setColor(0x00000000);
+            rb.setStroke(dp(1), getColor(R.color.gold));
+            rb.setCornerRadius(dp(999));
+            btnRead.setBackground(rb);
+            btnRead.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)));
+            btnRead.setOnClickListener(v -> {
+                Intent i = new Intent(this, ReaderActivity.class)
+                        .putExtra(ReaderActivity.EXTRA_TRACK_ID, t.id);
+                if (sentId != null) i.putExtra(ReaderActivity.EXTRA_SCROLL_SENT_ID, sentId);
+                startActivity(i);
+            });
+            line2.addView(btnRead);
+        }
+        Button btnPlay = new Button(this);
+        btnPlay.setLayoutParams(new LinearLayout.LayoutParams(dp(44), dp(44)));
+        ((LinearLayout.LayoutParams) btnPlay.getLayoutParams()).leftMargin = dp(10);
+        if (isCurrent) {
+            btnPlay.setBackgroundResource(R.drawable.circle_red);
+            btnPlay.setTextColor(0xFFFFFFFF);
+            btnPlay.setText(isPlaying ? "❚❚" : "▶");
+        } else {
+            btnPlay.setBackgroundResource(R.drawable.circle_outline);
+            btnPlay.setTextColor(getColor(R.color.accent));
+            btnPlay.setText("▶");
+        }
+        btnPlay.setTextSize(16);
+        final long[] fRange = range;
+        final double fScale = scale;
+        final boolean fIsCurrent = isCurrent;
+        btnPlay.setOnClickListener(v -> {
+            if (fIsCurrent) {
+                sendService(PlayerService.ACTION_TOGGLE, null);
+            } else if (fRange == null) {
+                Toast.makeText(this, "这一" + unit + "还没有音频", Toast.LENGTH_SHORT).show();
+            } else {
+                playBookChapter(t, sb, chapterIndex,
+                        Math.round(fRange[0] * fScale), Math.round(fRange[1] * fScale));
+            }
+        });
+        line2.addView(btnPlay);
+        root.addView(line2);
+
+        root.setOnDragListener(trackDragListener);
+        return root;
+    }
+
     /** 收起态底部提示行（有未露出的篇时才加）：浅色小字，点它也展开 */
     private View buildGroupHintRow(String group, int hidden) {
+        TextView tv = buildHintRow("篇", hidden, v -> toggleGroup(group));
+        tv.setTag("group:" + group);
+        return tv;
+    }
+
+    /** v1.38.0 收起态提示行（单位词参数化：组内篇行用「篇」、单轨分章书用节/小节） */
+    private TextView buildHintRow(String unitWord, int hidden, View.OnClickListener onClick) {
         TextView tv = new TextView(this);
-        tv.setText("其余 " + hidden + " 篇先收着 · 点右上角 ▽ 看全部");
+        tv.setText("其余 " + hidden + " " + unitWord + "先收着 · 点右上角 ▽ 看全部");
         tv.setTextSize(12.5f);
         tv.setTextColor(getColor(R.color.muted));
         tv.setPadding(dp(14), dp(9), dp(14), dp(9));
@@ -1434,8 +1928,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         lp.leftMargin = dp(16);
         lp.bottomMargin = dp(10);
         tv.setLayoutParams(lp);
-        tv.setTag("group:" + group);
-        tv.setOnClickListener(v -> toggleGroup(group));
+        tv.setOnClickListener(onClick);
         tv.setOnDragListener(trackDragListener);
         return tv;
     }
@@ -1667,6 +2160,9 @@ public class MainActivity extends Activity implements PlayerService.Listener {
             if (t.group == null) {
                 View c = cardViews.get(t.id);
                 if (c != null) ordered.add(c);
+                // v1.38.0 单轨分章书的节行跟在主卡之后（与组内篇行同理）
+                java.util.List<View> brows = bookRowViews.get(t.id);
+                if (brows != null) ordered.addAll(brows);
                 i++;
             } else {
                 int j = i + 1;

@@ -3,6 +3,24 @@
 本项目按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 维护，
 版本号遵循语义化版本。每版条目记发布提交短 hash 与对比链接。
 
+## [1.38.0] - 2026-12-03
+
+发布提交：待回填 · 对比：https://github.com/gty3310/shixi/compare/v1.37.1...v1.38.0（本版需求由用户 2026-11-29 定稿、2026-12-03 开工，任务清单见 `docs/v1380/TASKLIST.md`）
+
+### 新增
+- 三书首页主卡统一（用户定稿）：《大学》《中庸》的首页卡由单曲式改为与《论语》完全同式的可展开组头卡——书名＋「全X节/小节」、右上角整本今日步进器（常显、裸字符 −/＋、无圈无框；整本 + ＝每一节今日 +1，走 `PassCounter.manualStepWholeBook`，数字为分章账派生平均）、整本统计行、本月进度（本月有遍数的节数／总节数，口径与论语一致）、整本阅读/播放钮、「章列表 ›」入口、展开/收起（状态持久化）。展开后逐节成行：节名、今日小标、今日步进器（`manualAdjustChapterToday`，点数字开改数弹框）、该节统计行、阅读钮（落本节首句）、播放钮（播整轨内的本节范围）；收起态只露今日有遍数的节＋提示行，与论语组同式
+- 识别与渲染落点（MainActivity）：新增 `chapteredSingleBook` 识别（整书恰一轨＋PlanBooks 分章口径＋内容包章数一致，四条全合才算，大学 12 节/中庸 24 节命中）、`buildBookHeader`、`buildBookChapterRow`；整本/节行统计直接复用 v1.37.1 的 `ChapterStatLine`＋`orderedCardStatKeys`＋`BookCountFormat.wholeBook`，未写第二套派生或拼串；节行播放/整本播放镜像篇目页 ChapterListActivity 的章范围播放路径（ACTION_PLAY_CHAPTER＋scaleFor），记账仍由播放服务的分章监测与 PassCounter 唯一入口承担，本版未新增任何记账写入点
+
+### 改进
+- 大学/中庸原单曲卡退场：带圈的点开式步进器（todayRow 的 −/＋）、读 records 老账的统计行、卡上「章」钮与删除/设置钮随单曲卡一并消失（与论语组头一致，本就无删除/设置入口；整本删书仍走书库入口）。其他非分组单曲书（自加音频等）行为不变；数据层不动（分章账 v1.37.0 已存在，无迁移）
+- 单位词口径明示：本版首页主卡内中庸称「小节」（用户定稿口径，计数/本月进度/提示行/节行题一致）；篇目页等既有页面仍用 PlanBooks 的「节」，PlanBooks 本版未动，避免计划页连带变更——两处称呼不同指同一事物，待用户裁定是否全 App 对齐
+
+### 验收
+- 桌面 harness：新增 `tools/bookcard_harness/BookCardHarness` 60/60——合成大学 12 节/中庸 24 节分章账逐日数据，断言整本今日＝Σ各节今日且 wholeBook 折算手算对值（含中庸 Σ30/24→1.3 的 HALF_UP 边界）、整本八档派生＝逐节派生再求和、节行派生与篇目页 chapterToday/chapterTotal 直算同源同值、本月进度口径与 month 派生一致、勾选 {昨日,本周,总计} 时整本行与节行只显三项且数值来自分章账
+- 全量回归：PassHarness 33/33；NoteCueHarness 49/49；NoteCueSliceHarness 108/108；SpeedControlHarness 34/34；SpeedHarness 14/14；PlanHarness 43/43；CompletionHarness 13/13；BookCountHarness 11/11；NotesHarness 6/6；HandleHarness 8/8；UpdateHarness 62/62；V1370Harness 24/24；ChapterStatHarness 38/38；reader_note（node）20/20；`tools/check_single_writer.sh` 绿灯。ChapterEditHarness 34/36——失败 2 条（本周档/上周档）为既有日期敏感问题：其合成周数据锚在固定「今日」假设上、随日历漂移；已在未含本版改动的 pristine HEAD 树复跑，同为 34/36，与本版无关（同窗口的 ChapterStatHarness 以固定今日锚定、38/38 全过）
+- 构建与包身份：`bash build-manual.sh` 全量通过，aapt badging 实测 versionCode 63 / versionName 1.38.0；APK size 43062431、md5 6798f4713d0ff376c6c0166b58027a48、sha256 531b1a1de008910abbc9bc409593e5f664d72fc207c888cd638f687b9764f92e
+- 真机未验（如实）：本机无 KVM、安卓模拟器起不来，未声称模拟器或真机验证；最终验收在用户真机——大学/中庸主卡与论语同式（步进器无圈、整本 ± 各节齐动、统计与篇目页逐节对数、展开逐节成行、节行播放只播本节且落点正确、阅读落本节首句、中庸单位词为小节）
+
 ## [1.37.1] - 2026-11-29
 
 发布提交：058d638· 对比：https://github.com/gty3310/shixi/compare/v1.37.0...v1.37.1
