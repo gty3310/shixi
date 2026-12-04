@@ -356,6 +356,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
 
         showPage(0);
         restoreLastPositionScroll(); // v1.37.0 冷启动回到上次的书与篇
+        if (savedInstanceState == null) notifyIfLastPositionStale(); // v1.40.0 失效明示
         // 上次听到章尾时进程被杀掉的那一遍，先补进账再画列表，打开就能看见
         PassCounter.get(this).settleSavedSession();
         refreshAll();
@@ -3304,6 +3305,17 @@ public class MainActivity extends Activity implements PlayerService.Listener {
             t.setTypeface(null, Typeface.NORMAL);
         }
         t.setBackground(g);
+    }
+
+    /** v1.40.0：上次位置指向的曲目已不在书库时，冷启明示一次，不再静默回落 */
+    private void notifyIfLastPositionStale() {
+        LastPosition.Data d = LastPosition.load(this);
+        if (d == null || d.trackId == null || d.trackId.isEmpty()) return;
+        for (Track t : store.tracks) {
+            if (t.id.equals(d.trackId)) return;
+        }
+        Toast.makeText(this, "上次听的那一首已不在列表里，已回到书架",
+                Toast.LENGTH_LONG).show();
     }
 
     /** v1.37.0 冷启动恢复：展开上次所在书组、滚到上次那一篇/曲（只定位、不出声） */

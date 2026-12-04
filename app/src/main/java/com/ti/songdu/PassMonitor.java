@@ -19,6 +19,16 @@ import java.util.List;
  *  - 拖到章尾附近才开始播的，不算（没听过这一章）；
  *  - 同一遍的键稳定，重复把「播完」送进来不会再报第二次。
  * 界面在前台、在后台、阅读页还是主页播放条，都不参与判定。
+ *
+ * v1.40.0 末句门（用户口径：播完本章最后一句才算一遍，与从哪一句开始无关）：
+ * 章身/章尾的旧分界是固定时间尾线（章长 1/10、钳 500–2000ms），可末句常长于
+ * 2 秒——末句句身被当成章身：一章记过之后把进度拖回末句里重播末句，会再记
+ * 一遍；从末句句身中段起播、只听末句后半段，也会记。改以「最后一句的起点」
+ * 为界（每章末句起点由调用方随章界表一并给出）：本次 attempt 必须实际播放
+ * 经过末句起点（在末句起点或其之前进入本章、且顺播越过该点，或播放位置
+ * 到达过末句起点或其之前），章事件才放行。三处出事件点（采样越尾、整轨
+ * 播完、听进章尾切走）与快照补记走同一道门；没有末句数据的曲目回落旧口径
+ * （只看 armed）。曲目事件不加此门（拖到结尾：曲目仍记、章不记，旧口径）。
  */
 public final class PassMonitor {
 
@@ -66,8 +76,13 @@ public final class PassMonitor {
         public String sealedTrack = "";
         public int sealedChapter = -1;
 
+        /** v1.40.0 末句门现场：本 attempt 是否实际播放经过末句起点。
+         *  lsKnown=false 表示旧快照/无末句数据，按旧口径（只看 armed）补记。 */
+        public boolean lsPlayed;
+        public boolean lsKnown;
+
         public boolean chapterDue() {
-            return tail && armed && !chapterEmitted
+            return tail && armed && !chapterEmitted && (!lsKnown || lsPlayed)
                     && chapterKey != null && chapterKey.length() > 0
                     && bookId != null && bookId.length() > 0 && chapter >= 0;
         }
@@ -87,6 +102,8 @@ public final class PassMonitor {
     private int globalOffset;
     private long[] starts = new long[0];
     private long[] ends = new long[0];
+    /** 每章最后一句（有声句）的起点，未知为 -1；与 starts/ends 同下标 */
+    private long[] lastStarts = new long[0];
     private int cur = -1;
     private boolean armed;
     private int attempt = 1;
@@ -94,6 +111,10 @@ public final class PassMonitor {
     private boolean chapterEmitted;
     private boolean trackEmitted;
     private boolean tail;
+    /** v1.40.0：本 attempt 是否已实际播放经过当前章的末句起点 */
+    private boolean lsPlayed;
+    /** v1.40.0：本 attempt 进入当前章的落点（seek/装载/回绕/跨章），-1 为无 */
+    private long lsEntryPos = -1;
     private long lastPos = -1;
     private String tailDate = "";
     private boolean live;
@@ -125,6 +146,16 @@ public final class PassMonitor {
      */
     public void loadTrack(String trackId, String bookId, int globalOffset,
                           long[] startMs, long[] endMs) {
+        loadTrack(trackId, bookId, globalOffset, startMs, endMs, null);
+    }
+
+    /**
+     * v1.40.0：带每章末句起点的装载（末句门的数据面，与章界表同一份内容数据）。
+     * lastSentenceStartMs 与 startMs/endMs 同下标，某章未知填 -1（该章回落旧口径）；
+     * 整表为 null 表示本曲目无末句数据，全部回落旧口径。
+     */
+    public void loadTrack(String trackId, String bookId, int globalOffset,
+                          long[] startMs, long[] endMs, long[] lastSentenceStartMs) {
         this.trackId = trackId == null ? "" : trackId;
         this.bookId = bookId == null ? "" : bookId;
         this.globalOffset = Math.max(0, globalOffset);
@@ -132,9 +163,12 @@ public final class PassMonitor {
         if (startMs != null && endMs != null) n = Math.min(startMs.length, endMs.length);
         starts = new long[n];
         ends = new long[n];
+        lastStarts = new long[n];
         for (int i = 0; i < n; i++) {
             starts[i] = startMs[i];
             ends[i] = endMs[i];
+            lastStarts[i] = (lastSentenceStartMs != null && i < lastSentenceStartMs.length)
+                    ? lastSentenceStartMs[i] : -1;
         }
         cur = -1;
         armed = false;
@@ -143,10 +177,43 @@ public final class PassMonitor {
         chapterEmitted = false;
         trackEmitted = false;
         tail = false;
+        lsPlayed = false;
+        lsEntryPos = -1;
         lastPos = -1;
         tailDate = "";
         live = true;
         touch();
+    }
+
+    /** 当前章有没有末句数据（没有就回落旧口径，只看 armed）。 */
+    private boolean lsKnown(int i) {
+        return i >= 0 && i < lastStarts.length && lastStarts[i] >= 0;
+    }
+
+    /** 末句门：无末句数据恒放行；有数据时本 attempt 必须已播放经过末句起点。 */
+    private boolean chapterGateOk() {
+        return !lsKnown(cur) || lsPlayed;
+    }
+
+    /**
+     * 末句经过的认定（只认播放中的位置，暂停/念注采样不算）：
+     * 播放位置到达过末句起点或其之前；或本 attempt 以 seek/装载/回绕落在
+     * 末句起点或其之前、随后顺播（采样栅格跳过起点本身也算经过）。
+     */
+    private void notePlayingPos(long pos) {
+        if (lsPlayed || cur < 0 || !lsKnown(cur)) return;
+        long ls = lastStarts[cur];
+        if (pos <= ls || (lsEntryPos >= 0 && lsEntryPos <= ls && pos >= lsEntryPos)) {
+            lsPlayed = true;
+            touch();
+        }
+    }
+
+    /** 进入新的一章语境（跨章/换章 seek/回绕）：末句经过清零，落点记为入口；
+     *  经过与否只由随后的播放位置认定（notePlayingPos），落点本身不算播过。 */
+    private void enterChapter(int chapter, long pos) {
+        lsPlayed = false;
+        lsEntryPos = pos;
     }
 
     /**
@@ -166,14 +233,22 @@ public final class PassMonitor {
             cur = chapterFor(pos);
             armed = pos <= tailLine(cur);
             tail = false;
+            enterChapter(cur, pos);
+            notePlayingPos(pos);
             lastPos = pos;
             touch();
             return NONE;
         }
+        // 末句经过的认定先于越尾判定：播放是连续的，采样只是观察——本 attempt
+        // 若在末句起点或其之前进入本章、一路顺播，本拍就算越过章尾，末句也
+        // 必然已经播过（采样栅格可能恰好没拍到起点本身）。
+        notePlayingPos(pos);
         if (armed && !chapterEmitted && pos >= ends[cur]) {
             List<Event> out = new ArrayList<>();
-            addChapter(out);
-            if (ends.length == 1) addTrack(out);
+            if (chapterGateOk()) {
+                addChapter(out);
+                if (ends.length == 1) addTrack(out);
+            }
             int land = chapterFor(pos);
             if (land != cur && pos < ends[land]) {
                 cur = land;
@@ -181,6 +256,8 @@ public final class PassMonitor {
                 chapterEmitted = false;
                 armed = pos <= tailLine(cur);
                 tail = false;
+                enterChapter(cur, pos);
+                notePlayingPos(pos);
             } else {
                 armed = false;
             }
@@ -195,6 +272,8 @@ public final class PassMonitor {
             chapterEmitted = false;
             armed = pos <= tailLine(cur);
             tail = false;
+            enterChapter(cur, pos);
+            notePlayingPos(pos);
             lastPos = pos;
             touch();
             return NONE;
@@ -223,7 +302,9 @@ public final class PassMonitor {
      */
     public List<Event> onTrackEnded() {
         List<Event> out = new ArrayList<>();
-        if (cur >= 0 && armed && !chapterEmitted && ends.length > 0 && posStillInside()) {
+        settleGateFromEntry();
+        if (cur >= 0 && armed && !chapterEmitted && chapterGateOk()
+                && ends.length > 0 && posStillInside()) {
             addChapter(out);
             armed = false;
         }
@@ -238,7 +319,9 @@ public final class PassMonitor {
      */
     public List<Event> onLeave() {
         List<Event> out = new ArrayList<>();
-        if (cur >= 0 && armed && tail && !chapterEmitted && ends.length > 0) {
+        settleGateFromEntry();
+        if (cur >= 0 && armed && tail && !chapterEmitted && chapterGateOk()
+                && ends.length > 0) {
             addChapter(out);
             if (ends.length == 1) addTrack(out);
             armed = false;
@@ -263,6 +346,7 @@ public final class PassMonitor {
             cur = c;
             armed = false;
             tail = false;
+            enterChapter(c, pos);
             lastPos = pos;
             touch();
             return;
@@ -271,18 +355,32 @@ public final class PassMonitor {
             cur = c;
             armed = pos <= tailLine(c);
             tail = false;
+            enterChapter(c, pos);
         } else if (c != cur) {
             cur = c;
             attempt++;
             chapterEmitted = false;
             armed = pos <= tailLine(c);
             tail = false;
+            enterChapter(c, pos);
         } else if (pos <= tailLine(c)) {
             if (chapterEmitted || (ends.length <= 1 && trackEmitted)) {
+                if (lsKnown(c) && pos > lastStarts[c]) {
+                    // 已记过的一章，落点还在末句句身之内：这不是新的一遍，
+                    // 只是章末回拖重播末句——记过标记原样保留，章与曲目都不再记。
+                    lsEntryPos = pos;
+                    lastPos = pos;
+                    touch();
+                    return;
+                }
+                // 已记过的一章拖回章身重听：新的一遍从落点重新认定末句经过——
+                // 落在末句起点或其之前、把末句整句听完，才是新的一遍。
                 attempt++;
                 chapterEmitted = false;
                 armed = true;
                 tail = false;
+                lsPlayed = false;
+                lsEntryPos = pos;
                 if (ends.length <= 1) {
                     playId++;
                     trackEmitted = false;
@@ -290,10 +388,12 @@ public final class PassMonitor {
             } else {
                 armed = true;
                 tail = false;
+                lsEntryPos = pos;
             }
         } else if (armed) {
             // 已经从章身听进来，再快进到章尾区：这一遍还在，播到章尾照记
             tail = true;
+            lsEntryPos = pos;
         }
         lastPos = pos;
         touch();
@@ -311,6 +411,7 @@ public final class PassMonitor {
         int c = chapterFor(Math.max(0, pos));
         cur = c;
         lastPos = pos;
+        lsEntryPos = pos; // 同一遍换轴：末句经过的认定按新轴落点重估，已认定者不撤
         if (!chapterEmitted && c >= 0 && pos < ends[c]) {
             armed = pos <= tailLine(c);
             tail = armed && pos > tailLine(c);
@@ -335,6 +436,7 @@ public final class PassMonitor {
         chapterEmitted = false;
         armed = pos <= tailLine(chapter);
         tail = false;
+        enterChapter(chapter, pos);
         if (ends.length <= 1) {
             playId++;
             trackEmitted = false;
@@ -348,6 +450,20 @@ public final class PassMonitor {
      * 把剩下的一两秒听完不要再记；已经播到后面的章则不动。
      * 用户再拖回章身重听，仍可以记新的一遍。
      */
+    /**
+     * 结束类回调（整轨播完/切走）前的末句认定补拍：本 attempt 若落在末句
+     * 起点或其之前进入本章、且一路播到现在，播放必然经过末句起点——采样
+     * 可能恰好没拍到（末句起点到章尾不足一个采样间隔时）。只补认定，不放宽：
+     * 落点在末句句身之内（拖到末句）仍不算经过。
+     */
+    private void settleGateFromEntry() {
+        if (lsPlayed || cur < 0 || !lsKnown(cur)) return;
+        if (lsEntryPos >= 0 && lsEntryPos <= lastStarts[cur]) {
+            lsPlayed = true;
+            touch();
+        }
+    }
+
     /** 这个位置是不是还停在已补记的那一章的章尾区（续播一两秒不该再记）。 */
     public boolean positionInOpenTail(long pos, int globalChapter) {
         if (ends.length == 0 || globalChapter < 0) return false;
@@ -393,6 +509,8 @@ public final class PassMonitor {
         s.playId = playId;
         s.armed = armed;
         s.tail = tail;
+        s.lsPlayed = lsPlayed;
+        s.lsKnown = lsKnown(cur);
         s.chapterEmitted = chapterEmitted;
         s.trackEmitted = trackEmitted;
         s.single = ends.length <= 1 && ends.length > 0;

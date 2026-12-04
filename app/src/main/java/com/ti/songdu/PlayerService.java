@@ -139,6 +139,10 @@ public class PlayerService extends Service {
     public boolean chapterSuspended = false;
     /** 一遍完成的唯一判定。界面、前后台、循环都不另写账。 */
     private final PassMonitor passMonitor = new PassMonitor();
+    /** v1.40.0：播放位置周期落盘的节流判定（落盘本身仍走 saveCurrentPosition） */
+    private final PositionCheckpoint positionCheckpoint = new PositionCheckpoint();
+    /** v1.40.0：下一次装载是否停在待播（冷启动恢复装载用；playTrack 消费后清零） */
+    private boolean holdNextPrepare = false;
     private PassCounter passCounter;
     private static final int ATTACH_NEW = 0;
     private static final int ATTACH_REPLAY = 1;
@@ -156,6 +160,8 @@ public class PlayerService extends Service {
     /** 当前曲目内容包章界（音频轴、已按 scale 缩放）与全局章序号偏移（论语单篇曲目 = 篇序） */
     private long[] chStarts = new long[0];
     private long[] chEnds = new long[0];
+    /** v1.40.0：每章最后一句（有声句）的起点（同轴同缩放），供 PassMonitor 末句门 */
+    private long[] chLastStarts = new long[0];
     private int chGlobalOffset = 0;
     private String chTrackId = null;
     /** 章级播放态：正在播的章（全局序号）与章界（音频轴）；chapterPlayback=true 时生效 */
@@ -200,7 +206,7 @@ public class PlayerService extends Service {
 
     /** 为当前曲目重建章界表（装载完成/切歌后调用）；无内容包则清空、监测自动不生效 */
     private void setupChapterMonitor() {
-        chStarts = new long[0]; chEnds = new long[0];
+        chStarts = new long[0]; chEnds = new long[0]; chLastStarts = new long[0];
         chapterBookId = null; chTrackId = null; chGlobalOffset = 0;
         if (current == null) {
             attachPassMonitor();
@@ -224,16 +230,19 @@ public class PlayerService extends Service {
             double scale = ContentRepo.scaleFor(current, b);
             java.util.List<Long> ss = new java.util.ArrayList<>();
             java.util.List<Long> ee = new java.util.ArrayList<>();
+            java.util.List<Long> ll = new java.util.ArrayList<>();
             for (ContentRepo.Chapter ch : b.chapters) {
-                long st = -1, en = -1;
+                long st = -1, en = -1, ls = -1;
                 for (ContentRepo.Sentence s : ch.sentences) {
                     if (s.noAudio || s.startMs < 0) continue;
                     if (st < 0) st = s.startMs;
                     if (s.endMs > en) en = s.endMs;
+                    ls = s.startMs; // 句序即读序：最后一个有声句的起点就是末句起点
                 }
                 if (st < 0 || en <= st) continue;
                 ss.add(Math.round(st * scale));
                 ee.add(Math.round(en * scale));
+                ll.add(ls < 0 ? -1L : Math.round(ls * scale));
             }
             if (ee.isEmpty()) {
                 chTrackId = current.id;
@@ -242,7 +251,10 @@ public class PlayerService extends Service {
             }
             chStarts = new long[ss.size()];
             chEnds = new long[ee.size()];
-            for (int i = 0; i < ss.size(); i++) { chStarts[i] = ss.get(i); chEnds[i] = ee.get(i); }
+            chLastStarts = new long[ll.size()];
+            for (int i = 0; i < ss.size(); i++) {
+                chStarts[i] = ss.get(i); chEnds[i] = ee.get(i); chLastStarts[i] = ll.get(i);
+            }
             chapterBookId = bid;
             chTrackId = current.id;
             int lunyuIdx = ContentRepo.lunyuChapterIndex(current);
@@ -252,7 +264,8 @@ public class PlayerService extends Service {
                 cpChapterLocal = cpChapterGlobal - chGlobalOffset;
             }
         } catch (Exception ignored) {
-            chStarts = new long[0]; chEnds = new long[0]; chapterBookId = null;
+            chStarts = new long[0]; chEnds = new long[0]; chLastStarts = new long[0];
+            chapterBookId = null;
             if (current != null) chTrackId = current.id;
         }
         attachPassMonitor();
@@ -275,7 +288,7 @@ public class PlayerService extends Service {
         } else if (passMonitor.sameTrack(tid) && passMonitor.isLive()) {
             passMonitor.onSeek(pos);
         } else {
-            passMonitor.loadTrack(tid, bid, chGlobalOffset, chStarts, chEnds);
+            passMonitor.loadTrack(tid, bid, chGlobalOffset, chStarts, chEnds, chLastStarts);
             if (chEnds.length > 0) passMonitor.onSeek(pos);
         }
         String sealTrack = passCounter.peekSealedTrack();
@@ -428,6 +441,13 @@ public class PlayerService extends Service {
         }
         long pos;
         try { pos = mp.getCurrentPosition(); } catch (Exception e) { return; }
+        // v1.40.0 周期落盘：播放中每 ≥5s（且位置确有前进）把待播位置存一次，
+        // 进程被杀/重启手机最多丢 5 秒；节流判定在 PositionCheckpoint，
+        // 落盘走 saveCurrentPosition 唯一写路径。暂停支路由 pausePlayer 等
+        // 既有路径落盘，不在这里重复。
+        if (playing && positionCheckpoint.shouldSave(pos, System.currentTimeMillis())) {
+            saveCurrentPosition();
+        }
         if (chapterSuspended || !playing) {
             // 暂停、念注、识读：只记住位置，不记遍，也不把「已经越尾」写死
             passMonitor.onSample(pos, false);
@@ -1729,6 +1749,8 @@ public class PlayerService extends Service {
         } catch (Exception ignored) {
             overlay = null;
         }
+        // v1.40.0：冷启动恢复——前台站稳后把上次曲目装回待播（不出声）
+        restoreLastTrackOnColdStart();
     }
 
     /** MediaSession：让下拉通知栏 / 锁屏 / 快捷设置里的系统媒体控制能直接播放、暂停、切歌 */
@@ -2275,9 +2297,12 @@ public class PlayerService extends Service {
         preparing = true;
         current = t;
         playing = false;
+        positionCheckpoint.reset(); // v1.40.0：新曲目从零开始计周期落盘基线
         // v1.17.0：本次装载的声音定下来（数据源与 onPrepared 的位置对账都看它）
         activeVoice = assetVoiceFor(t);
-        holdAfterPrepare = false;
+        // v1.40.0：默认 false（照旧装载即播）；冷启动恢复装载经 restoreLoad 置真
+        holdAfterPrepare = holdNextPrepare;
+        holdNextPrepare = false;
         // v1.4.3：切歌复位跟读（新曲有原文则播起来后自动接上，无原文自动关）
         resetFollowForNewTrack();
         // v1.31.0：切歌中止正在念的注、作废旧曲触发表（新曲装载后 watcher 按需重建）
@@ -2292,6 +2317,38 @@ public class PlayerService extends Service {
         }
         updateNotification();
         notifyState();
+    }
+
+    /**
+     * v1.40.0 冷启动恢复装载：把上次的曲目装回播放器、停在上次位置待播，不出声
+     * （复用切声的 holdAfterPrepare 机制，经 holdNextPrepare 传递，playTrack 的
+     * 默认行为不变）。只在服务里没有当前曲目时可用；需先选声的书跳过——冷启动
+     * 不弹窗打扰，留待用户自己点播。装载确实发起才返回 true。
+     */
+    public boolean restoreLoad(Track t) {
+        if (t == null || current != null) return false;
+        if (VoicePref.needsChoice(this, t)) return false;
+        holdNextPrepare = true;
+        playTrack(t);
+        if (current != t) {
+            holdNextPrepare = false;
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * v1.40.0：服务冷启走与首页/阅读页同一份上次位置（LastPosition）恢复——
+     * 把上次曲目装回待播，播放条与通知不再是「未在播放」的空白。
+     * 曲目已不在书库时不装载（首页恢复定位会明示并回落书架）。
+     */
+    private void restoreLastTrackOnColdStart() {
+        if (current != null) return;
+        LastPosition.Data d = LastPosition.load(this);
+        if (d == null || d.trackId == null || d.trackId.length() == 0) return;
+        Track t = store.findTrack(d.trackId);
+        if (t == null) return;
+        restoreLoad(t);
     }
 
     /**
@@ -2611,6 +2668,8 @@ public class PlayerService extends Service {
                 // v1.37.0 上次位置：进度随暂停/切曲落盘（只更新曲目+进度，
                 // 书/篇/句由阅读页维护）
                 LastPosition.touchTrack(this, current.id, current.positionMs);
+                // v1.40.0：一切落盘都经此处，顺手对齐周期落盘的节流基线
+                positionCheckpoint.markSaved(current.positionMs, System.currentTimeMillis());
             } catch (Exception ignored) {
             }
         }

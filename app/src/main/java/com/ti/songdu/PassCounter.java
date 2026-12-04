@@ -281,6 +281,10 @@ public final class PassCounter {
         s.playId = o.optInt("playId", 1);
         s.armed = o.optBoolean("armed", false);
         s.tail = o.optBoolean("tail", false);
+        // v1.40.0 末句门现场。旧版快照没有这两项：lsKnown 缺省 false＝按旧口径
+        // 补记（升级不丢账），lsPlayed 缺省 false 在 lsKnown=false 时不参与判定。
+        s.lsPlayed = o.optBoolean("lsPlayed", false);
+        s.lsKnown = o.optBoolean("lsKnown", false);
         s.chapterEmitted = o.optBoolean("chapterEmitted", false);
         s.trackEmitted = o.optBoolean("trackEmitted", false);
         s.single = o.optBoolean("single", false);
@@ -305,6 +309,8 @@ public final class PassCounter {
             o.put("playId", s.playId);
             o.put("armed", s.armed);
             o.put("tail", s.tail);
+            o.put("lsPlayed", s.lsPlayed);
+            o.put("lsKnown", s.lsKnown);
             o.put("chapterEmitted", s.chapterEmitted);
             o.put("trackEmitted", s.trackEmitted);
             o.put("single", s.single);

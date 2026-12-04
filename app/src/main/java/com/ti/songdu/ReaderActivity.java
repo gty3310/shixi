@@ -360,11 +360,23 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
         if (jumpFlat < 0) {
             // v1.37.0 恢复上次位置：无显式跳句时，若上次停的就是本曲，
             // 定位到上次那一句（待播定位、不自动出声——播放与否仍归用户/服务）
+            // v1.40.0 进度优先：flat（句）只由阅读页维护，在家听不打开阅读页时
+            // posMs 已前进、flat 停在旧值——以 posMs 经时间轴推得的句为准，
+            // 两处恢复从此同源；flat 只作 posMs 缺失/无时间轴时的兜底。
             LastPosition.Data lp = LastPosition.load(this);
-            if (lp != null && track.id.equals(lp.trackId)
-                    && lp.flat >= 0 && lp.flat < book.flat.size()) {
-                jumpFlat = lp.flat;
-                curSentence = lp.flat;
+            if (lp != null && track.id.equals(lp.trackId)) {
+                int flat = -1;
+                if (lp.posMs > 0 && tStart != null && tStart.length > 0) {
+                    int ti = findTimedIndex(lp.posMs);
+                    if (ti >= 0) flat = tFlat[ti];
+                }
+                if (flat < 0 && lp.flat >= 0 && lp.flat < book.flat.size()) {
+                    flat = lp.flat;
+                }
+                if (flat >= 0) {
+                    jumpFlat = flat;
+                    curSentence = flat;
+                }
             }
         }
         refreshReciteButton();

@@ -1,0 +1,12 @@
+  PASS checkpoint: first sample saves
+  PASS checkpoint: within interval does not save
+  PASS checkpoint: interval met but no real progress does not save
+  PASS checkpoint: interval + progress saves
+  PASS checkpoint: baseline aligned after save
+  PASS checkpoint: backward seek beyond delta also saves
+  PASS checkpoint: after reset the next sample saves
+  PASS lastpos: roundtrip keeps every field
+  PASS lastpos: null/empty/garbage parses to null
+  PASS lastpos: negative position clamps to 0
+  PASS lastpos: separator inside trackId is stripped on encode
+11 passed, 0 failed
