@@ -202,6 +202,9 @@ public class ChapterListActivity extends Activity {
         if (wholeCount != null) {
             wholeCount.setText(BookCountFormat.wholeBookToday(sumToday, book.chapters.size()));
         }
+        // v1.41.0：整本统计行先拼遍数部分，整本总时长在章循环收集完各章
+        // 时长后统一追加（见循环末尾），故此处暂存 StringBuilder 不落字。
+        StringBuilder wholeSb = null;
         if (wholeStats != null) {
             int n = book.chapters.size();
             // v1.37.1：整本统计行与单曲卡同一规则——只显设置勾选的时段（经
@@ -214,17 +217,20 @@ public class ChapterListActivity extends Activity {
             };
             List<String> keys = MainActivity.orderedCardStatKeys(
                     getSharedPreferences("reader_prefs", MODE_PRIVATE));
-            StringBuilder sb = new StringBuilder();
+            wholeSb = new StringBuilder();
             for (String k : keys) {
-                if (sb.length() > 0) sb.append(" · ");
-                sb.append(MainActivity.cardStatLabel(k)).append(' ')
+                if (wholeSb.length() > 0) wholeSb.append(" · ");
+                wholeSb.append(MainActivity.cardStatLabel(k)).append(' ')
                         .append(BookCountFormat.wholeBook(ChapterStatLine.count(k, bookCounts, today), n))
                         .append(" 遍");
             }
-            wholeStats.setText(sb.toString());
         }
         Track wholeTrack = trackForChapter(0);
         double scale = wholeTrack != null ? ContentRepo.scaleFor(wholeTrack, book) : 1.0;
+        // v1.41.0 整本总时长聚合素材（循环内逐章填）：与首页同源——论语
+        // 各章＝各篇 Track.durationMs；单轨书各章＝句时间轴范围×内容
+        // scale（与首页节行 chDurMs 同值）。
+        final long[] chDurMs = new long[book.chapters.size()];
         for (int i = 0; i < book.chapters.size(); i++) {
             ContentRepo.Chapter ch = book.chapters.get(i);
             long startMs = -1, endMs = -1;
@@ -238,6 +244,13 @@ public class ChapterListActivity extends Activity {
             final int idx = i;
             final long rawStart = startMs, rawEnd = endMs;
             final String sentId = firstSentId;
+            if ("lunyu".equals(bookId)) {
+                Track ct = trackForChapter(idx);
+                chDurMs[idx] = ct != null ? ct.durationMs : 0;
+            } else {
+                chDurMs[idx] = (rawStart >= 0 && rawEnd > rawStart)
+                        ? Math.round((rawEnd - rawStart) * scale) : 0;
+            }
             LinearLayout card = new LinearLayout(this);
             card.setOrientation(LinearLayout.VERTICAL);
             card.setBackgroundResource(R.drawable.card_bg);
@@ -339,6 +352,16 @@ public class ChapterListActivity extends Activity {
             actions.addView(btnRead);
             card.addView(actions);
             list.addView(card);
+        }
+        // v1.41.0 整本总时长落字：BookDurationLine 聚合各章时长、按当前
+        // 倍速换算，追加在整本统计行末尾（与首页两处同口径）。本行随
+        // buildList 重建，改速后重进本页/触发重建即是新值，不另起刷新
+        // 机制。归一化衔接点：此处传入的 store.speed 是唯一系数来源，
+        // 归一化上线后只换这个值的来源，显示层不动。
+        if (wholeStats != null && wholeSb != null) {
+            String dur = BookDurationLine.text(chDurMs, store.speed);
+            if (!dur.isEmpty()) wholeSb.append(" · ").append(dur);
+            wholeStats.setText(wholeSb.toString());
         }
     }
 

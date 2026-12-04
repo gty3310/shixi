@@ -1347,6 +1347,16 @@ public class MainActivity extends Activity implements PlayerService.Listener {
                         .append(BookCountFormat.wholeBook(ChapterStatLine.count(k, bookCounts, today), nCh))
                         .append(" 遍");
             }
+            // v1.41.0 整本总时长：Σ各篇时长（各篇 Track.durationMs，与篇行
+            // 时长同源）经 BookDurationLine 聚合、按当前倍速换算，拼在统计
+            // 行末尾。整本时长只活在本行这类随 buildTrackList 重建的视图
+            // 里——改速走既有 refreshAll 重渲即当下变，不另起刷新机制。
+            // 归一化衔接点：此处传入的 store.speed 是唯一系数来源，归一化
+            // 上线后只换这个值的来源（用户倍速×归一化系数），显示层不动。
+            long[] gChMs = new long[to - from];
+            for (int k = from; k < to; k++) gChMs[k - from] = store.tracks.get(k).durationMs;
+            String gDur = BookDurationLine.text(gChMs, store.speed);
+            if (!gDur.isEmpty()) gsb.append(" · ").append(gDur);
             statsLine.setText(gsb.toString());
             statsLine.setTextSize(12);
             statsLine.setTextColor(getColor(R.color.muted));
@@ -1636,6 +1646,19 @@ public class MainActivity extends Activity implements PlayerService.Listener {
                     .append(BookCountFormat.wholeBook(ChapterStatLine.count(k, bookCounts, today), nCh))
                     .append(" 遍");
         }
+        // v1.41.0 整本总时长：Σ各节时长（节音频范围×内容 scale，与节行
+        // chDurMs 逐节同源同值）经 BookDurationLine 聚合、按当前倍速换算，
+        // 拼在统计行末尾；改速经 refreshAll→buildTrackList 重渲即变，不另
+        // 起刷新机制。归一化衔接点：此处传入的 store.speed 是唯一系数
+        // 来源，归一化上线后只换这个值的来源，显示层不动。
+        double durScale = ContentRepo.scaleFor(t, sb.book);
+        long[] bChMs = new long[nCh];
+        for (int c = 0; c < nCh; c++) {
+            long[] r = chapterRange(sb.book, c);
+            bChMs[c] = r != null ? Math.round((r[1] - r[0]) * durScale) : 0;
+        }
+        String bDur = BookDurationLine.text(bChMs, store.speed);
+        if (!bDur.isEmpty()) bsb.append(" · ").append(bDur);
         statsLine.setText(bsb.toString());
         statsLine.setTextSize(12);
         statsLine.setTextColor(getColor(R.color.muted));

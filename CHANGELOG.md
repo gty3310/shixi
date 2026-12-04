@@ -3,6 +3,22 @@
 本项目按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 维护，
 版本号遵循语义化版本。每版条目记发布提交短 hash 与对比链接。
 
+## [1.41.0] - 2026-12-04
+
+发布提交：待回填（本版由发版流程回填）· 需求与设计：`docs/playback-ux/DESIGN.md` 第一节（用户 2026-12-04 通话审定），任务清单：`docs/playback-ux/TASKLIST-V1410.md`
+
+### 新增
+- 整本总时长随倍速实时可见（设计一）：此前页面上只有单章/单节时长（已按倍速渲染），整本书按当前速度听完要多久无处可看。本版在三处整本统计行末尾统一追加「全书约 X」一项——首页《论语》组头、首页《大学》《中庸》书头、篇目页顶部整本行；口径全仓唯一：整本总时长＝Σ各章/节音频时长，经 `BookDurationLine`（新增纯逻辑类）聚合后由唯一换算口径按当前倍速换算。时长来源与各页章行同源：论语各篇＝各篇 `Track.durationMs`，单轨书各节＝节音频范围×内容 scale（与节行 `chDurMs` 逐节同值），篇目页同源同值、两处数字一致。整本时长是派生显示值、随算随显示，不落任何存储；缺音频的章按 0 计、整本无音频时不显示这一项。普通单曲书不加（整本时长即该轨时长、卡上已有，不重复加位）
+- 改速即变（不新起刷新机制）：整本时长只活在随既有路径重建的视图里——首页组头/书头随 `buildTrackList`、篇目页整本行随 `buildList`；倍速定版走既有 `refreshAll` 重渲（承 v1.12.0 口径），整本数字当下跟着变；拖动滑杆的预览倍速不落字、定版才重渲，与卡片既有行为一致
+- 换算实现下沉（为可测性做的系统性整理，行为零变化）：`Store` 本体依赖 Android/R、桌面 harness 无法直接驱动，时长口径此前测不到。本版把 `fmtTime/fmtDuration/scaledMs/fmtTimeAt/fmtDurationAt` 五个纯函数的实现下沉到新增纯逻辑类 `DurationFmt`，`Store` 同名方法改为转调——全仓仍只有一套换算口径、全部既有调用点签名与输出逐字不变（下沉不变性由 harness 手算值断言）
+- 语速归一化衔接：本版只留接口不实现——三处调用点传入的都是 `store.speed` 这一个系数来源，归一化上线后只换该值的来源（用户倍速×归一化系数），聚合与显示层不动（调用处注释已标明）
+
+### 验收
+- 桌面 harness：新增 `tools/bookduration_harness/BookDurationHarness` 42/42——多章求和（含论语式 20 篇×6 分钟＝2 小时手算对值）、倍速换算（1.0 原样/2.0 约减半/0.5 加倍；`BookDurationLine.text` 与 `DurationFmt.fmtDurationAt` 即 Store 转调的同一实现逐字一致）、下沉不变性（fmtTime/fmtDuration/scaledMs 边界手算值）、零/负时长章兜底与全缺/空数组/null 不显示；输出存 `tools/bookduration_harness/harness_output_v1410.txt`
+- 全量回归：BookDurationHarness 42/42；PassHarness 33/33；PassEndHarness 19/19；ResumeHarness 11/11；AiPassPlannerHarness 48/48；NoteCueHarness 49/49；NoteCueSliceHarness 108/108；SpeedControlHarness 34/34；SpeedHarness 14/14；PlanHarness 43/43；CompletionHarness 13/13；BookCountHarness 11/11；ChapterStatHarness 38/38；BookCardHarness 60/60；NotesHarness 6/6；HandleHarness 8/8；UpdateHarness 62/62；V1370Harness 24/24；reader_note（node）20/20；`tools/check_single_writer.sh` 绿灯（本版不触记账，基线未动）。ChapterEditHarness 34/36——与 v1.38.0–v1.40.0 条目所记同一既有日期敏感失败（本版未触及改数代码路径），与本版无关
+- 构建与包身份：`bash build-manual.sh` 全量通过，aapt badging 实测 versionCode 66 / versionName 1.41.0；APK size 43144510、md5 37acc47ed9e63dff3861b5efd5e5c0cb、sha256 f8f51cf68f4a83efee74a742e5daf14b644690feff6d013e73aaccf4f101b040
+- 真机未验（如实）：本机无 KVM、安卓模拟器起不来，未声称模拟器或真机验证；最终验收在用户真机——①《论语》开 2 倍速：首页组头与篇目页两处整本时长都应约为原速的一半（如原速约 2 小时→约 1 小时）；②改速即变：调预设档与自定义滑杆定版后，整本时长当下跟着变，单章/单节时长同步变；③三本书（论语/大学/中庸）首页书卡与各自篇目页两处整本时长口径一致、数字相同；④整本时长出现的位置在统计行末尾，不挤动步进器与按钮
+
 ## [1.40.0] - 2026-12-05
 
 发布提交：2514bab · 对比：https://github.com/gty3310/shixi/compare/v1.39.0...v1.40.0· 需求与设计：`docs/playback-ux/DESIGN.md` 第二、三节（用户 2026-12-04 通话审定），任务清单：`docs/playback-ux/TASKLIST-V1400.md`（含两项的现状核查结论）
