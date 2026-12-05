@@ -3,6 +3,24 @@
 本项目按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 维护，
 版本号遵循语义化版本。每版条目记发布提交短 hash 与对比链接。
 
+## [1.42.0] - 未发布（开发完成待审；云端函数未部署、未打 tag）
+
+需求与设计：`docs/ai-chat-bubble/DESIGN-V2.md`（PR #2 评审稿）＋ Claude 扩展设计 `docs/ai-chat-bubble/CHATBOT-CAPABILITIES.md`；路线图：`docs/ai-chat-bubble/ROADMAP-V2.md`；任务清单：`docs/ai-chat-bubble/TASKLIST-V1420.md`；模型与纪律基线：`docs/ai-chat-bubble/LLM-BASELINE.md`
+
+### 新增
+- AI 记遍数换 v2 地基（chat 改 tool calling 架构）：云端函数 shixi-chat 由 v1 的「response_format JSON＋单模型 qwen3-32b＋App 侧校验」改为与知行 task-agent 同构的 strict tool calling——单 tool `propose_pass_action`（action＝record／clarify／show_list／none，全字段 required＋additionalProperties:false、nullable 表达可选）；模型链与知行对齐（gpt-oss-120b 优先、qwen3-32b 兜底，`SHIXI_CHAT_MODEL` 可覆盖为单模型）；tool_choice 强制单 tool、parallel_tool_calls=false、max_tokens 1500、上游超时 30 秒、provider.data_collection=deny；不用 require_parameters（2026-12-05 知行实测：它把 OpenRouter 端点筛到零回 404，合规靠校验层）；每条模型线首调＋校验失败回喂重试 1 次，校验连败 fail-closed 只回 `{ok:false}`、不换线硬凑，上游错／无 tool 调用才换线。合同与校验收在新增 `contract.ts`（零依赖、JSON Schema＋手写校验，与知行 contract.ts 同形态），函数本体只管请求清洗（messages ≤12 轮、单条 ≤4000 字、catalog 硬钳：书 ≤32、篇/书 ≤1000、总篇 ≤2000、序号全局唯一、today 格式、stickyBookRef 须在目录内）与限速（沿用 v1：同 IP 10/分、100/天，best-effort）
+- 临时序号指代篇目：下发目录带 bookRef（书序）／chapterRef（篇序，全目录统一递增），模型只能回填序号、碰不到 bookId 与篇下标；App 侧 `AiPassPlanner` 按序号映射回本地篇目并复核「该篇确属该书」，映射不出整单作废。记遍数行为与 v1.39.0 等价：业务校验（整本禁 set、日期限今日起三天、value 范围）、set→delta 换算、落账预览（逐篇钳 0）口径逐字不变，落账仍只走 PassCounter
+- 清单卡（show_list 渲染）：模型判「缺书」摆书目清单、「缺篇」摆该书篇目清单（行内带本地拼装的篇数／今日已记遍数，卡面不用模型原话）；点选＝把选择说成一句话（「我选的是《论语》陽貨篇」）作为新一轮用户话重走云端解析——合同里 show_list 提案不带遍数/日期骨架，本地合成 ops 缺数据来源，故不走 DESIGN-V2 §2.4 草案的本地合成（偏离已记 ROADMAP-V2.md）。pending 纪律（Claude 评审 Q3）：未决卡至多一张，新一句话到来即作废旧卡（摘按钮/行区、留「已作废」状态行）；清单卡 pending 只活在内存、对话层关闭即作废；确认卡点「确认记账」先置灰防重复点击落重账
+- 确认卡卡内改数（DESIGN-V2 §2.2/§6）：点确认卡任意 op 行弹数字编辑（set 改目标值、delta 改带符号增减），改完经新增纯逻辑 `AiPassPlanner.revalue` 按当前账本重算 delta 与预览（set 按现值反算增减、整本按逐篇钳 0 重算），越界拒绝并保留原值；App 客户端读超时 30 秒放宽到 90 秒（双模型线＋重试的最坏耗时）
+
+### 验收
+- 函数契约测试：`supabase/functions/shixi-chat/contract.test.ts`（node --test）14/14——schema 形状（全字段 required、additionalProperties:false）、validateArgs 正反例（跨书 chapterRef、整本 set、日期窗口、clarify 空反问、show_list 配套）、parseArgs、buildSystemPrompt 序号拼装
+- App 侧 harness：`AiPassPlannerHarness` 迁移 v2 契约并扩至 77/77——请求组装（messages 轮次、catalog 序号分配：大学 bookRef 1 篇 1..12、中庸 2 篇 13..36、论语 3 篇 37..56、陽貨 chapterRef 53、stickyBookRef）、record 落账入口逐条对位（整本/单篇/set→delta/预览钳 0/日期下界）、clarify/none/show_list 透传、revalue 三形态重算、27 条反例整单 INVALID（含 v1 三态旧形态、ok:false、跨书 chapterRef）；输出存 `tools/ai_chat_harness/harness_output_v1420.txt`
+- golden 用例：新增 `tools/ai_chat_harness/golden_v1420.tsv` 20 条（record/clarify/show_list/none 各形态与边界）——**函数未部署，本轮未跑联测**，待部署后逐条实测回填；v1 的 `golden_v1390.tsv`（7/7）留作历史记录不动
+- 全量回归：BookCardHarness 60/60；BookCountHarness 11/11；BookDurationHarness 42/42；ChapterStatHarness 38/38；CompletionHarness 13/13；HandleHarness 8/8；NoteCueHarness 49/49；NoteCueSliceHarness 108/108；NotesHarness 6/6；PassHarness 33/33；PassEndHarness 19/19；PlanHarness 43/43；ResumeHarness 19/19；SpeedHarness 14/14；SpeedControlHarness 34/34；UpdateHarness 62/62；V1370Harness 24/24；ModelPlanHarness 14/14；reader_note（node）20/20；`tools/check_single_writer.sh` 绿灯（本版不触记账写路径，基线未动）。ChapterEditHarness 34/36——与 v1.38.0–v1.41.0 条目所记同一既有日期敏感失败（本周/上周档），本版未触及改数代码路径，与本版无关。JudgeHarness 需数据文件入参（args[0]），非零参回归项，未跑
+- 构建与包身份：`bash build-manual.sh` 全量通过，aapt badging 实测 versionCode 67 / versionName 1.42.0；APK size 43148606、md5 86416021c5192ed709c4f4faf5b03c75、sha256 8dd4f41e0708d81a12891386405ab40bc0f3da72fab613702ef7b0c8342c2f69
+- 未验（如实）：云端函数未部署（部署需 Supabase PAT、随发版一起办），golden_v1420 未联测；本机无 KVM、安卓模拟器起不来，未做模拟器/真机验证；本版为架构换代＋行为等价版（非 bug 修复版），发版前须在真机走一遍 v1.39.0 的记遍数全路径＋本版新增的清单点选与卡内改数
+
 ## [1.41.0] - 2026-12-05
 
 发布提交：5405722 · 对比：https://github.com/gty3310/shixi/compare/v1.40.0...v1.41.0· 需求与设计：`docs/playback-ux/DESIGN.md` 第一节（用户 2026-12-04 通话审定），任务清单：`docs/playback-ux/TASKLIST-V1410.md`
