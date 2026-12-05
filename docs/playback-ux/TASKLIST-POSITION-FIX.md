@@ -21,26 +21,26 @@
 
 ## 做法（系统性摘除，不堵单点）
 
-- [ ] 新增纯逻辑 `LoadStartPolicy`：装载起播位置的唯一裁决——显式指定
+- [x] 新增纯逻辑 `LoadStartPolicy`：装载起播位置的唯一裁决——显式指定
       （点句/章级/切声的 pendingSeek）＞冷启恢复存量＞0；显式与恢复两路
       沿用既有钳制（显式留尾 500ms、恢复近结尾回落 0）。
-- [ ] `PlayerService.onPrepared` 改走 LoadStartPolicy；新增一次性标记
+- [x] `PlayerService.onPrepared` 改走 LoadStartPolicy；新增一次性标记
       `resumeSavedOnLoad`＋曲目 id 守卫，仅 `restoreLoad` 置位、装载时消费。
-- [ ] `restoreLoad(t, posMs)`：恢复位置由 LastPosition 显式传入并预置
+- [x] `restoreLoad(t, posMs)`：恢复位置由 LastPosition 显式传入并预置
       `t.positionMs`（切声对账映射同一份存量）；`playTrack` 入口的
       touchTrack 改记本次装载的实际起点，不再把目标曲目的旧存量写进
       全局记录。
-- [ ] `Store`：tracks.json 不再写/读 `pos`（存量文件里的 pos 自此忽略，
+- [x] `Store`：tracks.json 不再写/读 `pos`（存量文件里的 pos 自此忽略，
       每章记忆一次性作废）；`Track.positionMs` 降为运行时镜像（当前
       装载曲目的实时位置），类注释同步。
-- [ ] `MainActivity.updateCardProgress`：进度/「上次听到」只认全局一份——
+- [x] `MainActivity.updateCardProgress`：进度/「上次听到」只认全局一份——
       正在装载的曲目用其实时镜像、全局上次曲目用 LastPosition.posMs、
       其余 0 且不显示「上次听到」。
-- [ ] `LastPosition` 类头注释同步新口径（删 per-track 真源旧述）。
-- [ ] harness：ResumeHarness 扩 LoadStartPolicy 三路径（①曾听一半的章
+- [x] `LastPosition` 类头注释同步新口径（删 per-track 真源旧述）。
+- [x] harness：ResumeHarness 扩 LoadStartPolicy 三路径（①曾听一半的章
       从篇目页点开→章首；②连播自动进下一章→章首；③冷启恢复→全局
       最后位置）＋两路钳制守卫。
-- [ ] 跑 `tools/check_single_writer.sh` 与全量回归（ChapterEdit 34/36
+- [x] 跑 `tools/check_single_writer.sh` 与全量回归（ChapterEdit 34/36
       两条日期敏感失败为既有问题）。
-- [ ] 本 VM 无 KVM、模拟器起不来：只到 harness 层，真机/模拟器未验，
+- [x] 本 VM 无 KVM、模拟器起不来：只到 harness 层，真机/模拟器未验，
       报告如实标注。
