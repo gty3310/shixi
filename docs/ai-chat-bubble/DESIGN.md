@@ -14,7 +14,7 @@
 
 1. App 右下角悬浮聊天气泡，点开对话层，用户用自然语言说读了什么、读了几遍，AI 解析成结构化记账操作。
 2. 解析结果**先出确认卡**给用户核对，用户点确认才落账；落账只走现有唯一记账入口 `PassCounter`（见 §4 映射表），不新开任何写入点。
-3. 解析走云端代理函数 `xiange-chat`（Supabase Edge Function），OpenRouter key 只存在云端，App 与仓库里没有任何 key（开源红线）。
+3. 解析走云端代理函数 `shixi-chat`（Supabase Edge Function），OpenRouter key 只存在云端，App 与仓库里没有任何 key（开源红线）。
 
 ### 非目标（明确不做，防范围蔓延）
 
@@ -41,7 +41,7 @@
 ```
 用户输入一句话
 → App 先查网：无网 → 对话里明示「现在没网，这句先替你留着」，草稿存本地（见下），不发送、不假装已记
-→ 有网 → App 把发给 xiange-chat
+→ 有网 → App 把发给 shixi-chat
 → 函数返回三类结果之一：
 a. ops（可落账操作清单）→ App 本地校验（书/篇 id 必须在本地目录内、数值合法）→ 渲染确认卡
 b. clarify（反问）→ 对话里显示问题，用户补充后重发（带上下文）
@@ -92,7 +92,7 @@ c. unparsable / error → 对话里大白话说明没听懂或服务暂时不可
 
 1. 不设半夜任务：安卓 Doze 与厂商省电会杀后台，定时唤醒不可靠且耗电；且建议只有用户打开聊天层才看得到，半夜算与打开时算在感知上无差别。
 2. 本地计算是毫秒级（90 天日志、ops 量级至多几百条），无需预热。触发点三处：①每天首次打开 App 时，若建议缓存的日期不是今天 → 重算；②打开聊天层时，若缓存已跨日或上次落账后未重算（脏标记）→ 重算；③每次确认落账后只标脏，不当场算（落账瞬间用户还在看回执，没必要抢算）。
-3. 检测全程本地，xiange-chat 函数**不参与**建议生成；无网照常出建议（点发后的解析仍需网，与 §2 无网口径一致）。
+3. 检测全程本地，shixi-chat 函数**不参与**建议生成；无网照常出建议（点发后的解析仍需网，与 §2 无网口径一致）。
 
 ### 模式检测规则（本地纯逻辑类 AiSuggestionEngine，无 Android 依赖，harness 直驱）
 
@@ -145,13 +145,13 @@ c. unparsable / error → 对话里大白话说明没听懂或服务暂时不可
 | 整本 | 《书名》读了 N 遍 | 《中庸》读了 1 遍 |
 | 篇序范围 | 《书名》第 X 到第 Y 篇，各读了 N 遍 | 《论语》第 11 到 20 篇，各读了 1 遍 |
 
-**点发后必须解析回等值 ops**：无论用户模板还是内置句式，建议句点发后走 §2 既有解析流程，回不到等值 ops 的句式不许出（模板入库时与生成时各验一次，验法见 §7）。范围句式是 v1.39.0 解析口径里没有的新句式：v1.40.0 配套一处**函数侧小改**——xiange-chat 系统提示词补一条「第 X 到第 Y 篇，各 N 遍 → 逐篇展开为 ops」，并把范围句列入 golden 联测（§7）；这是服务端改提示词，不动 App 契约、不动响应 schema。若联测发现模型对范围句不稳，降级顺序：用户模板里现成的篇组句式（他自己说过、且当时成功落账，等于已验通）优先于内置范围句；再不行则该日模板不出建议——App 侧不为范围句单开解析后门。
+**点发后必须解析回等值 ops**：无论用户模板还是内置句式，建议句点发后走 §2 既有解析流程，回不到等值 ops 的句式不许出（模板入库时与生成时各验一次，验法见 §7）。范围句式是 v1.39.0 解析口径里没有的新句式：v1.40.0 配套一处**函数侧小改**——shixi-chat 系统提示词补一条「第 X 到第 Y 篇，各 N 遍 → 逐篇展开为 ops」，并把范围句列入 golden 联测（§7）；这是服务端改提示词，不动 App 契约、不动响应 schema。若联测发现模型对范围句不稳，降级顺序：用户模板里现成的篇组句式（他自己说过、且当时成功落账，等于已验通）优先于内置范围句；再不行则该日模板不出建议——App 侧不为范围句单开解析后门。
 
 ### 点击流程：建议不绕过确认卡
 
 ```
 点 chip → 该句以用户消息身份进对话流（与亲手输入完全同路）
-→ 走 §2 既有流程：查网 → xiange-chat 解析 → 确认卡
+→ 走 §2 既有流程：查网 → shixi-chat 解析 → 确认卡
 → 用户点「确认记账」才落账；点「取消」整卡作废
 → 落账后标脏，建议按新样本在下次打开聊天层时重算
 ```
@@ -185,11 +185,13 @@ ops 日志为空或样本不足任何模式的最小天数时，**不显示建�
 
 ---
 
-## 3、云端函数设计：xiange-chat
+## 3、云端函数设计：shixi-chat
+
+> 改名注记（2026-12-05）：本函数原名 xiange-chat，已按「内部命名一律用时习／shixi」的规矩在仓内改名 shixi-chat（目录、env 名、契约记述均已同步）。**云端尚待重新部署**：旧 slug 的函数仍在线运行，App 的 `AiChatConfig.FUNCTION_URL` 暂留旧 slug；待 Supabase PAT 到位后部署 shixi-chat、golden 复测通过，再翻转 URL 并删除旧函数。
 
 ### 形态（照知行已验证的套路）
 
-1. 位置：与知行同一个 Supabase 项目（knowdo，新加坡 ap-southeast-1）新增 Edge Function，名 `xiange-chat`，单文件 `index.ts`（Deno/TypeScript），非流式 JSON 请求/响应（解析任务不需要 SSE）。
+1. 位置：与知行同一个 Supabase 项目（knowdo，新加坡 ap-southeast-1）新增 Edge Function，名 `shixi-chat`，单文件 `index.ts`（Deno/TypeScript），非流式 JSON 请求/响应（解析任务不需要 SSE）。
 2. 先例（已在知行仓库核实，见文末「事实来源」）：
 - 知行聊天通道 `ChatClient.java`：App → Edge Function `chat-proxy` → OpenRouter；请求带 Supabase 授权头（apikey＋用户 JWT）；key 只在 Supabase secrets；App 代码里不出现任何模型名。
 - 知行守卫终判 `SemanticJudge.java`：云端走 Edge Function `glm-judge`，上游与模型名全在服务端，App 只传文字、只收结论。
@@ -201,7 +203,7 @@ ops 日志为空或样本不足任何模式的最小天数时，**不显示建�
 ### 请求契约（App → 函数）
 
 ```json
-POST /functions/v1/xiange-chat
+POST /functions/v1/shixi-chat
 Headers: apikey: <anon key>, Authorization: Bearer <anon key>, Content-Type: application/json
 
 {
@@ -267,8 +269,8 @@ Headers: apikey: <anon key>, Authorization: Bearer <anon key>, Content-Type: app
 | 名 | 必需 | 说明 |
 |---|---|---|
 | `OPENROUTER_API_KEY` | 是 | 唯一钥匙。注意 Supabase 的 secrets 是**项目级**：若知行 chat-proxy/glm-judge 已在同项目设过同名 secret，本函数直接读到、无需用户再交一次——部署时先查（见 §8） |
-| `XIANGE_CHAT_MODEL` | 否 | 解析模型 id，默认在代码里定一个便宜且中文强的（先例 qwen/qwen3-32b 一档）；换模型只改环境变量、不发 App 版 |
-| `XIANGE_RATE_PER_MIN` / `XIANGE_RATE_PER_DAY` | 否 | 限速阈值覆盖，默认 10/分、100/天（见下） |
+| `SHIXI_CHAT_MODEL` | 否 | 解析模型 id，默认在代码里定一个便宜且中文强的（先例 qwen/qwen3-32b 一档）；换模型只改环境变量、不发 App 版 |
+| `SHIXI_RATE_PER_MIN` / `SHIXI_RATE_PER_DAY` | 否 | 限速阈值覆盖，默认 10/分、100/天（见下） |
 
 上游请求强制带 `provider.data_collection = "deny"`（与知行守卫终判同口径：供应商可传数据、不许留存训练）；temperature=0；要求上游只回 JSON，函数侧做 JSON 解析＋schema 校验，失败自动重试一次（换同一模型重问），仍失败回 unparsable。
 
@@ -330,7 +332,7 @@ Headers: apikey: <anon key>, Authorization: Bearer <anon key>, Content-Type: app
 | `SettingsActivity.java` | 「一键清空」扩为清五样（上下文、草稿、已落账消息原文、ops 日志与模板库、建议缓存，见 §2A 存储节）；「AI 记遍数」开关关掉时建议 chip 一并消失 |
 | `panel_ai_chat.xml` | 输入行上方加建议 chip 横向滚动行（v1.39.0 预留容器在此启用） |
 | `tools/ai_suggestion_harness/` | 新增模式检测 harness（见 §7 第 5 条） |
-| xiange-chat 函数（服务端） | 系统提示词补范围句式一条＋golden 更新（见 §2A「文案生成」节），不动契约与 schema |
+| shixi-chat 函数（服务端） | 系统提示词补范围句式一条＋golden 更新（见 §2A「文案生成」节），不动契约与 schema |
 
 ---
 
@@ -377,7 +379,7 @@ Headers: apikey: <anon key>, Authorization: Bearer <anon key>, Content-Type: app
 1. **key 的位置**：OpenRouter key 只在 Supabase 函数 Secrets（项目级）里；App、仓库、安装包里只有函数 URL 与 anon key（访客牌，设计上可公开）。拆包能拿到的上限是「喊传达室干活」的资格，不是钥匙。
 2. **三道闸**（用户已拍板）：①函数内限速（§3）；②函数只做固定解析任务、固定系统提示词、输出严格 JSON，蹭到也当不了万能聊天口；③OpenRouter 后台给 key 设月度消费上限，损失封顶。三道闸之外加一条：函数不读 service_role、不连数据库（§3），被攻破碰不到任何用户数据。
 3. **数据走向**：用户原话会经函数到达 OpenRouter 的模型供应商——请求强制 `data_collection=deny`（不许留存训练，与知行守卫同口径）；函数侧不落任何日志记录原话（只打计数日志）；对话上下文只存用户本机。设置页与首次打开对话层时各有一句提醒：这里适合记诵读遍数，别说敏感私事。
-4. **前置检查项（开工前必做）**：核查知行 knowdo 项目**每一张表**的 RLS 是否开启、策略是否为「仅本人」（auth.uid() 与行内 user_id 一致才可读写），逐表列清单报用户；发现没开或过宽的先报、不擅自改。本项与 xiange-chat 本身无关（函数不连库），是借这次上云顺手把既有项目的锁核一遍。
+4. **前置检查项（开工前必做）**：核查知行 knowdo 项目**每一张表**的 RLS 是否开启、策略是否为「仅本人」（auth.uid() 与行内 user_id 一致才可读写），逐表列清单报用户；发现没开或过宽的先报、不擅自改。本项与 shixi-chat 本身无关（函数不连库），是借这次上云顺手把既有项目的锁核一遍。
 5. **建议系统全本地（v1.40.0）**：规律检测、模板抽取与回填都在手机上完成，ops 日志与 90 天消息原文不上传、不随解析请求发送、不喂任何模型，函数侧完全不知道建议的存在；用户的话术习惯（几点读、读哪本、怎么措辞）不出本机。代价写明：换手机时规律与模板样本不迁移（与对话上下文同口径）。
 
 ---
@@ -385,7 +387,7 @@ Headers: apikey: <anon key>, Authorization: Bearer <anon key>, Content-Type: app
 ## 7、测试计划
 
 1. **解析映射 harness（桌面，照 tools/ 既有 harness 形态）**：`AiPassPlannerHarness` 喂固定响应 JSON fixture，断言产出的 PlannedOp 与应调的 PassCounter 方法/参数逐条一致（含 set→delta 换算、整本展开、非法响应拒绝）；目标 ≥30 条，覆盖 §5 样例表全部 20 条的 App 侧一半。
-2. **函数契约联测（部署后、发版前）**：用 §5 样例表 20 条原话逐条打 staging 调用（xiange-chat 先以同名函数部署即测），记录原话→响应→期望三元组存 `tools/ai_chat_harness/golden_v1390.tsv`；通过标准：ok 例 ops 全对、clarify/unparsable 例状态对；模型或提示词每次改动后重跑。
+2. **函数契约联测（部署后、发版前）**：用 §5 样例表 20 条原话逐条打 staging 调用（shixi-chat 先以同名函数部署即测），记录原话→响应→期望三元组存 `tools/ai_chat_harness/golden_v1390.tsv`；通过标准：ok 例 ops 全对、clarify/unparsable 例状态对；模型或提示词每次改动后重跑。
 3. **落账回归**：现有 harness 全套必须保持绿灯（Pass、ChapterStat、NoteCue 等）；`tools/check_single_writer.sh` 必须绿灯（AI 路径只准经 PassCounter 写入，新增两入口在 PassCounter 内部，不算新写入点，但要同步更新基线说明）。
 4. **真机验收清单（发版时随附）**：有网记一条整本＋一条单篇＋一条昨天补记，确认卡数值与落账回执对得上；断网发一句，草稿保留、联网后可发；设置关开关，气泡消失；气泡不挡迷你播放条播放/暂停钮。
 5. **模式检测 harness（v1.40.0，桌面）**：`AiSuggestionHarness` 喂合成 ops 序列，断言建议的有无、内容与置信排序。正例至少含：用户例一（《论语》第 1–10 篇／第 11–20 篇各 1 遍隔日交替 4 天 → 第 5 天出另一组建议）、用户例二（第 1、2、3 篇各 20 遍逐日 → 第 4 天出「第四篇 20 遍」）、固定重复（整本《中庸》连 3 天 → 第 4 天出同一建议）、间隔周期（同一模板每 3 天一次、3 个样本 → 到期日出、非到期日不出）。反例至少含：样本不足（递增只 2 天、交替只 3 天 → 不出）、今天已记（建议目标已落账 → 不出）、杂烩日模板（一日多事遍数参差 → 不出）、miss 累计（同一模式被展示未点 3 次 → 丢弃且冷却期内不再出）、模式被打断后以实际账重算（递增途中跳篇 → 窗口按实际篇序滚动、不误报 miss）。
@@ -400,11 +402,11 @@ Headers: apikey: <anon key>, Authorization: Bearer <anon key>, Content-Type: app
 | 步 | 内容 | 前置 |
 |---|---|---|
 | 0 | knowdo 项目 RLS 逐表核查（§6.4），清单报用户 | 能读到项目配置 |
-| 1 | xiange-chat 函数开发＋部署＋契约联测（§7.2） | **Supabase 访问令牌**：Drive 部署文档里的旧 PAT 已于 2026-11-25 实测失效（401）；部署前需用户在 Supabase 后台生成新 PAT 经安全路径交付，或由用户本人在控制台侧部署。部署时先查项目级 secrets 是否已有 `OPENROUTER_API_KEY`（知行通道若已设则直接复用，用户无需再交 key）；没有再请用户经安全路径提供 OpenRouter key 并 `supabase secrets set` |
+| 1 | shixi-chat 函数开发＋部署＋契约联测（§7.2） | **Supabase 访问令牌**：Drive 部署文档里的旧 PAT 已于 2026-11-25 实测失效（401）；部署前需用户在 Supabase 后台生成新 PAT 经安全路径交付，或由用户本人在控制台侧部署。部署时先查项目级 secrets 是否已有 `OPENROUTER_API_KEY`（知行通道若已设则直接复用，用户无需再交 key）；没有再请用户经安全路径提供 OpenRouter key 并 `supabase secrets set` |
 | 2 | App 侧开发（AiChatClient/AiPassPlanner/AiChatPanel＋两页面挂载＋PassCounter 日期入口＋设置开关） | 第 1 步契约冻结 |
 | 3 | 联调＋harness＋单写检查全绿 → 助理复核 diff | — |
 | 4 | 发版 v1.39.0（版本号 +0.1：成形新功能；vc 顺延），走既有四通道 | 真机验收清单随附 |
-| 5 | 函数侧小改：xiange-chat 提示词补范围句式＋golden 联测更新（§2A） | v1.39.0 已上线 |
+| 5 | 函数侧小改：shixi-chat 提示词补范围句式＋golden 联测更新（§2A） | v1.39.0 已上线 |
 | 6 | v1.40.0 App 侧开发：AiSuggestionEngine＋AiPhraseTemplates＋AiOpsJournal＋原文/模板留存＋chip 行启用 | 第 5 步句式验通；真实落账历史已开始积累（样本随用随长，不必等满） |
 | 7 | 模式/模板 harness 全绿＋既有回归不破 → 助理复核 diff → 发版 v1.40.0（+0.1，vc 顺延） | 真机验收：连记三天同模式后第 4 天打开聊天层，建议句与自己原话同形、点发能落账 |
 
@@ -427,4 +429,4 @@ Headers: apikey: <anon key>, Authorization: Bearer <anon key>, Content-Type: app
 - `ChapterTodayEdit.java`：绝对值改数既有口径＝「目标值 − 今日现值」为增量，与 §4 映射一致。
 - 知行通道（task-timer 仓库）：`ChatClient.java` 文件头注释（App → Edge Function chat-proxy → OpenRouter、授权头、key 只在 secrets、App 不出现模型名）；`SemanticJudge.java` 文件头注释（glm-judge 云端终判形态）；CHANGELOG v2.2.0 条（解析任务线 qwen/qwen3-32b＋data_collection=deny 路由先例）；CHANGELOG 部署前置条（secrets set OPENROUTER_API_KEY 后 deploy 的流程先例）。
 - 知行聊天 UI（task-timer 仓库，§2／§2A 对齐来源）：`BottomChatBar.java`——底部条三档升起（条／半屏／全屏）、升起态顶部 quickRow 快捷 chip 排、`quickChip` 形态（13.5sp、左右 14dp／上下 7dp 内距、圆角胶囊）、三颗快捷钮的行为分工（预填草稿聚焦／本地拼装摘要注入对话流／活卡片亮进对话）、`buildTodaySummary` 本地拼装先例；`ChatPanel.java`——提案卡形态（cardHead 卡头＋cardLine 字段行＋cardBtnRow 两钮「应用／不用」、决定后按钮行替换为状态行）、系统提示词内的提案纪律（一次最多一个提案、点「应用」才生效、点「不用」就当没提过）。
-- 注意：glm-judge / chat-proxy 两函数的服务端源码**不在** task-timer 仓库内（`supabase/functions/` 下只有 accountability-mail），系控制台侧部署；xiange-chat 按其客户端契约与部署形态设计，函数本体为新写，不存在「复制现成代码」一说。
+- 注意：glm-judge / chat-proxy 两函数的服务端源码**不在** task-timer 仓库内（`supabase/functions/` 下只有 accountability-mail），系控制台侧部署；shixi-chat 按其客户端契约与部署形态设计，函数本体为新写，不存在「复制现成代码」一说。

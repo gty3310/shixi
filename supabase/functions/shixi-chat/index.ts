@@ -1,4 +1,4 @@
-// xiange-chat — 弦歌 App「AI 记遍数」的云端解析函数（Supabase Edge Function）
+// shixi-chat — 弦歌 App「AI 记遍数」的云端解析函数（Supabase Edge Function）
 //
 // 设计：docs/ai-chat-bubble/DESIGN.md §3。本函数只做一件事：把用户一句
 // 记遍数的话翻成结构化记账操作 JSON（三态：ok / clarify / unparsable）。
@@ -7,9 +7,9 @@
 //
 // Secrets / 环境变量：
 //   OPENROUTER_API_KEY  必需，唯一钥匙（与知行同账号、同一个 key）
-//   XIANGE_CHAT_MODEL   可选，默认 qwen/qwen3-32b（知行解析任务线先例）
-//   XIANGE_RATE_PER_MIN 可选，默认 10
-//   XIANGE_RATE_PER_DAY 可选，默认 100
+//   SHIXI_CHAT_MODEL   可选，默认 qwen/qwen3-32b（知行解析任务线先例）
+//   SHIXI_RATE_PER_MIN 可选，默认 10
+//   SHIXI_RATE_PER_DAY 可选，默认 100
 //
 // 限速强度如实说明：Edge Function 是无状态多实例，本函数的内存计数只是
 // best-effort——挡得住随手滥用，挡不住分布式硬刷。硬闸在 OpenRouter
@@ -35,8 +35,8 @@ function json(body: unknown, status = 200): Response {
 
 // ---------- 限速（best-effort，内存滑动窗口） ----------
 const rateHits = new Map<string, number[]>();
-const RATE_PER_MIN = parseInt(Deno.env.get("XIANGE_RATE_PER_MIN") ?? "10");
-const RATE_PER_DAY = parseInt(Deno.env.get("XIANGE_RATE_PER_DAY") ?? "100");
+const RATE_PER_MIN = parseInt(Deno.env.get("SHIXI_RATE_PER_MIN") ?? "10");
+const RATE_PER_DAY = parseInt(Deno.env.get("SHIXI_RATE_PER_DAY") ?? "100");
 
 function rateLimited(ip: string): boolean {
   const now = Date.now();
@@ -147,7 +147,7 @@ Deno.serve(async (req: Request) => {
 
   const apiKey = Deno.env.get("OPENROUTER_API_KEY");
   if (!apiKey) return json({ error: "服务还没配好，暂时用不了" }, 500);
-  const model = Deno.env.get("XIANGE_CHAT_MODEL") ?? DEFAULT_MODEL;
+  const model = Deno.env.get("SHIXI_CHAT_MODEL") ?? DEFAULT_MODEL;
 
   let payload: any;
   try {
@@ -163,7 +163,7 @@ Deno.serve(async (req: Request) => {
   }
 
   // 只打计数日志，绝不记录用户原话
-  console.log(`xiange-chat call ip=${ip} len=${payload.text.length}`);
+  console.log(`shixi-chat call ip=${ip} len=${payload.text.length}`);
 
   try {
     let parsed = await callModel(apiKey, model, payload);

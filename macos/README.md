@@ -51,12 +51,12 @@
   判定都在 Web 层）。Mac 版沿用同一形态：原生壳只负责开窗口与承载，
   界面与内容渲染由 Web 核心承担——阅读口径（注块判定、跨家回退、页脚
   规则）直接移植安卓实现，不另发明一套，避免两端行为漂移。
-- 壳用自定义 URL scheme（`xiange://app/…`）把 .app 资源里的 Web 文件
+- 壳用自定义 URL scheme（`shixi://app/…`）把 .app 资源里的 Web 文件
   供出来，使页面内的 `fetch('data/…')` 在本地也能工作（file:// 下
   fetch 受限）。
 - v0.2.0 起壳多一层原生桥（`WKScriptMessageHandler`）：Web 侧经桥请求
   选音频（NSOpenPanel + 安全书签）、读/写遍数账；音频经
-  `xiange://audio/<bookId>` 由壳流式供出（支持 Range，播放器可拖
+  `shixi://audio/<bookId>` 由壳流式供出（支持 Range，播放器可拖
   进度）。计数判定、跟随与循环去向全在 Web 纯逻辑模块
   （stats.js / playcore.js），壳不掺业务口径。
 - 无壳的浏览器预览（--web-only）自动回退：文件选择绑定音频（对象
@@ -117,7 +117,7 @@ node macos/tools/dev_check.mjs
 
 ```
 macos/
-  App/main.swift     薄壳：窗口 + WKWebView + xiange:// 资源/音频服务 + 原生桥
+  App/main.swift     薄壳：窗口 + WKWebView + shixi:// 资源/音频服务 + 原生桥
   App/Info.plist
   Web/index.html     横版外壳：工具栏 + 左栏 + 阅读区（竖排时加注栏）+ 底部播放条
   Web/app.css        样式（视觉口径同安卓 reader：宣纸米白/墨色/朱砂）

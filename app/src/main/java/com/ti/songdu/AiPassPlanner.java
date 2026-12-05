@@ -12,7 +12,7 @@ import java.util.List;
  * ChapterTodayEdit / ChapterStatLine 先例）：
  *
  * 1) 组请求：把用户原话、今日日期、本地书目目录、最近上下文、粘性书
- *    拼成 xiange-chat 的请求 JSON（契约见 docs/ai-chat-bubble/DESIGN.md §3）。
+ *    拼成 shixi-chat 的请求 JSON（契约见 docs/ai-chat-bubble/DESIGN.md §3）。
  * 2) 解响应：函数返回三态（ok / clarify / unparsable）→ 本地再验一遍
  *    （书/篇必须命中目录、数值与日期在约束内，见 §3 字段约束），不合
  *    一律 INVALID 丢弃，绝不猜测落账。

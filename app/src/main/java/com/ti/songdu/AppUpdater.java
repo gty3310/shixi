@@ -79,8 +79,8 @@ public final class AppUpdater {
     private static final String KEY_READY_NOTES = "ready_notes";
     private static final String KEY_READY_SIZE = "ready_size";
     private static final String KEY_READY_SHA = "ready_sha256";
-    private static final String CH_DOWNLOAD = "xiange_update_download";
-    private static final String CH_READY = "xiange_update_ready";
+    private static final String CH_DOWNLOAD = "shixi_update_download";
+    private static final String CH_READY = "shixi_update_ready";
     private static final int NOTIF_DOWNLOAD_ID = 4201;
     private static final int NOTIF_READY_ID = 4202;
 
@@ -892,7 +892,7 @@ public final class AppUpdater {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         c.setConnectTimeout(15000);
         c.setReadTimeout(30000);
-        c.setRequestProperty("User-Agent", "Xiange-Updater/" + BuildInfo.VERSION_NAME);
+        c.setRequestProperty("User-Agent", "Shixi-Updater/" + BuildInfo.VERSION_NAME);
         c.setInstanceFollowRedirects(true);
         return c;
     }

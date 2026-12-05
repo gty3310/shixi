@@ -1,7 +1,7 @@
 // 弦歌 Mac 版 · 薄壳
 // v0.1.0：开窗口，用 WKWebView 承载 Web/ 的阅读界面。
 // v0.2.0：加原生桥——本地音频绑定（NSOpenPanel + 安全书签持久化）、
-//   xiange://audio/<bookId> 取流（支持 Range，播放器可拖进度）、
+//   shixi://audio/<bookId> 取流（支持 Range，播放器可拖进度）、
 //   遍数账 chapter_stats.json 在 Application Support 下读/写（原子落盘）。
 // 界面、计数与播放判定全在 Web 核心；壳只做系统能力与文件服务。
 // 诵读音频永不进 repo、永不进 .app：绑定只存书签，文件留在用户本机。
@@ -9,8 +9,8 @@ import AppKit
 import WebKit
 import UniformTypeIdentifiers
 
-/// xiange://app/<path> → .app 资源 Web/ 目录（页面 fetch 本地数据用）；
-/// xiange://audio/<bookId> → 该书绑定的本地音频文件（支持 Range 请求）。
+/// shixi://app/<path> → .app 资源 Web/ 目录（页面 fetch 本地数据用）；
+/// shixi://audio/<bookId> → 该书绑定的本地音频文件（支持 Range 请求）。
 final class WebSchemeHandler: NSObject, WKURLSchemeHandler {
     private let root: URL
     var audioProvider: ((String) -> URL?)?
@@ -19,7 +19,7 @@ final class WebSchemeHandler: NSObject, WKURLSchemeHandler {
 
     func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
         guard let url = urlSchemeTask.request.url else {
-            urlSchemeTask.didFailWithError(NSError(domain: "xiange", code: 400))
+            urlSchemeTask.didFailWithError(NSError(domain: "shixi", code: 400))
             return
         }
         if url.host == "audio" {
@@ -136,7 +136,7 @@ final class WebSchemeHandler: NSObject, WKURLSchemeHandler {
     }
 }
 
-/// Web → 壳消息桥（window.webkit.messageHandlers.xiange）
+/// Web → 壳消息桥（window.webkit.messageHandlers.shixi）
 /// 命令：pickAudio{bookId} / getAudioState / loadStats / saveStats{json}
 final class Bridge: NSObject, WKScriptMessageHandler {
     var onPickAudio: ((String) -> Void)?
@@ -146,7 +146,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
 
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage) {
-        guard message.name == "xiange",
+        guard message.name == "shixi",
               let body = message.body as? [String: Any],
               let cmd = body["cmd"] as? String else { return }
         switch cmd {
@@ -187,10 +187,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         bridge.onSaveStats = { [weak self] json in self?.saveStats(json) }
 
         let config = WKWebViewConfiguration()
-        config.setURLSchemeHandler(schemeHandler, forURLScheme: "xiange")
-        config.userContentController.add(bridge, name: "xiange")
+        config.setURLSchemeHandler(schemeHandler, forURLScheme: "shixi")
+        config.userContentController.add(bridge, name: "shixi")
         webView = WKWebView(frame: .zero, configuration: config)
-        webView.load(URLRequest(url: URL(string: "xiange://app/index.html")!))
+        webView.load(URLRequest(url: URL(string: "shixi://app/index.html")!))
 
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1240, height: 800),

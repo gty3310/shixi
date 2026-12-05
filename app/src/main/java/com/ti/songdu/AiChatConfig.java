@@ -1,7 +1,7 @@
 package com.ti.songdu;
 
 /**
- * v1.39.0 AI 记遍数（xiange-chat 云端函数）的连接配置。
+ * v1.39.0 AI 记遍数（shixi-chat 云端函数）的连接配置。
  *
  * 这里只有两样公开信息：函数 URL 与 Supabase 的 publishable key（访客牌，
  * 设计上可公开——与知行 Supa 同口径）。真正的 OpenRouter key 只存在
@@ -15,7 +15,7 @@ package com.ti.songdu;
  */
 public final class AiChatConfig {
 
-    /** xiange-chat Edge Function 地址（knowdo 项目，新加坡） */
+    /** shixi-chat Edge Function 地址（knowdo 项目，新加坡）；云端改名部署完成前，URL 暂留旧 slug */
     public static final String FUNCTION_URL =
             "https://xkksqsxdluokehdhisau.supabase.co/functions/v1/xiange-chat";
 

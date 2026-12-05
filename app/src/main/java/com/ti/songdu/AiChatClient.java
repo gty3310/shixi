@@ -20,7 +20,7 @@ import java.util.concurrent.Executors;
 
 /**
  * v1.39.0 AI 记遍数的网络客户端：把 AiPassPlanner 组好的请求 POST 给
- * xiange-chat 云端函数，响应原样交回主线程（解析/校验在 AiPassPlanner）。
+ * shixi-chat 云端函数，响应原样交回主线程（解析/校验在 AiPassPlanner）。
  * 形态照知行 ChatClient（后台线程＋主线程回调），但解析任务是非流式的一问一答。
  *
  * 失败口径（DESIGN.md §2）：无网、未配置（key 缺失）、函数未部署（404）、

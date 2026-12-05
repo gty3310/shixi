@@ -29,7 +29,7 @@ import java.util.List;
  * 底部升起面板——消息流、输入与草稿、确认卡、落账与回执都在这里。
  *
  * 纪律（与设计稿逐条对位）：
- * - 解析走 AiChatClient → xiange-chat；校验/换算走 AiPassPlanner；
+ * - 解析走 AiChatClient → shixi-chat；校验/换算走 AiPassPlanner；
  *   落账只经 PassCounter，确认卡点「确认记账」才落，取消整卡作废。
  * - 确认卡文案由本地结构化字段拼装，不用模型原话；落账回执的数值
  *   落账后再读一次账本回显，不拿预览值冒充结果。

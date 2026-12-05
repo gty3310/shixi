@@ -7,9 +7,9 @@
 	<key>CFBundleDisplayName</key>
 	<string>弦歌</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.ti.xiange.mac</string>
+	<string>com.ti.shixi.mac</string>
 	<key>CFBundleExecutable</key>
-	<string>Xiange</string>
+	<string>Shixi</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

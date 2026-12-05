@@ -65,6 +65,6 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 assemble_web "$APP/Contents/Resources/Web"
 cp App/Info.plist "$APP/Contents/Info.plist"
-swiftc -O -o "$APP/Contents/MacOS/Xiange" App/main.swift \
+swiftc -O -o "$APP/Contents/MacOS/Shixi" App/main.swift \
   -framework AppKit -framework WebKit
 echo "构建完成：$APP（双击或 open \"$APP\" 运行）"

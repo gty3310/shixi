@@ -29,9 +29,9 @@
   // ---------- 原生桥 / 浏览器回退 ----------
 
   var hasNative = !!(window.webkit && window.webkit.messageHandlers &&
-                     window.webkit.messageHandlers.xiange);
+                     window.webkit.messageHandlers.shixi);
   function post(obj) {
-    if (hasNative) window.webkit.messageHandlers.xiange.postMessage(obj);
+    if (hasNative) window.webkit.messageHandlers.shixi.postMessage(obj);
   }
 
   var audioState = {}; // bookId -> {bound, name, url?}（url 仅浏览器回退）
@@ -41,14 +41,14 @@
     var text = stats.dump();
     if (hasNative) post({ cmd: 'saveStats', json: text });
     else {
-      try { localStorage.setItem('xiange.chapter_stats', text); } catch (e) {}
+      try { localStorage.setItem('shixi.chapter_stats', text); } catch (e) {}
     }
   }
 
   function audioUrlFor(bookId) {
     var st = audioState[bookId];
     if (!st || !st.bound) return null;
-    if (hasNative) return 'xiange://audio/' + bookId;
+    if (hasNative) return 'shixi://audio/' + bookId;
     return st.url || null;
   }
 
@@ -389,7 +389,16 @@
     post({ cmd: 'getAudioState' });
   } else {
     try {
-      stats = XGStats.loadStore(localStorage.getItem('xiange.chapter_stats'));
+      var rawStats = localStorage.getItem('shixi.chapter_stats');
+      if (rawStats == null) {
+        // 改名迁移：旧键 'xiange.chapter_stats' 只读一次，搬进新键
+        var legacyStats = localStorage.getItem('xiange.chapter_stats');
+        if (legacyStats != null) {
+          rawStats = legacyStats;
+          try { localStorage.setItem('shixi.chapter_stats', legacyStats); } catch (e) {}
+        }
+      }
+      stats = XGStats.loadStore(rawStats);
     } catch (e) {}
   }
   renderBookList();

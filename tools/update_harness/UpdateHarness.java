@@ -32,7 +32,7 @@ public class UpdateHarness {
 
     static final String FULL = "{"
             + "\"versionCode\":46,\"versionName\":\"1.22.0\","
-            + "\"apkFileName\":\"xiange-v1220.apk\",\"size\":36500000,"
+            + "\"apkFileName\":\"shixi-v1220.apk\",\"size\":36500000,"
             + "\"sha256\":\"AAAA\",\"notes\":\"应用内更新上线\","
             + "\"sources\":{"
             + "\"gitee\":{\"apk\":\"https://gitee.example/apk\"},"

@@ -1,6 +1,6 @@
 /* 弦歌 Mac 版 · 播放控制（仅浏览器/WKWebView 环境）
  *
- * 驱动 <audio> 元素（音频经 xiange://audio/<bookId> 取流，壳侧供文件；
+ * 驱动 <audio> 元素（音频经 shixi://audio/<bookId> 取流，壳侧供文件；
  * 浏览器预览为本地文件对象 URL）。计数判定全在 playcore 的 tracker：
  * 播放中每拍 feed 位置，越章界由装配层写 auto 账；计数与循环去向互不
  * 牺牲——先计数，再按循环模式决定去向（同安卓 CompletionPolicy 口径）：
