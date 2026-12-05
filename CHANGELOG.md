@@ -3,9 +3,9 @@
 本项目按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 维护，
 版本号遵循语义化版本。每版条目记发布提交短 hash 与对比链接。
 
-## [1.39.0] - 2026-12-03
+## [1.39.0] - 2026-12-05
 
-发布提交：待回填（本版由发版流程回填）· 需求与设计：`docs/ai-chat-bubble/DESIGN.md`，任务清单：`docs/ai-chat-bubble/TASKLIST-V1390.md`
+发布提交：99c3a1a · 对比：https://github.com/gty3310/shixi/compare/v1.38.0...v1.39.0 · 需求与设计：`docs/ai-chat-bubble/DESIGN.md`，任务清单：`docs/ai-chat-bubble/TASKLIST-V1390.md`
 
 ### 新增
 - AI 记遍数（气泡本体，v1.40.0 建议消息不在本版）：首页与篇目页右下角新增朱砂圈点悬浮钮（定稿图 `quandian-icon-final.png` 圆形裁切；首页浮在迷你播放条上方、播放条高度变化时跟随让位；阅读页不放）。点开底部升起对话层「记遍数」：说一句读了什么（如「陽貨加两遍」「中庸昨天读了一遍」），云端函数解析成记账操作，先出确认卡（书/篇/日期/动作/现值→落账后，全部由 App 用本地结构化字段拼装，不用模型文案），点「确认记账」才落账、取消整卡作废；落账回执的数值落账后重读账本回显。支持整本/单篇、相对增减、单篇绝对值（改成 N 遍，App 侧按「目标值−现值」换算 delta）、今日/昨日/前天（更早或含糊由函数反问），一句多事同卡同进同退
@@ -16,9 +16,11 @@
 ### 验收
 - 桌面 harness：新增 `tools/ai_chat_harness/AiPassPlannerHarness` 48/48——§5 样例表的 App 侧一半（ok 例 ops 与应调 PassCounter 入口/参数逐条对位、set→delta 换算、整本逐篇钳 0 预览、日期下界）＋clarify/unparsable 透传＋19 条非法响应反例（整单 INVALID）＋请求组装（目录/上下文/stickyBookId）；输出存 `tools/ai_chat_harness/harness_output_v1390.txt`
 - 全量回归：PassHarness 33/33；NoteCueHarness 49/49；NoteCueSliceHarness 108/108；SpeedControlHarness 34/34；SpeedHarness 14/14；PlanHarness 43/43；CompletionHarness 13/13；BookCountHarness 11/11；ChapterStatHarness 38/38；BookCardHarness 60/60；NotesHarness 6/6；HandleHarness 8/8；UpdateHarness 62/62；V1370Harness 24/24；reader_note（node）20/20；`tools/check_single_writer.sh` 绿灯。ChapterEditHarness 34/36——失败 2 条与 v1.38.0 条目所记为同一既有日期敏感问题（pristine HEAD 同为 34/36），与本版无关
-- 构建与包身份：`bash build-manual.sh` 全量通过，aapt badging 实测 versionCode 64 / versionName 1.39.0；APK size 43140414、md5 0d0dadf2ec495cc8779a78082d2d38e9、sha256 e665b33c13c2a9b828e92ee5dba879b37437b69f91060790dc265138c733b851
+- 构建与包身份：`bash build-manual.sh` 全量通过，aapt badging 实测 versionCode 64 / versionName 1.39.0；APK size 43140414、md5 4df57cace172e878aac4a7db3963a2c6、sha256 ba1229252f2adda23723c0e5f59ba1ece7191c9bccd672f96ff2b618626b4fd0
 - 函数部署状态（如实）：**xiange-chat 尚未部署**。部署需要 Supabase Management API 访问令牌（PAT）：本机无 supabase CLI/令牌，`custom.supabase` 连接器只有 PostgREST 数据通道（实测 keepalive 读 200、通道本身是通的），Drive 旧 PAT 已于 2026-11-25 实测失效；函数端点实测 404（未部署）。因此 §7.2 的 golden 联测未跑——App 侧契约已由 fixture harness 验通，待用户提供新 PAT（或本人在控制台部署）后补部署＋联测，App 不用改。未部署期间 App 内发送会明示「云端服务还没上线」，不假装能记
 - 真机未验（如实）：本机无 KVM、安卓模拟器起不来，未声称模拟器或真机验证；最终验收在用户真机——悬浮钮不挡播放条按钮、对话层升起/关闭、确认卡数值与落账回执对账、断网草稿保留、设置关开关钮消失（且须待函数部署后才能验在线解析全程）
+
+- 发布记录（2026-12-05）：本版已发布。云端函数已按内部改名规矩以 **shixi-chat** 部署上线（ACTIVE、verify_jwt=false），golden 联测打新端点 7/7 通过（三态与上次 xiange-chat 结果一致），旧 xiange-chat 已删除；本节上文「云端函数源码入仓」「函数部署状态」两处所记 xiange-chat 与「尚未部署」为开发期旧名与旧状态，以本行为准。三通道回读：GitHub Release 整件下载回读 size 43140414、md5 4df57cace172e878aac4a7db3963a2c6 与本地一致；Gitee Release（id 1411096）双附件齐全（update.json 1237 B、shixi-v1390.apk 43140414 B，附件清单回读一致；update.json 内容直下回读 403，与 v1.38.0 时不同、疑为 Gitee 私有仓下载鉴权变化，附件在位以 API 清单为准）；Drive「_软件 / 时习 APP / 安装文件」已换为本版（弦歌-v1390.apk，file id 1PpM7jv597jas_WY9CgsIqjcX6wSLopsa，size/md5Checksum 回读一致），夹内只留本版
 
 ## [1.38.0] - 2026-12-03
 
