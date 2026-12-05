@@ -3,19 +3,21 @@
 本项目按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 维护，
 版本号遵循语义化版本。每版条目记发布提交短 hash 与对比链接。
 
-## [1.40.0] - 2026-12-04
+## [1.40.0] - 2026-12-05
 
-发布提交：待回填（本版由发版流程回填）· 需求与设计：`docs/playback-ux/DESIGN.md` 第二、三节（用户 2026-12-04 通话审定），任务清单：`docs/playback-ux/TASKLIST-V1400.md`（含两项的现状核查结论）
+发布提交：2514bab · 对比：https://github.com/gty3310/shixi/compare/v1.39.0...v1.40.0· 需求与设计：`docs/playback-ux/DESIGN.md` 第二、三节（用户 2026-12-04 通话审定），任务清单：`docs/playback-ux/TASKLIST-V1400.md`（含两项的现状核查结论）
 
 ### 修复
 - 播完本章最后一句即记一遍（设计三，完成判定口径修正）：先以探针 harness 实测现行 `PassMonitor`——中途起播（单章轨/多章轨/末章）播到章尾、末句念注尾巴（注中不记、注后播完才记）、念注中切走/被杀补记原本已满足；缺口是判定单位错位：旧「章身/章尾」分界是固定时间尾线（章长 1/10、钳 500–2000ms），而末句常长于 2 秒——①一章已记后把进度拖回末句句身（距尾 3s、末句 6s）重播末句会再记一遍；②从末句句身中段起播、只听末句后半段也会记。改以「最后一句的起点」为界：`PlayerService.setupChapterMonitor` 建章界表时一并算每章末句起点（最后一句有声句，同一份内容数据、同 scale，不新增存储），`PassMonitor` 新增末句门——本次 attempt 必须实际播放经过末句起点（在末句起点或其之前进入本章并顺播越过，或播放位置到达过该点），采样越尾/`onTrackEnded`/`onLeave` 三处出章事件与快照 `chapterDue()` 统一过门；已记章回拖的再武装同过此门（落进末句句身不新开一遍，落到末句起点之前整句重听才是新的一遍）；曲目事件不加此门（拖到结尾：曲目仍记、章不记，旧口径不变）；无末句数据的曲目回落旧口径。快照新增 `lsPlayed/lsKnown` 两字段随 `pass_session.json` 落盘，旧快照缺省 `lsKnown=false` 按旧口径补记、升级不丢账。判定仍只在 `PassMonitor`、写入仍只走 `PassCounter`，记账后本章与整本派生数字经既有 `onCountChanged` 路径即时刷新；章末去向（跳章/停留/暂停）原本就在记账之后裁决，本版口径不变。跟读沿现行同一判定同一入口（逐句播天然整句播完，不受影响），识读仍只记曲目不记章
 - 冷启动必恢复上次位置（设计二，系统性补强）：核查得三处缺口——①位置只在暂停/切曲/停止/服务销毁时落盘，播放中无周期 checkpoint，被杀/重启时回退到上次落盘点；②服务冷启 `current==null`，播放条只显示「未在播放」，没有任何入口把上次曲目装回待播；③阅读页定位用的句（flat）只由阅读页维护，在家听不打开阅读页时进度已前进、句停在旧值。修法：`chapterStep` 既有 250ms 拍内加周期落盘（纯逻辑节流类 `PositionCheckpoint`：≥5s 且位置变化 >1s 才落，落盘仍走 `saveCurrentPosition` 唯一写路径且落盘后回填基线，被杀最多丢 5 秒）；`PlayerService.onCreate` 末尾走同一恢复入口 `restoreLastTrackOnColdStart`——按 `LastPosition` 把上次曲目 `restoreLoad` 装回播放器、停在 `positionMs` 待播不出声（复用切声的 `holdAfterPrepare`，经新增 `holdNextPrepare` 传递位，`playTrack` 默认行为不变；需先选声的书跳过、不弹窗打扰；曲目已删不装载）；阅读页恢复定位改进度优先（`lp.posMs` 经既有 `buildTimeline/findTimedIndex` 推当前句，与 flat 不一致时以进度为准，flat 只作兜底）；首页冷启时上次曲目已不在书库给一次性 Toast 明示，不再静默回落。倍速（settings.json）、听法/循环/跟读开关（各自 prefs）原本即持久化且服务 onCreate 恢复，本版未动
+- 播放位置口径修正（2026-12-05 所有者纠正，并入本版）：只记全局一个「上次关掉软件时停在哪」的位置，**每一章各自的位置记忆整套摘除**——此前在一章中间停过，之后重听一本书连播到这一章、或从篇目页点开这一章，会从中间播起、还得手动拉回第一句。改后：装载起播位置收口为唯一裁决 `LoadStartPolicy`（显式 seek＞冷启恢复存量＞从头），`PlayerService.onPrepared` 普通装载改走裁决；冷启恢复改为显式传入全局 `LastPosition` 并置一次性恢复标记；`Store` 的 tracks.json 不再写/读每曲 `pos`（存量 pos 自此忽略、每章记忆一次性作废），`Track.positionMs` 降为运行时镜像；首页卡片进度/「上次听到」只认全局一份。任何一章除冷启恢复落点外，点开或连播进入一律从第一句开始。`ResumeHarness` 扩 LoadStartPolicy 三路径共 19/19（篇目页点开曾听一半的章→章首、连播进下一章→从头、冷启恢复→全局位置）
 
 ### 验收
 - 桌面 harness：新增 `tools/pass_end_harness/PassEndHarness` 19/19——中途起播记、末句念注尾巴（注中不记/注后记）、已记后回拖末句防重复、回拖到末句起点之前整句重听记新遍、末句句身中段起播不记章（曲目仍记）、末句句首起播记、拖到结尾残段不记章、无末句数据回落旧口径、快照补记带新门、旧快照仍可补记、多章轨中途起播跨章连记、末章采样未越尾靠播完回调补记、没播完末句切走不记；输出存 `tools/pass_end_harness/harness_output_v1400.txt`。新增 `tools/resume_harness/ResumeHarness` 11/11——`PositionCheckpoint` 节流判定与 `LastPosition.Data` 编解码；输出存 `tools/resume_harness/harness_output_v1400.txt`。既有 `PassHarness` 在新判定下 33/33（其用例走无末句数据的回落口径，行为不变），输出存 `tools/pass_harness/harness_output_v1400.txt`
 - 全量回归：PassHarness 33/33；PassEndHarness 19/19；ResumeHarness 11/11；AiPassPlannerHarness 48/48；NoteCueHarness 49/49；NoteCueSliceHarness 108/108；SpeedControlHarness 34/34；SpeedHarness 14/14；PlanHarness 43/43；CompletionHarness 13/13；BookCountHarness 11/11；ChapterStatHarness 38/38；BookCardHarness 60/60；NotesHarness 6/6；HandleHarness 8/8；UpdateHarness 62/62；V1370Harness 24/24；reader_note（node）20/20；`tools/check_single_writer.sh` 绿灯（本版未新增任何账本写入点，基线未动）。ChapterEditHarness 34/36——与 v1.38.0/v1.39.0 条目所记同一既有日期敏感失败（pristine 同值），且本版未触及改数代码路径，与本版无关
-- 构建与包身份：`bash build-manual.sh` 全量通过，aapt badging 实测 versionCode 65 / versionName 1.40.0；APK size 43144510、md5 f067a3ecac7eeb49cc940f31e9e484a4、sha256 1a519be0eb61e993a3603e37213363f3d095983b51df9132b4c33849148f7a4c
+- 构建与包身份：`bash build-manual.sh` 全量通过，aapt badging 实测 versionCode 65 / versionName 1.40.0；APK size 43144510、md5 73c12e002ca2078905e7a7cf19e7657b、sha256 32dc042fb9f18449aac5ce4ae293b6445439908872e84bcaafc9dbfa00584fdc
 - 真机未验（如实）：本机无 KVM、安卓模拟器起不来，未声称模拟器或真机验证；最终验收在用户真机——①中途点句起播、播完最后一句：本章今日 +1、整本数字同步更新；②章末窗口三种去向（自动跳章/重读本章/暂停于此）都已记上；③已记章回拖重播末句不重复记、拖到结尾残段不记；④末句带注且开「正文＋注释」：注念完才记；⑤杀进程重开、重启手机重开、划掉后台重开：播放条仍是上次那首、停在上次位置（误差 ≤5 秒），阅读页停在上次那一句；⑥删掉上次曲目后冷启：首页有明示提示
+- 发布记录（2026-12-05）：本版已发布。三通道回读：GitHub Release 整件下载回读 size 43144510、md5 73c12e002ca2078905e7a7cf19e7657b 与本地一致；Gitee Release（id 1411121）双附件齐全（update.json 1271 B、shixi-v1400.apk 43144510 B，附件清单回读一致；update.json 内容直下回读 403，同 v1.39.0 行注，附件在位以 API 清单为准）；Drive「_软件 / 时习 APP / 安装文件」已换为本版（弦歌-v1400.apk，file id 1qsrnLtWLfZjWGx26SfGcHCg_pzeFPJDY，size/md5Checksum 回读一致），夹内只留本版
 
 ## [1.39.0] - 2026-12-05
 
