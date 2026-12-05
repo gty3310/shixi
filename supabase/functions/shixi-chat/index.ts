@@ -1,23 +1,67 @@
-// shixi-chat — 弦歌 App「AI 记遍数」的云端解析函数（Supabase Edge Function）
+// shixi-chat — 弦歌（时习）App「AI 记遍数」的云端解析函数（Supabase Edge Function）
 //
-// 设计：docs/ai-chat-bubble/DESIGN.md §3。本函数只做一件事：把用户一句
-// 记遍数的话翻成结构化记账操作 JSON（三态：ok / clarify / unparsable）。
-// 它不聊天、不连数据库、不读 service_role——平台自动注入的其他环境变量
-// 一律不碰；手里只有一把钥匙 OPENROUTER_API_KEY（项目级 Secrets）。
+// 设计：docs/ai-chat-bubble/DESIGN-V2.md（v2 地基，与知行 task-agent 同构）。
+// 本函数只做一件事：把用户一句记遍数的话经 strict tool calling
+// （propose_pass_action）翻成结构化提案。它不聊天、不连数据库、不读
+// service_role——手里只有一把钥匙 OPENROUTER_API_KEY（项目级 Secrets）。
+//
+// 契约：
+// - 入参 JSON：{
+//     messages: [{ role: "user"|"assistant", content: string }]  // 最近若干轮，最后一条是用户这句
+//     catalog: [{ bookRef, title, chapters: [{ chapterRef, title }] }]  // 序号是临时指代
+//     stickyBookRef: number|null,  // 用户刚才在看的那本书的序号（可缺省）
+//     today: "YYYY-MM-DD"
+//   }
+//   真实 bookId/chapterIndex 从不下发给模型；App 自己保存序号→id 映射。
+// - 成功：200 { ok:true, model, action, reply, proposal|null, attempts }
+//   action=record 时 proposal={ops:[…]}（序号形态）；show_list 时
+//   proposal={listKind, bookRef}；clarify/none 时 proposal=null，reply 是要
+//   显示给用户的话（clarify 是反问，none 是说明）。
+// - 失败（校验两次不过/上游全败）：200 { ok:false, reason, errors?, attempts }
+//   （fail-closed：App 只显示一句大白话，不出卡、不落账）。
+// - 模型线（与知行共享基线，见 docs/ai-chat-bubble/LLM-BASELINE.md）：
+//   gpt-oss-120b 优先（OpenRouter 上 strict/tools 支持最广），qwen3-32b 兜底；
+//   data_collection=deny；不用 require_parameters（知行 2026-12-05 实测它把
+//   端点筛到零、上游回 404，已去掉——合规靠 validateArgs 校验＋重试＋
+//   fail-closed）；parallel_tool_calls=false；SHIXI_CHAT_MODEL 设了则只走该
+//   单模型（覆盖口，动用须记理由与回收时间）。
+// - 部署：supabase functions deploy shixi-chat；复用项目级 secret
+//   OPENROUTER_API_KEY，Key 永不进仓库、永不进 APK。
 //
 // Secrets / 环境变量：
 //   OPENROUTER_API_KEY  必需，唯一钥匙（与知行同账号、同一个 key）
-//   SHIXI_CHAT_MODEL   可选，默认 qwen/qwen3-32b（知行解析任务线先例）
-//   SHIXI_RATE_PER_MIN 可选，默认 10
-//   SHIXI_RATE_PER_DAY 可选，默认 100
+//   SHIXI_CHAT_MODEL    可选，覆盖口：设了只走该单模型；默认走共享模型链
+//   SHIXI_RATE_PER_MIN  可选，默认 10
+//   SHIXI_RATE_PER_DAY  可选，默认 100
 //
 // 限速强度如实说明：Edge Function 是无状态多实例，本函数的内存计数只是
 // best-effort——挡得住随手滥用，挡不住分布式硬刷。硬闸在 OpenRouter
-// 后台给这把 key 设的月度消费上限（部署清单里列明，见 DESIGN.md §6）。
-// 本函数不写任何数据库存计数，也不在日志里记录用户原话（只打计数）。
+// 后台给这把 key 设的月度消费上限（见 DESIGN.md §6）。登录可选是产品口径
+// （用户 2026-12-05 定），强制登录是未来备选杠杆，现阶段不做重型防滥用。
+// 本函数不写任何数据库存计数，也不在日志里记录用户原话（只打计数与阶段）。
 
+import {
+  type CatalogBook,
+  type ChatContext,
+  buildSystemPrompt,
+  parseArgs,
+  TOOL,
+  TOOL_NAME,
+  validateArgs,
+} from "./contract.ts";
+
+const OPENROUTER_API_KEY = Deno.env.get("OPENROUTER_API_KEY") ?? "";
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
-const DEFAULT_MODEL = "qwen/qwen3-32b";
+const DEFAULT_MODELS = ["openai/gpt-oss-120b", "qwen/qwen3-32b"];
+const OVERRIDE_MODEL = Deno.env.get("SHIXI_CHAT_MODEL") ?? "";
+const MODELS = OVERRIDE_MODEL ? [OVERRIDE_MODEL] : DEFAULT_MODELS;
+const MAX_HISTORY = 12;
+const MAX_CONTENT = 4000;
+const MAX_BOOKS = 32;
+const MAX_CHAPTERS_PER_BOOK = 1000;
+const MAX_CHAPTERS_TOTAL = 2000;
+const MAX_TITLE = 100;
+const UPSTREAM_TIMEOUT_MS = 30_000;
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -33,7 +77,7 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-// ---------- 限速（best-effort，内存滑动窗口） ----------
+// ---------- 限速（best-effort，内存滑动窗口；口径与 v1 不变） ----------
 const rateHits = new Map<string, number[]>();
 const RATE_PER_MIN = parseInt(Deno.env.get("SHIXI_RATE_PER_MIN") ?? "10");
 const RATE_PER_DAY = parseInt(Deno.env.get("SHIXI_RATE_PER_DAY") ?? "100");
@@ -52,138 +96,208 @@ function rateLimited(ip: string): boolean {
   return false;
 }
 
-// ---------- 固定系统提示词（不随请求变，DESIGN.md §3） ----------
-const SYSTEM_PROMPT = `你是诵读记账解析器，只把用户的话翻成记账操作 JSON，不聊天、不解释、不输出 JSON 以外的任何字符。
+// ---------- 请求清洗（不信任客户端自律，服务端再钳一遍） ----------
+type Msg = Record<string, unknown>;
 
-输出只能是以下三种 JSON 之一：
-{"status":"ok","ops":[{"bookId":"...","scope":"chapter"|"book","chapterIndex":0,"date":"YYYY-MM-DD","mode":"delta"|"set","value":整数}]}
-{"status":"clarify","question":"具体问到缺哪一项的反问"}
-{"status":"unparsable","message":"一句大白话说明，带一个记账说法示例"}
-
-规则：
-1. 只依据请求 catalog 里有的书与篇做映射；篇名简繁互认（陽貨＝阳货）；「第 N 篇/节」按 catalog 顺序从 1 数起；「最后一篇」是该书末篇；书没说时先用 stickyBookId 与 context，再不行反问。大学/中庸口头说的「节/章」与「篇」同义。
-2. 数字：中文数字（一、两、十一、二十一）与阿拉伯数字都转整数；没说遍数默认 1；模糊量词（几遍、好几遍）必须反问。
-3. 动作：「读了/加/再记」＝delta 正数；「减/多记了/记多了」＝delta 负数；「改成/其实是/应该是 N 遍」＝set（仅单篇）；整本说 set 时反问。遍数只能是整数，半遍记不了→反问。
-4. 日期：没说＝请求里的 today；昨天/前天按 today 推算成 ISO 日期写进 op 的 date；更早或含糊（前几天）→反问。date 不得晚于 today、不得早于 today 减 2 天。
-5. 一句多事拆成多条 ops；任一部分拿不准，整单输出 clarify，问题要具体（问到书、篇、数哪一项缺什么），不出半张卡。
-6. 与记账无关的话（问天气、闲聊、让写文章）一律 unparsable，并给一句记账说法示例，如「可以像这样说：《论语》陽貨加两遍」。
-7. value 约束：delta 为非零整数，范围 -99..999；set 为 0..999 且只用于单篇。`;
-
-// ---------- 响应校验（与 App 侧 AiPassPlanner 同口径，双边校验） ----------
-interface CatalogBook {
-  bookId: string;
-  chapters: { index: number }[];
+function cleanHistory(raw: unknown): Msg[] {
+  if (!Array.isArray(raw)) return [];
+  const out: Msg[] = [];
+  for (const m of raw.slice(-MAX_HISTORY)) {
+    if (typeof m !== "object" || m === null) continue;
+    const role = (m as Msg).role;
+    const content = (m as Msg).content;
+    if ((role !== "user" && role !== "assistant") || typeof content !== "string") continue;
+    if (!content.trim()) continue;
+    out.push({ role, content: content.slice(0, MAX_CONTENT) });
+  }
+  return out;
 }
 
-function validate(parsed: any, catalog: CatalogBook[], today: string): boolean {
-  if (!parsed || typeof parsed !== "object") return false;
-  if (parsed.status === "clarify") {
-    return typeof parsed.question === "string" && parsed.question.length > 0;
-  }
-  if (parsed.status === "unparsable") return true;
-  if (parsed.status !== "ok") return false;
-  if (!Array.isArray(parsed.ops) || parsed.ops.length === 0) return false;
-  const todayMs = Date.parse(today);
-  const earliest = todayMs - 2 * 24 * 3600 * 1000;
-  for (const op of parsed.ops) {
-    const book = catalog.find((b) => b.bookId === op.bookId);
-    if (!book) return false;
-    if (op.scope !== "chapter" && op.scope !== "book") return false;
-    if (op.scope === "chapter") {
-      if (!Number.isInteger(op.chapterIndex)) return false;
-      if (op.chapterIndex < 0 || op.chapterIndex >= book.chapters.length) {
-        return false;
-      }
+function cleanContext(b: Record<string, unknown>): ChatContext | null {
+  const today = typeof b.today === "string" && /^\d{4}-\d{2}-\d{2}$/.test(b.today)
+    ? b.today
+    : null;
+  if (!today) return null;
+  const rawBooks = Array.isArray(b.catalog) ? b.catalog : [];
+  const books: CatalogBook[] = [];
+  const seenBookRefs = new Set<number>();
+  const seenChapterRefs = new Set<number>();
+  let totalChapters = 0;
+  for (const rb of rawBooks.slice(0, MAX_BOOKS)) {
+    if (typeof rb !== "object" || rb === null) continue;
+    const o = rb as Record<string, unknown>;
+    if (typeof o.bookRef !== "number" || !Number.isInteger(o.bookRef) || (o.bookRef as number) <= 0) continue;
+    if (seenBookRefs.has(o.bookRef as number)) continue;
+    if (typeof o.title !== "string" || !o.title.trim()) continue;
+    const chapters: { chapterRef: number; title: string }[] = [];
+    const rawChs = Array.isArray(o.chapters) ? o.chapters : [];
+    for (const rc of rawChs.slice(0, MAX_CHAPTERS_PER_BOOK)) {
+      if (typeof rc !== "object" || rc === null) continue;
+      const c = rc as Record<string, unknown>;
+      if (typeof c.chapterRef !== "number" || !Number.isInteger(c.chapterRef) || (c.chapterRef as number) <= 0) continue;
+      if (seenChapterRefs.has(c.chapterRef as number)) continue;
+      if (typeof c.title !== "string" || !c.title.trim()) continue;
+      seenChapterRefs.add(c.chapterRef as number);
+      chapters.push({
+        chapterRef: c.chapterRef as number,
+        title: (c.title as string).slice(0, MAX_TITLE),
+      });
+      totalChapters++;
+      if (totalChapters > MAX_CHAPTERS_TOTAL) return null;
     }
-    if (op.mode !== "delta" && op.mode !== "set") return false;
-    if (op.mode === "set" && op.scope === "book") return false;
-    if (!Number.isInteger(op.value)) return false;
-    if (op.mode === "set" && (op.value < 0 || op.value > 999)) return false;
-    if (
-      op.mode === "delta" &&
-      (op.value === 0 || op.value < -99 || op.value > 999)
-    ) return false;
-    const d = Date.parse(op.date);
-    if (isNaN(d) || d > todayMs || d < earliest) return false;
+    if (chapters.length === 0) continue;
+    seenBookRefs.add(o.bookRef as number);
+    books.push({
+      bookRef: o.bookRef as number,
+      title: (o.title as string).slice(0, MAX_TITLE),
+      chapters,
+    });
   }
-  return true;
+  if (books.length === 0) return null;
+  const stickyBookRef = typeof b.stickyBookRef === "number" &&
+      books.some((bk) => bk.bookRef === b.stickyBookRef)
+    ? b.stickyBookRef as number
+    : null;
+  return { books, stickyBookRef, today };
 }
 
-async function callModel(apiKey: string, model: string, payload: unknown) {
-  const resp = await fetch(OPENROUTER_URL, {
-    method: "POST",
-    headers: {
-      "Authorization": `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model,
-      temperature: 0,
-      // 与知行守卫终判同口径：供应商可传数据、不许留存训练
-      provider: { data_collection: "deny" },
-      response_format: { type: "json_object" },
-      messages: [
-        { role: "system", content: SYSTEM_PROMPT },
-        { role: "user", content: JSON.stringify(payload) },
-      ],
-    }),
-  });
-  if (!resp.ok) throw new Error(`upstream ${resp.status}`);
-  const data = await resp.json();
-  const content = data?.choices?.[0]?.message?.content;
-  if (typeof content !== "string") throw new Error("upstream empty");
-  return JSON.parse(content);
+// ---------- 上游调用 ----------
+interface CallOutcome {
+  kind: "tool" | "no_tool" | "http_error";
+  status?: number;
+  detail?: string;
+  assistant?: Msg; // 原样回带的 assistant 消息（重试时回喂用）
+  toolCallId?: string;
+  args?: unknown;
+}
+
+async function callModel(model: string, messages: Msg[]): Promise<CallOutcome> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), UPSTREAM_TIMEOUT_MS);
+  try {
+    const r = await fetch(OPENROUTER_URL, {
+      method: "POST",
+      signal: ctrl.signal,
+      headers: {
+        "Authorization": `Bearer ${OPENROUTER_API_KEY}`,
+        "Content-Type": "application/json",
+        "X-Title": "Shixi shixi-chat",
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0,
+        messages,
+        tools: [TOOL],
+        tool_choice: { type: "function", function: { name: TOOL_NAME } },
+        parallel_tool_calls: false,
+        max_tokens: 1500,
+        // 与知行同口径：供应商可传数据、不许留存训练
+        provider: { data_collection: "deny" },
+      }),
+    });
+    const text = await r.text();
+    if (!r.ok) return { kind: "http_error", status: r.status, detail: text.slice(0, 300) };
+    let body: Record<string, unknown>;
+    try { body = JSON.parse(text); } catch { return { kind: "http_error", status: 502, detail: "bad_json" }; }
+    const choice = (body.choices as Msg[] | undefined)?.[0];
+    const msg = choice?.message as Msg | undefined;
+    const calls = msg?.tool_calls as Msg[] | undefined;
+    const call = calls?.find((c) => (c.function as Msg | undefined)?.name === TOOL_NAME) ?? calls?.[0];
+    if (!msg || !call) return { kind: "no_tool", detail: String(msg?.content ?? "").slice(0, 300) };
+    const fn = call.function as Msg;
+    return {
+      kind: "tool",
+      assistant: { role: "assistant", content: msg.content ?? null, tool_calls: [call] },
+      toolCallId: String(call.id ?? "call_0"),
+      args: parseArgs(fn.arguments),
+    };
+  } catch (e) {
+    return { kind: "http_error", status: 504, detail: String(e).slice(0, 200) };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
-  if (req.method !== "POST") return json({ error: "只接受 POST" }, 405);
+  if (req.method !== "POST") return json({ ok: false, reason: "method_not_allowed" }, 405);
 
   const ip =
     req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
   if (rateLimited(ip)) {
     return json({ error: "问得太勤了，歇一分钟再试" }, 429);
   }
-
-  const apiKey = Deno.env.get("OPENROUTER_API_KEY");
-  if (!apiKey) return json({ error: "服务还没配好，暂时用不了" }, 500);
-  const model = Deno.env.get("SHIXI_CHAT_MODEL") ?? DEFAULT_MODEL;
-
-  let payload: any;
-  try {
-    payload = await req.json();
-  } catch {
-    return json({ error: "请求格式不对" }, 400);
+  if (!OPENROUTER_API_KEY) {
+    return json({ error: "服务还没配好，暂时用不了" }, 500);
   }
-  if (
-    !payload || typeof payload.text !== "string" || !payload.today ||
-    !Array.isArray(payload.catalog)
-  ) {
-    return json({ error: "请求缺东西" }, 400);
+
+  let body: Record<string, unknown>;
+  try { body = await req.json(); } catch { return json({ ok: false, reason: "bad_json" }, 400); }
+  const ctx = cleanContext(body);
+  const history = cleanHistory(body.messages);
+  if (!ctx || history.length === 0 || history[history.length - 1].role !== "user") {
+    return json({ ok: false, reason: "bad_request" }, 400);
   }
 
   // 只打计数日志，绝不记录用户原话
-  console.log(`shixi-chat call ip=${ip} len=${payload.text.length}`);
+  console.log(JSON.stringify({
+    stage: "call",
+    ip,
+    turns: history.length,
+    lastLen: String(history[history.length - 1].content ?? "").length,
+  }));
 
-  try {
-    let parsed = await callModel(apiKey, model, payload);
-    if (!validate(parsed, payload.catalog, payload.today)) {
-      // 校验不过自动重试一次（同模型重问），仍不过回 unparsable
-      parsed = await callModel(apiKey, model, payload);
-      if (!validate(parsed, payload.catalog, payload.today)) {
+  const base: Msg[] = [{ role: "system", content: buildSystemPrompt(ctx) }, ...history];
+  let lastReason = "upstream_failed";
+  let lastErrors: string[] | undefined;
+  let attempts = 0;
+
+  for (const model of MODELS) {
+    let messages = base;
+    // 每条模型线：首调＋校验失败回喂重试 1 次
+    for (let round = 0; round < 2; round++) {
+      attempts++;
+      const res = await callModel(model, messages);
+      if (res.kind === "http_error") {
+        lastReason = `http_${res.status}`;
+        console.log(JSON.stringify({ stage: "upstream", model, status: res.status, detail: res.detail }));
+        break; // 上游错：换下一条模型线
+      }
+      if (res.kind === "no_tool") {
+        lastReason = "no_tool_call";
+        console.log(JSON.stringify({ stage: "no_tool", model }));
+        break; // tool_choice 强制下仍不调 → 这条线不可靠，换线
+      }
+      const v = validateArgs(res.args, ctx);
+      if (v.ok) {
+        console.log(JSON.stringify({ stage: "ok", model, action: v.action, attempts }));
         return json({
-          status: "unparsable",
-          message:
-            "这句我没听出要记哪本书哪一篇，可以像这样说：《论语》陽貨加两遍",
+          ok: true,
+          model,
+          action: v.action,
+          reply: v.reply ?? "",
+          proposal: v.proposal ?? null,
+          attempts,
         });
       }
+      lastReason = "validation_failed";
+      lastErrors = v.errors;
+      console.log(JSON.stringify({ stage: "invalid", model, round, errors: v.errors }));
+      if (round === 0) {
+        messages = [
+          ...base,
+          res.assistant!,
+          {
+            role: "tool",
+            tool_call_id: res.toolCallId,
+            content: "校验没通过，请修正后重新调用 propose_pass_action：\n- " + v.errors.join("\n- "),
+          },
+        ];
+      }
     }
-    if (parsed.status === "unparsable" && !parsed.message) {
-      parsed.message =
-        "这句我没听出要记哪本书哪一篇，可以像这样说：《论语》陽貨加两遍";
-    }
-    return json(parsed);
-  } catch (_e) {
-    return json({ error: "服务暂时不可用，过一会儿再试" }, 502);
+    // 校验连续两次不过：fail-closed，不再换线硬凑
+    if (lastReason === "validation_failed") break;
   }
+
+  return json({ ok: false, reason: lastReason, errors: lastErrors, attempts });
 });

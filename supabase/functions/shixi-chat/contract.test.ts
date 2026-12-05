@@ -1,0 +1,134 @@
+// 运行：node --test --experimental-strip-types supabase/functions/shixi-chat/contract.test.ts
+import test from "node:test";
+import assert from "node:assert/strict";
+import { buildSystemPrompt, PARAMETERS_SCHEMA, parseArgs, validateArgs } from "./contract.ts";
+
+// 合成目录：序号口径与 App 侧 AiPassPlanner 一致（bookRef 按书序 1..N，
+// chapterRef 全目录统一递增）。大學 12 篇＝1..12，中庸 24 篇＝13..36，
+// 論語 20 篇＝37..56（陽貨是論語第 17 篇 → chapterRef 53）。
+function book(bookRef: number, title: string, firstRef: number, names: string[]) {
+  return {
+    bookRef,
+    title,
+    chapters: names.map((t, i) => ({ chapterRef: firstRef + i, title: t })),
+  };
+}
+const ctx = {
+  books: [
+    book(1, "大学", 1, Array.from({ length: 12 }, (_, i) => `第${i + 1}节`)),
+    book(2, "中庸", 13, Array.from({ length: 24 }, (_, i) => `第${i + 1}节`)),
+    book(3, "论语", 37, ["学而", "为政", "八佾", "里仁", "公冶长", "雍也", "述而", "泰伯", "子罕", "乡党",
+      "先进", "颜渊", "子路", "宪问", "卫灵公", "季氏", "陽貨", "微子", "子张", "尧曰"]),
+  ],
+  stickyBookRef: null,
+  today: "2026-12-05",
+};
+const blank = { reply: "", ops: null, listKind: null, bookRef: null };
+const op = (over: Record<string, unknown> = {}) => ({
+  bookRef: 3, scope: "chapter", chapterRef: 53, date: "2026-12-05", mode: "delta", value: 1, ...over,
+});
+
+test("strict schema: every property is required", () => {
+  const props = Object.keys(PARAMETERS_SCHEMA.properties);
+  assert.deepEqual([...PARAMETERS_SCHEMA.required].sort(), props.sort());
+  const item = PARAMETERS_SCHEMA.properties.ops.items;
+  assert.deepEqual([...item.required].sort(), Object.keys(item.properties).sort());
+});
+
+test("record ok：单篇 delta，proposal 原样保序号", () => {
+  const v = validateArgs({ ...blank, action: "record", reply: "好", ops: [op({ value: 2 })] }, ctx);
+  assert.equal(v.ok, true);
+  assert.equal(v.action, "record");
+  assert.deepEqual(v.proposal, { ops: [{ bookRef: 3, scope: "chapter", chapterRef: 53, date: "2026-12-05", mode: "delta", value: 2 }] });
+});
+
+test("record ok：整本（chapterRef 必须 null）＋一句多事", () => {
+  const v = validateArgs({
+    ...blank, action: "record",
+    ops: [op({ bookRef: 1, scope: "book", chapterRef: null, value: 3 }), op({ date: "2026-12-04", value: -1 })],
+  }, ctx);
+  assert.equal(v.ok, true);
+  assert.equal((v.proposal as { ops: unknown[] }).ops.length, 2);
+});
+
+test("record ok：set 单篇、前天日期", () => {
+  const v = validateArgs({ ...blank, action: "record", ops: [op({ mode: "set", value: 5, date: "2026-12-03" })] }, ctx);
+  assert.equal(v.ok, true);
+});
+
+test("record 反例：chapterRef 属于别的书", () => {
+  const v = validateArgs({ ...blank, action: "record", ops: [op({ bookRef: 1 })] }, ctx); // chapterRef 53 是論語的
+  assert.equal(v.ok, false);
+  assert.match(v.errors.join(), /chapterRef/);
+});
+
+test("record 反例：整本带 chapterRef / 整本 set", () => {
+  assert.equal(validateArgs({ ...blank, action: "record", ops: [op({ scope: "book" })] }, ctx).ok, false);
+  assert.equal(validateArgs({ ...blank, action: "record", ops: [op({ scope: "book", chapterRef: null, mode: "set", value: 3 })] }, ctx).ok, false);
+});
+
+test("record 反例：value 越界", () => {
+  for (const value of [0, -100, 1000]) {
+    assert.equal(validateArgs({ ...blank, action: "record", ops: [op({ value })] }, ctx).ok, false, `delta ${value}`);
+  }
+  for (const value of [-1, 1000]) {
+    assert.equal(validateArgs({ ...blank, action: "record", ops: [op({ mode: "set", value })] }, ctx).ok, false, `set ${value}`);
+  }
+});
+
+test("record 反例：日期越界与格式", () => {
+  for (const date of ["2026-12-06", "2026-12-02", "昨天", "2026/12/05"]) {
+    assert.equal(validateArgs({ ...blank, action: "record", ops: [op({ date })] }, ctx).ok, false, `date ${date}`);
+  }
+});
+
+test("record 反例：ops 空/缺、bookRef 不在目录", () => {
+  assert.equal(validateArgs({ ...blank, action: "record", ops: [] }, ctx).ok, false);
+  assert.equal(validateArgs({ ...blank, action: "record" }, ctx).ok, false);
+  assert.equal(validateArgs({ ...blank, action: "record", ops: [op({ bookRef: 9 })] }, ctx).ok, false);
+});
+
+test("clarify：须有具体反问", () => {
+  const ok = validateArgs({ ...blank, action: "clarify", reply: "是哪本书读了三遍？" }, ctx);
+  assert.equal(ok.ok, true);
+  assert.equal(ok.proposal, null);
+  assert.equal(validateArgs({ ...blank, action: "clarify", reply: " " }, ctx).ok, false);
+});
+
+test("show_list：book / chapter 两形与反例", () => {
+  const b = validateArgs({ ...blank, action: "show_list", listKind: "book" }, ctx);
+  assert.equal(b.ok, true);
+  assert.deepEqual(b.proposal, { listKind: "book", bookRef: null });
+  const c = validateArgs({ ...blank, action: "show_list", listKind: "chapter", bookRef: 3 }, ctx);
+  assert.equal(c.ok, true);
+  assert.deepEqual(c.proposal, { listKind: "chapter", bookRef: 3 });
+  assert.equal(validateArgs({ ...blank, action: "show_list", listKind: "chapter" }, ctx).ok, false);
+  assert.equal(validateArgs({ ...blank, action: "show_list", listKind: "chapter", bookRef: 9 }, ctx).ok, false);
+  assert.equal(validateArgs({ ...blank, action: "show_list" }, ctx).ok, false);
+});
+
+test("none 与未知 action", () => {
+  const n = validateArgs({ ...blank, action: "none", reply: "这里是记遍数的地方" }, ctx);
+  assert.equal(n.ok, true);
+  assert.equal(n.proposal, null);
+  assert.equal(validateArgs({ ...blank, action: "explode" }, ctx).ok, false);
+  assert.equal(validateArgs("not an object", ctx).ok, false);
+});
+
+test("parseArgs：对象直通、JSON 串、围栏串", () => {
+  const o = { action: "none" };
+  assert.equal(parseArgs(o), o);
+  assert.deepEqual(parseArgs('{"action":"none"}'), o);
+  assert.deepEqual(parseArgs('```json\n{"action":"none"}\n```'), o);
+  assert.equal(parseArgs("没有对象"), null);
+  assert.equal(parseArgs(42), null);
+});
+
+test("buildSystemPrompt：目录带序号、sticky 提示随设置出现", () => {
+  const p = buildSystemPrompt(ctx);
+  assert.match(p, /书3《论语》全20篇/);
+  assert.match(p, /53\.陽貨/);
+  assert.doesNotMatch(p, /刚才在看的那本/);
+  const p2 = buildSystemPrompt({ ...ctx, stickyBookRef: 3 });
+  assert.match(p2, /先考虑书3《论语》/);
+});
