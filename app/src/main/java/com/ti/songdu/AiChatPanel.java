@@ -25,7 +25,9 @@ import org.json.JSONObject;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * v1.39.0 AI 记遍数对话层（首页/篇目页共用，DESIGN.md §2）：
@@ -70,6 +72,8 @@ public final class AiChatPanel {
     private final ScrollView scroll;
     private final EditText input;
     private final Button sendBtn;
+    private final View chipScroll;
+    private final LinearLayout chipRow;
 
     private AiPassPlanner.Catalog catalog; // 懒建缓存
     private boolean sending;
@@ -92,6 +96,8 @@ public final class AiChatPanel {
         this.scroll = activity.findViewById(R.id.aiChatScroll);
         this.input = activity.findViewById(R.id.aiChatInput);
         this.sendBtn = activity.findViewById(R.id.aiChatSend);
+        this.chipScroll = activity.findViewById(R.id.aiChatChipScroll);
+        this.chipRow = activity.findViewById(R.id.aiChatChipRow);
 
         activity.findViewById(R.id.aiChatScrim).setOnClickListener(v -> hide());
         activity.findViewById(R.id.aiChatClose).setOnClickListener(v -> hide());
@@ -111,10 +117,11 @@ public final class AiChatPanel {
                 .getBoolean(KEY_ENABLED, true);
     }
 
-    /** 设置页「一键清空」：对话上下文＋输入草稿（账本不受影响）。 */
+    /** 设置页「一键清空」：对话上下文＋输入草稿＋建议相关存储（账本不受影响）。 */
     public static void clearLocalData(Context ctx) {
         ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
                 .remove(KEY_DRAFT).remove(KEY_CONTEXT).apply();
+        AiSuggestStore.clearAll(ctx);
     }
 
     // ---------------- 悬浮钮 ----------------
@@ -153,6 +160,7 @@ public final class AiChatPanel {
             addSystemNote("这里的话会经云端解析，只适合记诵读遍数，别说敏感私事。");
             prefs.edit().putBoolean(KEY_HINT_SHOWN, true).apply();
         }
+        refreshSuggestions();
         scrollToBottom();
     }
 
@@ -177,9 +185,14 @@ public final class AiChatPanel {
         sendText(text);
     }
 
-    /** 发送一句话走解析（输入框与清单点选共用）：新一句话即打断未决卡。 */
+    /** 产生当前未决确认卡的那句用户原话（落账后写进建议的原文样本）。 */
+    private String pendingUtterance;
+
+    /** 发送一句话走解析（输入框、清单点选与建议 chip 共用）：新一句话即打断未决卡。 */
     private void sendText(String text) {
         if (sending) return;
+        hideChips();
+        pendingUtterance = text;
         voidConfirmCard("已作废");
         voidListCard("已作废");
         addUserBubble(text);
@@ -244,6 +257,7 @@ public final class AiChatPanel {
     // ---------------- 确认卡 ----------------
 
     private void addConfirmCard(List<AiPassPlanner.PlannedOp> ops) {
+        final String utterance = pendingUtterance;
         LinearLayout card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackgroundResource(R.drawable.card_bg);
@@ -305,6 +319,7 @@ public final class AiChatPanel {
                 pendingConfirmBtnRow = null;
             }
             applyOps(ops);
+            recordLandingForSuggest(ops, utterance);
             card.removeView(btnRow);
             TextView receipt = new TextView(ctx);
             receipt.setText(receiptText(ops));
@@ -552,6 +567,142 @@ public final class AiChatPanel {
                 pc.manualAdjustChapter(op.bookId, op.chapterIndex, op.date, op.delta);
             }
         }
+    }
+
+    // ---------------- 建议消息（v1.43.0） ----------------
+
+    /**
+     * 落账成功后把这一批写进建议的本机样本（ops 日志＋原话＋模板库）：
+     * 只记经确认卡落账的批，取消/作废的不记。mode/value 按响应原义存
+     * （set 存目标值、delta 存增减量），与账本的 delta 口径分开——建议
+     * 引擎看的是「用户说了什么」，不是账本怎么落。
+     */
+    private void recordLandingForSuggest(List<AiPassPlanner.PlannedOp> ops, String utterance) {
+        List<AiSuggestionEngine.OpEntry> entries = new ArrayList<>();
+        for (AiPassPlanner.PlannedOp op : ops) {
+            entries.add(new AiSuggestionEngine.OpEntry(op.date, op.bookId, op.bookScope,
+                    op.bookScope ? -1 : op.chapterIndex, op.set ? "set" : "delta", op.value, 0));
+        }
+        AiSuggestStore.recordLanding(ctx, entries, utterance != null ? utterance : "", catalog());
+    }
+
+    /**
+     * 惰性刷新建议 chip（show 时调用）：当天缓存有效且未脏就直接渲染；
+     * 否则先结算 miss、跑本地引擎出本地建议并立即渲染，路由判 ONLINE
+     * 再异步问云端——回来非空才换掉本地条目，失败/空结果静默回落，
+     * 建议通道的故障绝不打扰用户（与记账通道的明示失败口径不同）。
+     */
+    private void refreshSuggestions() {
+        if (chipScroll == null || chipRow == null) return;
+        final LocalDate today = LocalDate.now();
+        AiSuggestStore.Cache cache = AiSuggestStore.loadCache(ctx);
+        if (cache != null && today.equals(cache.date) && !cache.dirty) {
+            renderChips(cache.items);
+            return;
+        }
+        List<AiSuggestionEngine.OpEntry> log = AiSuggestStore.loadLog(ctx);
+        Map<String, AiSuggestionEngine.PatternState> states = AiSuggestStore.loadStates(ctx);
+        List<AiSuggestionEngine.ShownRecord> shown = AiSuggestStore.loadShown(ctx);
+        AiSuggestionEngine.settleMisses(log, states, shown, today);
+        List<AiSuggestionEngine.Suggestion> local = AiSuggestionEngine.compute(
+                log, AiSuggestStore.loadLibrary(ctx), states, catalog(), unitMap(), today);
+        AiSuggestStore.saveStates(ctx, states);
+        AiSuggestStore.saveShown(ctx, shown);
+
+        AiSuggestStore.Cache fresh = new AiSuggestStore.Cache();
+        fresh.date = today;
+        fresh.dirty = false;
+        for (AiSuggestionEngine.Suggestion s : local) {
+            AiSuggestStore.CacheItem it = new AiSuggestStore.CacheItem();
+            it.text = s.text;
+            it.patternSig = s.patternSig;
+            it.predictedSig = s.predicted != null ? s.predicted.sig() : null;
+            it.source = "local";
+            fresh.items.add(it);
+        }
+        // 本地条目记展示（供日后 miss 结算；同日同模式只记一次）
+        boolean shownChanged = false;
+        for (AiSuggestStore.CacheItem it : fresh.items) {
+            if (it.patternSig == null) continue;
+            boolean dup = false;
+            for (AiSuggestionEngine.ShownRecord r : shown) {
+                if (!r.settled && today.equals(r.date) && it.patternSig.equals(r.patternSig)) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup) {
+                shown.add(new AiSuggestionEngine.ShownRecord(today, it.patternSig, it.predictedSig));
+                shownChanged = true;
+            }
+        }
+        if (shownChanged) AiSuggestStore.saveShown(ctx, shown);
+        AiSuggestStore.saveCache(ctx, fresh);
+        renderChips(fresh.items);
+
+        if (log.isEmpty()) return; // 冷启动无样本：不问云端，建议区保持不显示
+        if (AiSuggestionRouter.decide(AiChatClient.isOnline(ctx), AiChatConfig.configured())
+                != AiSuggestionRouter.Route.ONLINE) return;
+        String body = AiSuggestPlanner.buildRequestJson(log, catalog(), today,
+                AiSuggestStore.useChat(ctx), AiSuggestStore.recentOriginalTexts(ctx, 12));
+        if (body == null) return;
+        AiChatClient.suggest(ctx, body, new AiChatClient.Callback() {
+            @Override public void onResponse(String responseJson) {
+                List<String> texts = AiSuggestPlanner.parseResponse(responseJson);
+                if (texts.isEmpty() || !isShown()) return;
+                AiSuggestStore.Cache c2 = new AiSuggestStore.Cache();
+                c2.date = today;
+                c2.dirty = false;
+                for (String t : texts) {
+                    AiSuggestStore.CacheItem it = new AiSuggestStore.CacheItem();
+                    it.text = t;
+                    it.source = "online";
+                    c2.items.add(it);
+                }
+                AiSuggestStore.saveCache(ctx, c2);
+                renderChips(c2.items);
+            }
+
+            @Override public void onFailure(AiChatClient.Failure f, String friendly) {
+                // 静默回落：本地建议已渲染，不提示
+            }
+        });
+    }
+
+    private void renderChips(List<AiSuggestStore.CacheItem> items) {
+        if (chipScroll == null || chipRow == null) return;
+        chipRow.removeAllViews();
+        if (items == null || items.isEmpty()) {
+            chipScroll.setVisibility(View.GONE);
+            return;
+        }
+        for (AiSuggestStore.CacheItem it : items) {
+            TextView chip = new TextView(ctx);
+            chip.setText(it.text);
+            chip.setTextSize(13.5f);
+            chip.setTextColor(ctx.getColor(R.color.ink));
+            chip.setBackgroundResource(R.drawable.pill_outline);
+            chip.setPadding(dp(12), dp(7), dp(12), dp(7));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = dp(8);
+            chip.setLayoutParams(lp);
+            // 点建议＝以用户消息发出，走解析＋确认卡，绝不直落账
+            chip.setOnClickListener(v -> sendText(it.text));
+            chipRow.addView(chip);
+        }
+        chipScroll.setVisibility(View.VISIBLE);
+    }
+
+    private void hideChips() {
+        if (chipScroll != null) chipScroll.setVisibility(View.GONE);
+        if (chipRow != null) chipRow.removeAllViews();
+    }
+
+    private Map<String, String> unitMap() {
+        Map<String, String> u = new HashMap<>();
+        for (PlanBooks.BookInfo info : PlanBooks.KNOWN) u.put(info.bookId, info.unitName);
+        return u;
     }
 
     /** 回执：落账后再读一次账本的真实值，不拿预览冒充结果（§2）。 */

@@ -93,6 +93,32 @@ public final class AiChatClient {
             MAIN.post(() -> cb.onFailure(Failure.BAD_RESPONSE, friendly(Failure.BAD_RESPONSE)));
             return;
         }
+        post(body, cb);
+    }
+
+    /**
+     * 建议通道（v1.43.0）：body 由 AiSuggestPlanner 组好（含 kind:"suggest"），
+     * 与记账通道共用同一函数地址与失败口径；响应交 AiSuggestPlanner.parseResponse
+     * 解析，坏响应在调用方按「无在线建议」回落本地引擎，不打扰用户。
+     */
+    public static void suggest(Context ctx, String body, Callback cb) {
+        final Context app = ctx.getApplicationContext();
+        if (!AiChatConfig.configured()) {
+            MAIN.post(() -> cb.onFailure(Failure.NOT_CONFIGURED, friendly(Failure.NOT_CONFIGURED)));
+            return;
+        }
+        if (!isOnline(app)) {
+            MAIN.post(() -> cb.onFailure(Failure.OFFLINE, friendly(Failure.OFFLINE)));
+            return;
+        }
+        if (body == null) {
+            MAIN.post(() -> cb.onFailure(Failure.BAD_RESPONSE, friendly(Failure.BAD_RESPONSE)));
+            return;
+        }
+        post(body, cb);
+    }
+
+    private static void post(final String body, final Callback cb) {
         EXEC.execute(() -> {
             HttpURLConnection con = null;
             try {

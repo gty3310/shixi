@@ -441,8 +441,20 @@ public class SettingsActivity extends Activity {
                 AiChatPanel.enabled(this) ? 0 : 1,
                 idx -> getSharedPreferences("reader_prefs", MODE_PRIVATE).edit()
                         .putBoolean(AiChatPanel.KEY_ENABLED, idx == 0).apply());
+        // 建议消息隐私开关（v1.43.0，用户 2026-12-05 批准设立）：默认关——
+        // 关时在线预测只发阅读记录，聊天记录一字不外发；开时才一并发送
+        addSegRow(root, "在线预测用聊天记录", new String[]{"开", "关"},
+                AiSuggestStore.useChat(this) ? 0 : 1,
+                idx -> AiSuggestStore.setUseChat(this, idx == 0));
+        TextView sugHint = new TextView(this);
+        sugHint.setText("打开后，近几天的聊天记录会随阅读记录一起发给云端 AI，"
+                + "帮它猜你今天会说什么；关着时只发阅读记录，聊天记录不出手机");
+        sugHint.setTextSize(13);
+        sugHint.setTextColor(getColor(R.color.muted));
+        sugHint.setPadding(0, dp(2), 0, dp(2));
+        root.addView(sugHint);
         LinearLayout rowAiClear = rowLine();
-        TextView labAiClear = rowLabel("清空 AI 对话");
+        TextView labAiClear = rowLabel("清空 AI 记录");
         labAiClear.setLayoutParams(new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         rowAiClear.addView(labAiClear);
@@ -453,7 +465,7 @@ public class SettingsActivity extends Activity {
         rowAiClear.addView(aiClearGo);
         rowAiClear.setOnClickListener(v -> {
             AiChatPanel.clearLocalData(this);
-            Toast.makeText(this, "AI 对话与草稿已清空（账本没动）", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "AI 对话、草稿与建议记录已清空（账本没动）", Toast.LENGTH_SHORT).show();
         });
         root.addView(rowAiClear);
 
