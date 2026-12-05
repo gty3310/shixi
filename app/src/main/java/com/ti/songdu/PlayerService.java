@@ -143,6 +143,11 @@ public class PlayerService extends Service {
     private final PositionCheckpoint positionCheckpoint = new PositionCheckpoint();
     /** v1.40.0：下一次装载是否停在待播（冷启动恢复装载用；playTrack 消费后清零） */
     private boolean holdNextPrepare = false;
+    /** 位置口径修正（2026-12-05）：下一次装载是否为冷启恢复装载——唯一允许
+     *  回到存量位置的装载；仅 restoreLoad 置位，带曲目 id 守卫防串曲，
+     *  onPrepared 消费后清零。起播位置裁决见 LoadStartPolicy */
+    private boolean resumeSavedOnLoad = false;
+    private String resumeSavedTrackId = null;
     private PassCounter passCounter;
     private static final int ATTACH_NEW = 0;
     private static final int ATTACH_REPLAY = 1;
@@ -1861,7 +1866,7 @@ public class PlayerService extends Service {
      * v1.14.1：循环关时一本读完自动接下一本——按列表顺序取下一曲并播放，
      * 成功返回 true；没有可接的下一曲返回 false，调用方停下。
      * 与手动 skip 的区别：不绕回开头。计数在调用前已完成，本方法只管切歌；
-     * 新曲按 playTrack 既有口径从它上次的位置续播。
+     * 新曲按位置新口径从头播（每章位置已不记，见 LoadStartPolicy）。
      */
     private boolean advanceToNextTrack() {
         Track next = nextPlayableTrack();
@@ -1956,20 +1961,23 @@ public class PlayerService extends Service {
                 VoicePref.setPosVoice(this, bid, activeVoice);
             }
             long effDur = effDurationMs();
-            if (current != null && pendingSeekMs >= 0 && current.id.equals(pendingSeekTrackId)) {
-                // v1.4 点句播放：优先跳到指定句的位置（clamp 到时长内，留 500ms 余量防直接播完）
-                long start = pendingSeekMs;
-                if (effDur > 0)
-                    start = Math.min(start, Math.max(0, effDur - 500));
-                if (start > 0) p.seekTo((int) start);
-                current.positionMs = start;
-            } else if (current != null && !wasRestart) {
-                // 普通点播/续播才跳到上次位置；重播（restarting）位置已清零，从头播
-                long start = current.positionMs;
-                if (effDur > 0 && start >= effDur - 1000) start = 0;
+            if (current != null && !wasRestart) {
+                // 起播位置唯一裁决（LoadStartPolicy）：显式指定（点句/章级/
+                // 切声的 pendingSeek）＞冷启恢复存量＞从头。普通装载不再回到
+                // 每曲存量位置——每章位置记忆已整套摘除，全局只剩 LastPosition
+                // 一份；重播（restarting）不走裁决，位置已清零、从头播。
+                boolean hasSeek = pendingSeekMs >= 0
+                        && current.id.equals(pendingSeekTrackId);
+                boolean resume = resumeSavedOnLoad
+                        && current.id.equals(resumeSavedTrackId);
+                long start = LoadStartPolicy.decide(
+                        hasSeek, hasSeek ? pendingSeekMs : 0,
+                        resume, current.positionMs, effDur);
                 current.positionMs = start;
                 if (start > 0) p.seekTo((int) start);
             }
+            resumeSavedOnLoad = false;
+            resumeSavedTrackId = null;
             pendingSeekMs = -1;
             pendingSeekTrackId = null;
             setupChapterMonitor(); // 装载完成：章界表 + 把这一遍接到 PassMonitor
@@ -2260,7 +2268,20 @@ public class PlayerService extends Service {
     public void playTrack(Track t) {
         if (t == null) return;
         clearPendingAdvance(); // v1.37.0：手动切曲作废待裁决的推进门
-        LastPosition.touchTrack(this, t.id, t.positionMs); // v1.37.0 上次位置
+        // 全局上次位置改记本次装载的实际起点（与 LoadStartPolicy 同口径）：
+        // 显式指定用其值、冷启恢复用存量、同曲续播用现值，其余一律 0——
+        // 不再把目标曲目的旧存量位置写进来冒充「上次停点」
+        long startPos;
+        if (pendingSeekMs >= 0 && t.id.equals(pendingSeekTrackId)) {
+            startPos = pendingSeekMs;
+        } else if (resumeSavedOnLoad && t.id.equals(resumeSavedTrackId)) {
+            startPos = t.positionMs;
+        } else if (current != null && current.id.equals(t.id) && prepared) {
+            startPos = t.positionMs;
+        } else {
+            startPos = 0;
+        }
+        LastPosition.touchTrack(this, t.id, startPos); // v1.37.0 上次位置
         if (!cpSetupArmed) chapterPlayback = false; // v1.21.0：普通播放退出章级播放态
         replayRetryUsed = false; // v1.20.7：新装载起，播完重播的兜底次数重新计
         // v1.17.0 首播选声门：双声音书尚未选过 → 任何入口都先拉选声页，
@@ -2325,13 +2346,20 @@ public class PlayerService extends Service {
      * 默认行为不变）。只在服务里没有当前曲目时可用；需先选声的书跳过——冷启动
      * 不弹窗打扰，留待用户自己点播。装载确实发起才返回 true。
      */
-    public boolean restoreLoad(Track t) {
+    public boolean restoreLoad(Track t, long posMs) {
         if (t == null || current != null) return false;
         if (VoicePref.needsChoice(this, t)) return false;
+        // 恢复位置由 LastPosition 显式传入并预置：onPrepared 的切声对账映射
+        // 与 LoadStartPolicy 的恢复路读的都是这一份（全局唯一存量）
+        t.positionMs = Math.max(0, posMs);
+        resumeSavedOnLoad = true;
+        resumeSavedTrackId = t.id;
         holdNextPrepare = true;
         playTrack(t);
         if (current != t) {
             holdNextPrepare = false;
+            resumeSavedOnLoad = false;
+            resumeSavedTrackId = null;
             return false;
         }
         return true;
@@ -2348,7 +2376,7 @@ public class PlayerService extends Service {
         if (d == null || d.trackId == null || d.trackId.length() == 0) return;
         Track t = store.findTrack(d.trackId);
         if (t == null) return;
-        restoreLoad(t);
+        restoreLoad(t, d.posMs);
     }
 
     /**

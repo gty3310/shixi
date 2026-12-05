@@ -2462,12 +2462,28 @@ public class MainActivity extends Activity implements PlayerService.Listener {
     private void updateCardProgress(View card, Track t) {
         ProgressBar progress = card.findViewById(R.id.progress);
         TextView lastPos = card.findViewById(R.id.tvLastPos);
+        // 位置口径修正（2026-12-05）：进度只认全局一份——正在装载的曲目用
+        // 其实时镜像，全局上次曲目用 LastPosition 的存量，其余曲目没有
+        // 「上次听到」（每章位置已不记），进度归零、不显该行。
+        long pos = 0;
+        boolean hasPos = false;
+        PlayerService svc = PlayerService.instance;
+        if (svc != null && svc.current != null && svc.current.id.equals(t.id)) {
+            pos = t.positionMs;
+            hasPos = true;
+        } else {
+            LastPosition.Data lp = LastPosition.load(this);
+            if (lp != null && t.id.equals(lp.trackId)) {
+                pos = lp.posMs;
+                hasPos = true;
+            }
+        }
         if (t.durationMs > 0) {
-            progress.setProgress((int) Math.min(1000, t.positionMs * 1000 / t.durationMs));
+            progress.setProgress((int) Math.min(1000, pos * 1000 / t.durationMs));
         } else {
             progress.setProgress(0);
         }
-        lastPos.setText("上次听到 " + Store.fmtTimeAt(t.positionMs, store.speed));
+        lastPos.setText(hasPos ? "上次听到 " + Store.fmtTimeAt(pos, store.speed) : "");
     }
 
     // ---------- 页面切换（v1.21.0 底部三栏：0 听读 / 1 复习 / 2 阅读计划） ----------

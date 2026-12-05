@@ -128,7 +128,11 @@ public class Store {
                             // v1.2 迁移：旧 tracks.json 无 src/base 字段 → 来源名默认=标题、偏移默认 0
                             o.optString("src", title),
                             o.optLong("dur", 0),
-                            o.optLong("pos", 0),
+                            // 位置口径修正（2026-12-05）：每曲位置不再落盘，
+                            // 存量 tracks.json 里的 pos 自此忽略（每章记忆作废）；
+                            // 全局只剩 LastPosition 一份。positionMs 传 0，
+                            // 运行时由播放服务作当前装载曲目的实时镜像。
+                            0,
                             o.optInt("base", 0),
                             // v1.3 迁移：旧文件无 kind 字段 → 默认 content（content:// URI）
                             o.optString("kind", Track.KIND_CONTENT));
@@ -215,7 +219,7 @@ public class Store {
                 if (t.group != null) o.put("group", t.group);
                 if (t.contentId != null) o.put("content", t.contentId);
                 o.put("dur", t.durationMs);
-                o.put("pos", t.positionMs);
+                // 不再写 pos：每曲位置不落盘（见 loadTracks 的口径注记）
                 arr.put(o);
             }
             writeFile("tracks.json", arr.toString());

@@ -10,8 +10,9 @@ import android.content.Context;
  * 串格式：trackId|bookId|chapterIndex|flat|posMs（trackId/bookId 不含 |）。
  * 写入分工：阅读页写全量（句变化/退出时）；播放服务在暂停/切曲时只更新
  * trackId+posMs（touchTrack——换曲时旧书/篇/句作废，阅读页下次进入会重写）。
- * 播放进度另有 per-track positionMs 老口径在 tracks.json 里（待播定位的
- * 真源仍是它）；本类的 posMs 只作恢复展示与对账，不另立第二真源。
+ * 2026-12-05 位置口径修正：本类是全局唯一的存量位置——冷启恢复装载的
+ * 落点、首页/阅读页恢复定位都只认这一份；每曲一份的 per-track positionMs
+ * 已整套摘除（tracks.json 不再存 pos），不存在第二份位置真源。
  */
 public final class LastPosition {
 
