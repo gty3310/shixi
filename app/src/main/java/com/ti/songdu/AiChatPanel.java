@@ -1,10 +1,12 @@
 package com.ti.songdu;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Outline;
 import android.text.Editable;
+import android.text.InputType;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
@@ -16,6 +18,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -36,6 +39,10 @@ import java.util.List;
  * - 草稿存 reader_prefs（aiChatDraft），进程被杀/无网/误关都不丢；
  *   对话上下文只存本机最近 10 轮（aiChatContext），供解析消指代。
  * - 无网/失败：明示原因，原话留在对话里并回填草稿，绝不假装已记。
+ * - v2（v1.42.0，DESIGN-V2.md）：tool 调用按 action 渲染——record 出
+ *   确认卡（点 op 行可改数）、show_list 出清单卡（点选成句重走解析）；
+ *   未决卡至多一张：新一句话到来即作废旧卡；清单卡的 pending 只活在
+ *   内存里，对话层关掉即作废（Claude 评审 Q3 口径）。
  */
 public final class AiChatPanel {
 
@@ -66,6 +73,12 @@ public final class AiChatPanel {
 
     private AiPassPlanner.Catalog catalog; // 懒建缓存
     private boolean sending;
+
+    // 未决卡（至多一张）：确认卡记按钮行，清单卡记行区＋按钮行，作废时摘掉并留状态行
+    private LinearLayout pendingConfirmCard;
+    private LinearLayout pendingConfirmBtnRow;
+    private LinearLayout pendingListCard;
+    private List<View> pendingListRemovables;
 
     public AiChatPanel(Activity activity, String stickyBookId, Host host) {
         this.activity = activity;
@@ -144,6 +157,8 @@ public final class AiChatPanel {
     }
 
     public void hide() {
+        // 清单卡的 pending 随对话层关闭即弃；确认卡留在对话流里、重开仍可决定
+        voidListCard("已作废");
         root.setVisibility(View.GONE);
     }
 
@@ -159,6 +174,14 @@ public final class AiChatPanel {
         if (text.length() == 0) return;
         input.setText("");
         prefs.edit().remove(KEY_DRAFT).apply();
+        sendText(text);
+    }
+
+    /** 发送一句话走解析（输入框与清单点选共用）：新一句话即打断未决卡。 */
+    private void sendText(String text) {
+        if (sending) return;
+        voidConfirmCard("已作废");
+        voidListCard("已作废");
         addUserBubble(text);
         appendContext("user", text);
         final TextView pending = addSystemNote("正在解析…");
@@ -200,6 +223,10 @@ public final class AiChatPanel {
                 appendContext("assistant", r.question);
                 addAssistantBubble(r.question);
                 break;
+            case LIST:
+                appendContext("assistant", "已摆出清单，请点选");
+                addListCard(r);
+                break;
             case UNPARSABLE: {
                 String msg = r.message != null && r.message.length() > 0 ? r.message
                         : "这句我没听出要记哪本书哪一篇，可以像这样说：《论语》陽貨加两遍";
@@ -240,6 +267,8 @@ public final class AiChatPanel {
             line.setTextSize(14);
             line.setTextColor(ctx.getColor(R.color.ink));
             line.setPadding(0, dp(5), 0, 0);
+            // 点任意一行改这一条的遍数（改完经 AiPassPlanner.revalue 重算预览）
+            line.setOnClickListener(v -> showRevalueDialog(op, line));
             card.addView(line);
         }
 
@@ -268,6 +297,13 @@ public final class AiChatPanel {
         card.addView(btnRow);
 
         confirm.setOnClickListener(v -> {
+            // 防重复点击：落账前先把两个钮置灰，同一张卡只落一次
+            confirm.setEnabled(false);
+            cancel.setEnabled(false);
+            if (pendingConfirmCard == card) {
+                pendingConfirmCard = null;
+                pendingConfirmBtnRow = null;
+            }
             applyOps(ops);
             card.removeView(btnRow);
             TextView receipt = new TextView(ctx);
@@ -281,6 +317,10 @@ public final class AiChatPanel {
             scrollToBottom();
         });
         cancel.setOnClickListener(v -> {
+            if (pendingConfirmCard == card) {
+                pendingConfirmCard = null;
+                pendingConfirmBtnRow = null;
+            }
             card.removeView(btnRow);
             TextView receipt = new TextView(ctx);
             receipt.setText("已取消，没记");
@@ -292,7 +332,188 @@ public final class AiChatPanel {
         });
 
         messages.addView(card);
+        pendingConfirmCard = card;
+        pendingConfirmBtnRow = btnRow;
         scrollToBottom();
+    }
+
+    // ---------------- 未决卡作废 ----------------
+
+    private void voidConfirmCard(String status) {
+        if (pendingConfirmCard == null) return;
+        LinearLayout card = pendingConfirmCard;
+        LinearLayout btnRow = pendingConfirmBtnRow;
+        pendingConfirmCard = null;
+        pendingConfirmBtnRow = null;
+        if (btnRow != null) card.removeView(btnRow);
+        card.addView(statusLine(status));
+    }
+
+    private void voidListCard(String status) {
+        if (pendingListCard == null) return;
+        LinearLayout card = pendingListCard;
+        List<View> removables = pendingListRemovables;
+        pendingListCard = null;
+        pendingListRemovables = null;
+        if (removables != null) {
+            for (View v : removables) card.removeView(v);
+        }
+        card.addView(statusLine(status));
+    }
+
+    private TextView statusLine(String text) {
+        TextView st = new TextView(ctx);
+        st.setText(text);
+        st.setTextSize(13.5f);
+        st.setTextColor(ctx.getColor(R.color.muted));
+        st.setPadding(0, dp(10), 0, 0);
+        return st;
+    }
+
+    // ---------------- 清单卡（show_list） ----------------
+
+    /**
+     * 清单卡：行内容全由本地目录与账本拼装（书名/篇数、篇名/今日遍数），
+     * 模型只决定摆哪一本、摆书还是摆篇。点选＝把选择说成一句话重走解析
+     * （pending 只存「有一张未决清单卡」这个状态本身，不存账本数值）。
+     */
+    private void addListCard(AiPassPlanner.Result r) {
+        voidConfirmCard("已作废");
+        voidListCard("已作废");
+        boolean bookKind = "book".equals(r.listKind);
+        AiPassPlanner.Book chapterBook = bookKind ? null : catalog().find(r.listBookId);
+        if (!bookKind && chapterBook == null) {
+            addAssistantBubble(AiChatClient.friendly(AiChatClient.Failure.BAD_RESPONSE));
+            return;
+        }
+        LinearLayout card = new LinearLayout(ctx);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackgroundResource(R.drawable.card_bg);
+        card.setPadding(dp(14), dp(12), dp(14), dp(12));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.topMargin = dp(8);
+        clp.bottomMargin = dp(4);
+        card.setLayoutParams(clp);
+
+        TextView head = new TextView(ctx);
+        head.setText(bookKind ? "是哪一本？" : "《" + chapterBook.title + "》是哪一篇？");
+        head.setTextSize(15);
+        head.setTextColor(ctx.getColor(R.color.ink));
+        head.setTypeface(head.getTypeface(), android.graphics.Typeface.BOLD);
+        card.addView(head);
+
+        LinearLayout rows = new LinearLayout(ctx);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        if (bookKind) {
+            for (AiPassPlanner.Book b : catalog().books) {
+                PlanBooks.BookInfo info = PlanBooks.infoOf(b.bookId);
+                String unit = info != null ? info.unitName : "篇";
+                TextView row = listRow("《" + b.title + "》 · " + b.chapterCount() + " " + unit);
+                String label = "《" + b.title + "》";
+                row.setOnClickListener(v -> onListPicked(b.bookId, -1, label));
+                rows.addView(row);
+            }
+        } else {
+            LocalDate today = LocalDate.now();
+            for (int i = 0; i < chapterBook.chapterCount(); i++) {
+                final int idx = i;
+                String label = chapterLabel(chapterBook.bookId, idx);
+                int todayCount = counts().chapterOn(chapterBook.bookId, idx, today);
+                TextView row = listRow(label + " · 今日 " + todayCount + " 遍");
+                String pickLabel = "《" + chapterBook.title + "》" + label;
+                row.setOnClickListener(v -> onListPicked(chapterBook.bookId, idx, pickLabel));
+                rows.addView(row);
+            }
+        }
+        card.addView(rows);
+
+        LinearLayout btnRow = new LinearLayout(ctx);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setPadding(0, dp(12), 0, 0);
+        Button cancel = new Button(ctx);
+        cancel.setText("取消");
+        cancel.setTextSize(14);
+        cancel.setTextColor(ctx.getColor(R.color.ink));
+        cancel.setBackgroundResource(R.drawable.pill_outline);
+        cancel.setMinWidth(0);
+        cancel.setPadding(dp(18), dp(8), dp(18), dp(8));
+        cancel.setOnClickListener(v -> voidListCard("已取消"));
+        btnRow.addView(cancel);
+        card.addView(btnRow);
+
+        List<View> removables = new ArrayList<>();
+        removables.add(rows);
+        removables.add(btnRow);
+        messages.addView(card);
+        pendingListCard = card;
+        pendingListRemovables = removables;
+        scrollToBottom();
+    }
+
+    private TextView listRow(String text) {
+        TextView tv = new TextView(ctx);
+        tv.setText(text);
+        tv.setTextSize(14.5f);
+        tv.setTextColor(ctx.getColor(R.color.ink));
+        tv.setBackgroundResource(R.drawable.pill_outline);
+        tv.setPadding(dp(12), dp(8), dp(12), dp(8));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(6);
+        tv.setLayoutParams(lp);
+        return tv;
+    }
+
+    /** 点选清单一行：先在卡上留「已选」状态，再把选择说成一句话重走解析。 */
+    private void onListPicked(String bookId, int chapterIndex, String label) {
+        if (sending) return;
+        voidListCard("已选：" + label);
+        sendText("我选的是" + label);
+    }
+
+    /** 篇名标签（与确认卡 chapterName 同口径的独立入参版）。 */
+    private String chapterLabel(String bookId, int idx) {
+        AiPassPlanner.Book b = catalog().find(bookId);
+        PlanBooks.BookInfo info = PlanBooks.infoOf(bookId);
+        String unit = info != null ? info.unitName : "篇";
+        if (b == null || idx < 0 || idx >= b.chapterCount()) return "第" + (idx + 1) + unit;
+        String t = b.chapterTitles.get(idx);
+        if (t.startsWith("第")) return t;
+        return t + unit;
+    }
+
+    // ---------------- 确认卡改数 ----------------
+
+    private void showRevalueDialog(AiPassPlanner.PlannedOp op, TextView line) {
+        EditText et = new EditText(ctx);
+        et.setInputType(InputType.TYPE_CLASS_NUMBER
+                | (op.set ? 0 : InputType.TYPE_NUMBER_FLAG_SIGNED));
+        et.setText(String.valueOf(op.value));
+        et.setSelection(et.getText().length());
+        et.setPadding(dp(20), dp(12), dp(20), dp(4));
+        new AlertDialog.Builder(activity)
+                .setTitle(op.set ? "改成几遍" : "遍数增减（负数是减）")
+                .setView(et)
+                .setPositiveButton("改", (d, w) -> {
+                    final int v;
+                    try {
+                        v = Integer.parseInt(et.getText().toString().trim());
+                    } catch (Exception e) {
+                        Toast.makeText(ctx, "数字没填对，这条没改", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    if (AiPassPlanner.revalue(op, v, counts())) {
+                        line.setText(opLine(op));
+                    } else {
+                        Toast.makeText(ctx, op.set
+                                        ? "改成 N 遍要在 0 到 999 之间，这条没改"
+                                        : "增减要在 −99 到 999 之间、不能是 0，这条没改",
+                                Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     /** 确认卡一行：书/篇 · 日期 · 动作（现值 → 落账后），全由本地结构化字段拼。 */

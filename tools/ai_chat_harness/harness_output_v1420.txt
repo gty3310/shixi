@@ -1,0 +1,79 @@
+  PASS 请求 messages 轮数（上下文2＋本句1） -> 3
+  PASS 请求 messages 末条是本句 -> 它再加一遍
+  PASS 请求 messages 末条 role -> user
+  PASS 请求 today -> 2026-12-03
+  PASS 请求 stickyBookRef（論語第3本） -> 3
+  PASS 请求 catalog 书数 -> 3
+  PASS 请求 lunyu bookRef -> 3
+  PASS 请求 lunyu 篇数 -> 20
+  PASS 请求 陽貨 chapterRef（12＋24＋17） -> 53
+  PASS 请求 陽貨篇名 -> 陽貨
+  PASS 请求 大学首篇 chapterRef -> 1
+  PASS 请求 无 sticky 不带 stickyBookRef
+  PASS 样例1 整本大学 +3 状态
+  PASS 样例1 落账入口 -> manualStepWholeBookOn(daxue,12,2026-12-03,3)
+  PASS 样例2 陽貨 −1 落账入口 -> manualAdjustChapter(lunyu,16,2026-12-03,-1)
+  PASS 样例2 预览 before -> 3
+  PASS 样例2 预览 after -> 2
+  PASS 样例5 中庸昨日整本 +1 -> manualStepWholeBookOn(zhongyong,24,2026-12-02,1)
+  PASS 样例7 set 标记
+  PASS 样例7 set→delta 换算（5−现值3） -> 2
+  PASS 样例7 预览 after＝目标值 -> 5
+  PASS 样例7 落账入口走增减 -> manualAdjustChapter(lunyu,16,2026-12-03,2)
+  PASS 样例8 昨日多记 −1 预览（2→1） -> 1
+  PASS 样例9 一句两事 op 数 -> 2
+  PASS 整本预览 before＝逐篇和 -> 1
+  PASS 整本预览 after＝逐篇钳0后和 -> 0
+  PASS 单篇预览 after 钳 0 -> 0
+  PASS 单篇 delta 不预钳 -> -5
+  PASS 前天日期合法
+  PASS chapterRef 37 映射回學而（idx 0） -> 0
+  PASS clarify 状态透传
+  PASS clarify 问题原文 -> 你读的是哪本书哪一篇？
+  PASS none → UNPARSABLE 透传
+  PASS none 说明原文 -> 这里是记遍数的地方
+  PASS none 空 reply 用兜底说明 -> 这句我没听出要记哪本书哪一篇，可以像这样说：《论语》陽貨加两遍
+  PASS show_list book 状态
+  PASS show_list book listKind -> book
+  PASS show_list chapter 状态
+  PASS show_list chapter 映射回 bookId -> lunyu
+  PASS revalue delta 2→−1 合法
+  PASS revalue delta 后值 -> -1
+  PASS revalue delta 预览 after（3−1） -> 2
+  PASS revalue delta 改 0 不合法
+  PASS revalue 不合法时原值不动 -> -1
+  PASS revalue set 5→7 合法
+  PASS revalue set 目标值 -> 7
+  PASS revalue set delta 重算（7−现值3） -> 4
+  PASS revalue set 改 −1 不合法
+  PASS revalue 整本 delta 2→−1 合法
+  PASS revalue 整本预览 after（逐篇钳0） -> 0
+  PASS 反例 非 JSON
+  PASS 反例 v1 三态形态（缺 ok）
+  PASS 反例 ok:false fail-closed
+  PASS 反例 action 不认识
+  PASS 反例 record 缺 proposal
+  PASS 反例 record ops 空
+  PASS 反例 bookRef 不在目录
+  PASS 反例 chapterRef 属于别的书
+  PASS 反例 chapterRef 越界
+  PASS 反例 单篇 chapterRef 为 null
+  PASS 反例 整本带 chapterRef
+  PASS 反例 整本 set
+  PASS 反例 delta 为 0
+  PASS 反例 delta 超 999
+  PASS 反例 delta 低于 −99
+  PASS 反例 set 超 999
+  PASS 反例 set 负数
+  PASS 反例 日期在未来
+  PASS 反例 日期早于前天
+  PASS 反例 日期非 ISO
+  PASS 反例 mode 不认识
+  PASS 反例 scope 不认识
+  PASS 反例 clarify 空 reply
+  PASS 反例 show_list chapter 缺 bookRef
+  PASS 反例 show_list bookRef 越界
+  PASS 反例 show_list listKind 不认识
+  PASS 反例 多 op 一条坏整单丢
+
+AiPassPlannerHarness: 77 passed, 0 failed

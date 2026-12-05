@@ -19,9 +19,11 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * v1.39.0 AI 记遍数的网络客户端：把 AiPassPlanner 组好的请求 POST 给
+ * AI 记遍数的网络客户端：把 AiPassPlanner 组好的请求 POST 给
  * shixi-chat 云端函数，响应原样交回主线程（解析/校验在 AiPassPlanner）。
  * 形态照知行 ChatClient（后台线程＋主线程回调），但解析任务是非流式的一问一答。
+ * v2（v1.42.0）：函数侧是双模型线＋校验回喂重试，最坏耗时远超 v1 的单模型
+ * 两问，读超时放宽到 90 秒，免得把还在跑的解析误判成服务异常。
  *
  * 失败口径（DESIGN.md §2）：无网、未配置（key 缺失）、函数未部署（404）、
  * 服务异常，五种状态分开报给面板转大白话——绝不假装已记。
@@ -97,7 +99,7 @@ public final class AiChatClient {
                 con = (HttpURLConnection) new URL(AiChatConfig.FUNCTION_URL).openConnection();
                 con.setRequestMethod("POST");
                 con.setConnectTimeout(15000);
-                con.setReadTimeout(30000);
+                con.setReadTimeout(90000);
                 con.setDoOutput(true);
                 con.setRequestProperty("Content-Type", "application/json");
                 con.setRequestProperty("apikey", AiChatConfig.ANON_KEY);
