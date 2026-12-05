@@ -3,6 +3,25 @@
 本项目按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 维护，
 版本号遵循语义化版本。每版条目记发布提交短 hash 与对比链接。
 
+## [1.43.0] - 未发布（开发完成待审；云端函数未部署、未打 tag）
+
+需求与设计：`docs/ai-chat-bubble/DESIGN.md` §2A（建议消息原设计）＋ `docs/ai-chat-bubble/ROADMAP-V2.md` v1.43.0 条目 ＋ 用户 2026-12-05 裁断（在线用线上 AI 结合阅读记录＋聊天记录判断、离线用本地规律引擎；隐私开关管聊天记录是否外发）；任务清单：`docs/ai-chat-bubble/TASKLIST-V1430.md`
+
+### 新增
+- 建议消息（混合路由）：打开 AI 对话层时，输入框上方多一行建议 chip——猜你今天会说什么，点一条＝把这句话当自己的话发出去走解析＋确认卡，绝不绕过确认直落账；冷启动无样本不显示。路由按用户裁断：在线且函数可用→线上 AI（近 14 天阅读记录摘要＋可选聊天原文，见隐私开关），离线／线上失败或空结果→本地规律引擎；惰性计算（打开对话层时按当天缓存重算，不设后台任务）
+- 本地规律引擎（§2A）：新增纯逻辑 `AiSuggestionEngine`＋`AiPhraseTemplate`——落账样本（ops 日志＋已落账原话）只存本机、90 天滚动删；四类确定性模式（P1 逐日递增／P2 交替／P3 固定重复／P4 间隔周期），置信 ≥0.7 才出、上限 3 条、同目标去重、今日已落账不出、链条须止于昨天（休眠不出）；展示未落成计 miss（1 次 −0.1、2 次减半、≥3 次丢弃冷却 14 天，落成清零、冷却到期清零）；文案套用户原句模板（挖槽 {书}／{篇}／{篇序}／{篇组}／{遍数}、数字风格照原文中文／阿拉伯、篇组绑定句优先、带「昨天／前天」的模板不用于今日、无模板走内置兜底句式）
+- 隐私开关（用户 2026-12-05 批准设立）：设置「AI 记遍数」组新增开关「在线预测用聊天记录」，默认关——关时在线预测只发阅读记录摘要、聊天记录一字不外发（隐私门收在 `AiSuggestPlanner.buildRequestJson` 一处：关时原文参数根本不被读取、请求体无 userTexts 字段）；开时近几天已落账原话（≤12 条）一并发送；离线路径永不外发。开关说明文案：「打开后，近几天的聊天记录会随阅读记录一起发给云端 AI，帮它猜你今天会说什么；关着时只发阅读记录，聊天记录不出手机」
+- 函数侧建议通道：shixi-chat 新增 `kind:"suggest"` 请求类型与第二个 strict tool `propose_suggestions`（suggestions[{utterance ≤80 字, reason ≤120 字}]、≤3 条、空数组合法）；`validateSuggestions` 结构校验（同句去重、超量／超长整单判失败、fail-closed 不硬凑）；输入硬钳（阅读摘要末 14 天、单日 ≤40 项、原话 ≤12 条×500 字）；与记账通道共用模型链、校验回喂重试 1 次与 IP 限速（10/分·100/天）；函数不落库、日志只打计数不记原话
+- 样本回写与清空扩围：确认卡落账成功后，面板把该批 ops＋原话写进建议样本（新增 `AiSuggestStore`，reader_prefs）并把建议缓存标脏；设置「清空 AI 对话」扩为「清空 AI 记录」——上下文、草稿、原文、ops 日志与模板库、建议缓存与状态一并清（账本不动）。ops 日志是落账后的回执留存、不是计数存储：任何统计不读它（红线一自查通过，单写基线未动）
+
+### 验收
+- 函数契约测试扩至 19/19（原 14＋suggest 5：tool schema 形状、validateSuggestions 正反例、buildSuggestPrompt 带／不带原话两形态、cleanSuggestInput 硬钳）；index.ts 以打桩 Deno 全局做过解析加载检查
+- 新增 `AiSuggestionHarness` 68/68——四类模式各正反例、置信公式与 miss 结算（−0.1／减半／冷却 14 天／落成清零／异账不记／冷却到期清零；含一处 harness 实测抓到的状态归一化缺陷：冷却期满当天无候选时残留 misses≥3 会永久压死复活模式，已在引擎结算与计算双入口统一归一化后复绿）、休眠、去重留最高、模板抽取与回填（§2A 三示例逐字对位：第四章推进、前／后十章各用各的原句、《中庸》整本句复现；中文数字风格保真；带昨天模板降级兜底；篇组风格不合不用）、路由四组合、隐私门（关时请求体断言不含哨兵原话且无 userTexts 字段、开时才含）、响应解析正反例、建议句经 fixture v2 响应喂 `AiPassPlanner.plan` 往返对位（ops 与预测等值）；输出存 `tools/ai_chat_harness/harness_output_v1430.txt`
+- 全量回归：AiPassPlannerHarness 77/77；BookCardHarness 60/60；BookCountHarness 11/11；BookDurationHarness 42/42；ChapterStatHarness 38/38；CompletionHarness 13/13；HandleHarness 8/8；ModelPlanHarness 14/14；NoteCueHarness 49/49；NoteCueSliceHarness 108/108；NotesHarness 6/6；PassHarness 33/33；PassEndHarness 19/19；PlanHarness 43/43；ResumeHarness 19/19；SpeedHarness 14/14；SpeedControlHarness 34/34；UpdateHarness 62/62；V1370Harness 24/24；reader_note（node）20/20；`tools/check_single_writer.sh` 绿灯。ChapterEditHarness 34/36——与 v1.38.0–v1.42.0 条目所记同一既有日期敏感失败，本版未触及改数代码路径，与本版无关。JudgeHarness 需数据文件入参（args[0]），非零参回归项，未跑
+- 构建与包身份：`bash build-manual.sh` 全量通过，aapt badging 实测 versionCode 68 / versionName 1.43.0；APK size 43169086、md5 9373bc9cd1bce25c7a38244bc8fe7b0e、sha256 87af8efc2749f526e72e3172627fc64f2df06133bf9c49ddaa98d2a6d706d80e
+- 未验（如实）：云端函数 suggest 通道未部署（部署需 Supabase PAT、随发版一起办），在线建议未做联测、suggest golden 用例未建；本机无 KVM、安卓模拟器起不来，未做模拟器/真机验证——建议 chip 的显示与点击、隐私开关拨动、清空扩围均待真机验
+- 与设计不一致处：①往返校验不做（路线图在线路径原有一条「建议句先自检能否解析」）：点发后本就走解析＋确认卡，解析不回最多换来一次反问、不落账；往返要多打至多 3 次解析请求，与现行 10/分限速相冲——任务清单已预告，待父级裁断。②隐私开关语义按用户口径：开关只管聊天记录外发与否、路由照常在线走线上（覆盖路线图「未开启只走本地引擎」旧措辞）。③§2A 未明文处两处解释性实现：预测落成即清零 miss；冷却到期清零在结算与计算双入口归一化。④「每天首开 App 重算」以打开聊天层时计算等效覆盖（建议只在聊天层出现、无后台任务）
+
 ## [1.42.0] - 未发布（开发完成待审；云端函数未部署、未打 tag）
 
 需求与设计：`docs/ai-chat-bubble/DESIGN-V2.md`（PR #2 评审稿）＋ Claude 扩展设计 `docs/ai-chat-bubble/CHATBOT-CAPABILITIES.md`；路线图：`docs/ai-chat-bubble/ROADMAP-V2.md`；任务清单：`docs/ai-chat-bubble/TASKLIST-V1420.md`；模型与纪律基线：`docs/ai-chat-bubble/LLM-BASELINE.md`

@@ -17,66 +17,66 @@
 
 ## 存储（App，只存本机、90 天滚动）
 
-- [] 新增 `AiSuggestStore`（reader_prefs）：ops 日志（落账回执：date、
+- [x] 新增 `AiSuggestStore`（reader_prefs）：ops 日志（落账回执：date、
 bookId、scope、chapterIndex、mode、value、batchId）、已落账消息原文
 （date、text、batchId）、模板库、篇组绑定句、模式状态（miss／冷却）、
 已展示记录、建议缓存（日期＋脏标记＋条目）；超 90 天滚动删
-- [] 落账钩子：确认卡落账成功后由面板回执写入（ops＋原文＋模板抽取＋
+- [x] 落账钩子：确认卡落账成功后由面板回执写入（ops＋原文＋模板抽取＋
 篇组绑定），并把建议缓存标脏；ops 日志非计数存储（红线一自查：
 任何统计不读它，删光不影响账本）
-- [] 一键清空扩围：`AiChatPanel.clearLocalData` 连建议存储一并清
+- [x] 一键清空扩围：`AiChatPanel.clearLocalData` 连建议存储一并清
 （上下文、草稿、原文、ops 日志、模板库、建议缓存与状态，共五样口径）
 
 ## 本地规律引擎（纯逻辑，harness 直驱）
 
-- [] 新增 `AiSuggestionEngine`：日模板（整日 ops 归一；只有单篇／整本／
+- [x] 新增 `AiSuggestionEngine`：日模板（整日 ops 归一；只有单篇／整本／
 连续篇序等遍数三种干净形态可建议）＋四类模式 P1 逐日递增／P2 交替／
 P3 固定重复／P4 间隔周期，置信公式、≥0.7 门槛、上限 3 条、同书同篇
 去重、今日已落账不出、样本 >7 天休眠，全按 §2A
-- [] miss 结算：展示过的建议在次日重算时对账——预测落成不记 miss；
+- [x] miss 结算：展示过的建议在次日重算时对账——预测落成不记 miss；
 当日有别的落账不记 miss（以实际账为准）；当日无任何落账记 miss
 （1 次 −0.1、2 次减半、≥3 次丢弃并冷却 14 天；命中后计数清零，
 冷却到期自动清零）
-- [] 新增 `AiPhraseTemplate`：落账时从原文挖槽抽模板（{书}／{篇}／{篇序}／
+- [x] 新增 `AiPhraseTemplate`：落账时从原文挖槽抽模板（{书}／{篇}／{篇序}／
 {篇组}／{遍数}，数字风格按原文记中文／阿拉伯）；回填按「篇组绑定句
 →同书同形态模板→内置兜底句式」三级选，带「昨天／前天」的模板不用
 于今日建议；中文数字 1–999 解析与渲染
 
 ## 在线建议通道
 
-- [] 函数侧：`contract.ts` 新增第二个 strict tool `propose_suggestions`
+- [x] 函数侧：`contract.ts` 新增第二个 strict tool `propose_suggestions`
 （suggestions[{utterance, reason}]，≤3 条）＋`validateSuggestions`
 （结构校验，坏输出整单判失败）＋建议系统提示词；`index.ts` 按
 `kind:"suggest"` 分流到独立流程（输入清洗：阅读摘要 ≤14 天、
 用户原话 ≤12 条×500 字；模型链、回喂重试 1 次、fail-closed、限速
 与记账通道共用；日志只打计数，不记原话与原文）
-- [] App 侧：新增 `AiSuggestPlanner`（组建议请求：近 14 天 ops 摘要＋
+- [x] App 侧：新增 `AiSuggestPlanner`（组建议请求：近 14 天 ops 摘要＋
 近几天已落账原文；解响应校验）与
 `AiSuggestionRouter`（在线且已配置→线上，否则本地；线上失败或
 空结果回落本地）；隐私门收在这一个组装函数里（开关关时原文参数
 根本不被读取）
-- [] `AiChatClient` 抽出共用 POST，新增 suggest 入口
+- [x] `AiChatClient` 抽出共用 POST，新增 suggest 入口
 
 ## 面板与设置
 
-- [] `AiChatPanel`：show 时惰性刷新建议（缓存跨日或标脏才重算；展示即
+- [x] `AiChatPanel`：show 时惰性刷新建议（缓存跨日或标脏才重算；展示即
 记已展示记录供 miss 结算）；chip 渲染进预留容器（胶囊形态同清单
 行），点 chip＝以用户消息发出走既有解析＋确认卡；用户发出任何
 消息后 chip 收起（作废纪律同 v1.42.0）；冷启动无样本整行 GONE
-- [] `SettingsActivity`「AI 记遍数」组新增隐私开关（默认关）＋说明文案；
+- [x] `SettingsActivity`「AI 记遍数」组新增隐私开关（默认关）＋说明文案；
 「清空 AI 对话」行扩为清空 AI 记录（文案同步）
 
 ## 测试与版本准备
 
-- [] `AiSuggestionHarness`（桌面）：四类模式各正反例、置信与冷却、
+- [x] `AiSuggestionHarness`（桌面）：四类模式各正反例、置信与冷却、
 miss 结算、休眠、去重与上限、模板抽取与回填（含 §2A 三示例、数字
 风格保真、带昨天模板不用、兜底句式）、路由用例、隐私门用例
 （关时请求体断言不含聊天原文、开时才含）、建议响应解析正反例、
 建议句经 fixture 响应往返 `AiPassPlanner.plan` 对位
-- [] 函数契约测试扩充（suggest tool schema 形状与 validateSuggestions
+- [x] 函数契约测试扩充（suggest tool schema 形状与 validateSuggestions
 正反例），node --test 全绿
-- [] 全量回归＋`tools/check_single_writer.sh` 绿灯（落账仍只走
+- [x] 全量回归＋`tools/check_single_writer.sh` 绿灯（落账仍只走
 PassCounter；ops 日志是落账后回执留存，不是写账路径）
-- [] 版本号 68 / 1.43.0（build-manual.sh）＋CHANGELOG 草稿条目
+- [x] 版本号 68 / 1.43.0（build-manual.sh）＋CHANGELOG 草稿条目
 （未发布口径）＋WhatsNew 条目；构建通过、aapt 核对
-- [] 本地提交（docs／函数／App 逻辑／面板设置／版本准备），不 push
+- [x] 本地提交（docs／函数／App 逻辑／面板设置／版本准备），不 push
