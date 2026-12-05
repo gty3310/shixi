@@ -1,7 +1,15 @@
 // 运行：node --test --experimental-strip-types supabase/functions/shixi-chat/contract.test.ts
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildSystemPrompt, PARAMETERS_SCHEMA, parseArgs, validateArgs } from "./contract.ts";
+import {
+  buildSuggestPrompt,
+  buildSystemPrompt,
+  PARAMETERS_SCHEMA,
+  parseArgs,
+  SUGGEST_PARAMETERS_SCHEMA,
+  validateArgs,
+  validateSuggestions,
+} from "./contract.ts";
 
 // 合成目录：序号口径与 App 侧 AiPassPlanner 一致（bookRef 按书序 1..N，
 // chapterRef 全目录统一递增）。大學 12 篇＝1..12，中庸 24 篇＝13..36，
@@ -131,4 +139,55 @@ test("buildSystemPrompt：目录带序号、sticky 提示随设置出现", () =>
   assert.doesNotMatch(p, /刚才在看的那本/);
   const p2 = buildSystemPrompt({ ...ctx, stickyBookRef: 3 });
   assert.match(p2, /先考虑书3《论语》/);
+});
+
+// ---------------- v1.43.0 建议通道 ----------------
+
+test("suggest schema: every property is required", () => {
+  const props = Object.keys(SUGGEST_PARAMETERS_SCHEMA.properties);
+  assert.deepEqual([...SUGGEST_PARAMETERS_SCHEMA.required].sort(), props.sort());
+  const item = SUGGEST_PARAMETERS_SCHEMA.properties.suggestions.items;
+  assert.deepEqual([...item.required].sort(), Object.keys(item.properties).sort());
+});
+
+const sug = (utterance: string, reason = "有规律") => ({ utterance, reason });
+
+test("validateSuggestions ok：1-3 条与空数组（无把握合法）", () => {
+  const v = validateSuggestions({ suggestions: [sug("《论语》第四章 20 遍"), sug("今天《中庸》读了一遍")] });
+  assert.equal(v.ok, true);
+  assert.equal(v.suggestions!.length, 2);
+  const empty = validateSuggestions({ suggestions: [] });
+  assert.equal(empty.ok, true);
+  assert.deepEqual(empty.suggestions, []);
+});
+
+test("validateSuggestions：同句去重只留一条", () => {
+  const v = validateSuggestions({ suggestions: [sug("读了一遍"), sug("读了一遍", "另一个理由")] });
+  assert.equal(v.ok, true);
+  assert.equal(v.suggestions!.length, 1);
+});
+
+test("validateSuggestions 反例：超 3 条、空句、超长、缺 reason、非数组", () => {
+  assert.equal(validateSuggestions({ suggestions: [sug("a"), sug("b"), sug("c"), sug("d")] }).ok, false);
+  assert.equal(validateSuggestions({ suggestions: [sug("  ")] }).ok, false);
+  assert.equal(validateSuggestions({ suggestions: [sug("x".repeat(81))] }).ok, false);
+  assert.equal(validateSuggestions({ suggestions: [{ utterance: "读了一遍" }] }).ok, false);
+  assert.equal(validateSuggestions({ suggestions: [{ utterance: "读了一遍", reason: 3 }] }).ok, false);
+  assert.equal(validateSuggestions({ suggestions: "不是数组" }).ok, false);
+  assert.equal(validateSuggestions("not an object").ok, false);
+});
+
+test("buildSuggestPrompt：摘要拼装、无原话时无风格段、有原话才出现", () => {
+  const reading = [
+    { date: "2026-12-04", items: [{ book: "论语", scope: "chapter" as const, chapter: "陽貨", mode: "delta" as const, value: 2 }] },
+    { date: "2026-12-05", items: [{ book: "中庸", scope: "book" as const, chapter: null, mode: "set" as const, value: 5 }] },
+  ];
+  const p = buildSuggestPrompt("2026-12-05", reading, null);
+  assert.match(p, /今天是 2026-12-05/);
+  assert.match(p, /2026-12-04：《论语》陽貨 2 遍/);
+  assert.match(p, /2026-12-05：《中庸》整本 改成 5 遍/);
+  assert.doesNotMatch(p, /学说法风格/);
+  const p2 = buildSuggestPrompt("2026-12-05", reading, ["哎，我今天又读了《论语》的后十章"]);
+  assert.match(p2, /学说法风格/);
+  assert.match(p2, /后十章/);
 });

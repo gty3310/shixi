@@ -1,9 +1,15 @@
 // shixi-chat — 弦歌（时习）App「AI 记遍数」的云端解析函数（Supabase Edge Function）
 //
 // 设计：docs/ai-chat-bubble/DESIGN-V2.md（v2 地基，与知行 task-agent 同构）。
-// 本函数只做一件事：把用户一句记遍数的话经 strict tool calling
-// （propose_pass_action）翻成结构化提案。它不聊天、不连数据库、不读
-// service_role——手里只有一把钥匙 OPENROUTER_API_KEY（项目级 Secrets）。
+// 本函数做两件事，共用同一把钥匙与同一套纪律（模型链、回喂重试、
+// fail-closed、限速、日志只打计数）：
+// 1) 记账通道（默认）：把用户一句记遍数的话经 strict tool calling
+//    （propose_pass_action）翻成结构化提案。
+// 2) 建议通道（v1.43.0，kind="suggest"）：据近 14 天记账摘要（＋隐私
+//    开关打开时才附的已落账原话）经 propose_suggestions 给至多 3 条
+//    「今天大概会说的话」候选句；点发后仍走记账通道，建议不直接落账。
+// 它不连数据库、不读 service_role——手里只有一把钥匙
+// OPENROUTER_API_KEY（项目级 Secrets）。
 //
 // 契约：
 // - 入参 JSON：{
@@ -43,11 +49,17 @@
 import {
   type CatalogBook,
   type ChatContext,
+  type SuggestReadingDay,
+  type SuggestReadingItem,
+  buildSuggestPrompt,
   buildSystemPrompt,
   parseArgs,
+  SUGGEST_TOOL,
+  SUGGEST_TOOL_NAME,
   TOOL,
   TOOL_NAME,
   validateArgs,
+  validateSuggestions,
 } from "./contract.ts";
 
 const OPENROUTER_API_KEY = Deno.env.get("OPENROUTER_API_KEY") ?? "";
@@ -171,7 +183,12 @@ interface CallOutcome {
   args?: unknown;
 }
 
-async function callModel(model: string, messages: Msg[]): Promise<CallOutcome> {
+async function callModel(
+  model: string,
+  messages: Msg[],
+  tool: unknown,
+  toolName: string,
+): Promise<CallOutcome> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), UPSTREAM_TIMEOUT_MS);
   try {
@@ -187,8 +204,8 @@ async function callModel(model: string, messages: Msg[]): Promise<CallOutcome> {
         model,
         temperature: 0,
         messages,
-        tools: [TOOL],
-        tool_choice: { type: "function", function: { name: TOOL_NAME } },
+        tools: [tool],
+        tool_choice: { type: "function", function: { name: toolName } },
         parallel_tool_calls: false,
         max_tokens: 1500,
         // 与知行同口径：供应商可传数据、不许留存训练
@@ -202,7 +219,7 @@ async function callModel(model: string, messages: Msg[]): Promise<CallOutcome> {
     const choice = (body.choices as Msg[] | undefined)?.[0];
     const msg = choice?.message as Msg | undefined;
     const calls = msg?.tool_calls as Msg[] | undefined;
-    const call = calls?.find((c) => (c.function as Msg | undefined)?.name === TOOL_NAME) ?? calls?.[0];
+    const call = calls?.find((c) => (c.function as Msg | undefined)?.name === toolName) ?? calls?.[0];
     if (!msg || !call) return { kind: "no_tool", detail: String(msg?.content ?? "").slice(0, 300) };
     const fn = call.function as Msg;
     return {
@@ -216,6 +233,144 @@ async function callModel(model: string, messages: Msg[]): Promise<CallOutcome> {
   } finally {
     clearTimeout(timer);
   }
+}
+
+// ---------- 建议通道（v1.43.0）：kind="suggest" 的独立请求类型 ----------
+// 输入：{ kind:"suggest", today, reading:[{date, items:[{book, scope,
+// chapter, mode, value}]}], userTexts?: string[] }。reading 是近 14 天记账
+// 摘要（阅读记录）；userTexts 是近几天已落账原话——只有 App 侧隐私开关
+// 打开时才会带，关时请求里根本没有这个字段（隐私门在 App 组装处）。
+// 输出：200 { ok:true, kind:"suggest", model, suggestions:[{utterance,
+// reason}], attempts }；失败同记账通道纪律 fail-closed 回 ok:false，
+// App 收到就回落本地规律引擎。日志只打计数，不记摘要与原话内容。
+const MAX_SUGGEST_DAYS = 14;
+const MAX_SUGGEST_ITEMS_PER_DAY = 40;
+const MAX_SUGGEST_TEXTS = 12;
+const MAX_SUGGEST_TEXT_LEN = 500;
+
+interface SuggestInput {
+  today: string;
+  reading: SuggestReadingDay[];
+  userTexts: string[] | null;
+}
+
+function cleanSuggestInput(b: Record<string, unknown>): SuggestInput | null {
+  const today = typeof b.today === "string" && /^\d{4}-\d{2}-\d{2}$/.test(b.today)
+    ? b.today
+    : null;
+  if (!today || !Array.isArray(b.reading)) return null;
+  const reading: SuggestReadingDay[] = [];
+  for (const rd of b.reading.slice(-MAX_SUGGEST_DAYS)) {
+    if (typeof rd !== "object" || rd === null) continue;
+    const o = rd as Record<string, unknown>;
+    if (typeof o.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(o.date)) continue;
+    if (!Array.isArray(o.items)) continue;
+    const items: SuggestReadingItem[] = [];
+    for (const ri of o.items.slice(0, MAX_SUGGEST_ITEMS_PER_DAY)) {
+      if (typeof ri !== "object" || ri === null) continue;
+      const it = ri as Record<string, unknown>;
+      if (typeof it.book !== "string" || !(it.book as string).trim()) continue;
+      if (it.scope !== "chapter" && it.scope !== "book") continue;
+      if (it.mode !== "delta" && it.mode !== "set") continue;
+      if (typeof it.value !== "number" || !Number.isInteger(it.value) ||
+          (it.value as number) < -99 || (it.value as number) > 999) continue;
+      const chapter = typeof it.chapter === "string" && (it.chapter as string).trim()
+        ? (it.chapter as string).slice(0, MAX_TITLE)
+        : null;
+      if (it.scope === "chapter" && !chapter) continue;
+      items.push({
+        book: (it.book as string).slice(0, MAX_TITLE),
+        scope: it.scope as "chapter" | "book",
+        chapter,
+        mode: it.mode as "delta" | "set",
+        value: it.value as number,
+      });
+    }
+    if (items.length) reading.push({ date: o.date as string, items });
+  }
+  if (reading.length === 0) return null;
+  let userTexts: string[] | null = null;
+  if (Array.isArray(b.userTexts)) {
+    const texts: string[] = [];
+    for (const t of b.userTexts.slice(-MAX_SUGGEST_TEXTS)) {
+      if (typeof t !== "string") continue;
+      const s = t.trim().slice(0, MAX_SUGGEST_TEXT_LEN);
+      if (s) texts.push(s);
+    }
+    if (texts.length) userTexts = texts;
+  }
+  return { today, reading, userTexts };
+}
+
+async function handleSuggest(body: Record<string, unknown>, ip: string): Promise<Response> {
+  const input = cleanSuggestInput(body);
+  if (!input) return json({ ok: false, kind: "suggest", reason: "bad_request" }, 400);
+  const itemCount = input.reading.reduce((n, d) => n + d.items.length, 0);
+  // 只打计数日志，绝不记录摘要与原话
+  console.log(JSON.stringify({
+    stage: "suggest_call",
+    ip,
+    days: input.reading.length,
+    items: itemCount,
+    texts: input.userTexts?.length ?? 0,
+  }));
+  const base: Msg[] = [
+    { role: "system", content: buildSuggestPrompt(input.today, input.reading, input.userTexts) },
+    { role: "user", content: "请给出今天的建议" },
+  ];
+  let lastReason = "upstream_failed";
+  let lastErrors: string[] | undefined;
+  let attempts = 0;
+  for (const model of MODELS) {
+    let messages = base;
+    // 与记账通道同一纪律：每线首调＋校验回喂重试 1 次
+    for (let round = 0; round < 2; round++) {
+      attempts++;
+      const res = await callModel(model, messages, SUGGEST_TOOL, SUGGEST_TOOL_NAME);
+      if (res.kind === "http_error") {
+        lastReason = `http_${res.status}`;
+        console.log(JSON.stringify({ stage: "suggest_upstream", model, status: res.status }));
+        break;
+      }
+      if (res.kind === "no_tool") {
+        lastReason = "no_tool_call";
+        console.log(JSON.stringify({ stage: "suggest_no_tool", model }));
+        break;
+      }
+      const v = validateSuggestions(res.args);
+      if (v.ok) {
+        console.log(JSON.stringify({
+          stage: "suggest_ok",
+          model,
+          count: v.suggestions!.length,
+          attempts,
+        }));
+        return json({
+          ok: true,
+          kind: "suggest",
+          model,
+          suggestions: v.suggestions,
+          attempts,
+        });
+      }
+      lastReason = "validation_failed";
+      lastErrors = v.errors;
+      console.log(JSON.stringify({ stage: "suggest_invalid", model, round, errors: v.errors }));
+      if (round === 0) {
+        messages = [
+          ...base,
+          res.assistant!,
+          {
+            role: "tool",
+            tool_call_id: res.toolCallId,
+            content: "校验没通过，请修正后重新调用 propose_suggestions：\n- " + v.errors.join("\n- "),
+          },
+        ];
+      }
+    }
+    if (lastReason === "validation_failed") break;
+  }
+  return json({ ok: false, kind: "suggest", reason: lastReason, errors: lastErrors, attempts });
 }
 
 Deno.serve(async (req: Request) => {
@@ -233,6 +388,8 @@ Deno.serve(async (req: Request) => {
 
   let body: Record<string, unknown>;
   try { body = await req.json(); } catch { return json({ ok: false, reason: "bad_json" }, 400); }
+  // 建议通道是独立请求类型，与记账通道共用限速与钥匙检查（都在上方）
+  if (body.kind === "suggest") return await handleSuggest(body, ip);
   const ctx = cleanContext(body);
   const history = cleanHistory(body.messages);
   if (!ctx || history.length === 0 || history[history.length - 1].role !== "user") {
@@ -257,7 +414,7 @@ Deno.serve(async (req: Request) => {
     // 每条模型线：首调＋校验失败回喂重试 1 次
     for (let round = 0; round < 2; round++) {
       attempts++;
-      const res = await callModel(model, messages);
+      const res = await callModel(model, messages, TOOL, TOOL_NAME);
       if (res.kind === "http_error") {
         lastReason = `http_${res.status}`;
         console.log(JSON.stringify({ stage: "upstream", model, status: res.status, detail: res.detail }));

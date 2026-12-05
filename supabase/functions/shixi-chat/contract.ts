@@ -245,6 +245,150 @@ export function validateArgs(raw: unknown, ctx: ChatContext): ValidateResult {
   return { ok: true, errors: [], action: "record", reply, proposal: { ops } };
 }
 
+// ---------------- 建议消息通道（v1.43.0，与记账通道分开的请求类型） ----------------
+//
+// 路由口径（用户 2026-12-05 裁断）：在线时建议由线上 AI 判断——输入是近
+// 14 天记账 ops 摘要（阅读记录），隐私开关打开时才附带近几天已落账的
+// 用户原话（学他的说法风格）；离线走 App 本地规律引擎，不经本通道。
+// 本通道只产出「他今天大概会说的话」的候选句：点发后仍走记账通道的
+// 解析＋确认卡，建议本身永不直接落账。校验口径与记账通道一致：结构
+// 不合规整单判失败，回喂重试 1 次，再败 fail-closed。
+
+export const SUGGEST_TOOL_NAME = "propose_suggestions";
+export const SUGGESTIONS_MAX = 3;
+export const UTTERANCE_MAX = 80;
+export const REASON_MAX = 120;
+
+export const SUGGEST_PARAMETERS_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["suggestions"],
+  properties: {
+    suggestions: {
+      type: "array",
+      maxItems: SUGGESTIONS_MAX,
+      description: "今天的建议句，至多 3 条，按把握从大到小排；没有把握就给空数组，不许硬凑",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["utterance", "reason"],
+        properties: {
+          utterance: {
+            type: "string",
+            description: "一句完整、可直接发送的记遍数的话（哪本书、哪篇或整本、多少遍都定得下来；不写日期默认今天）",
+          },
+          reason: {
+            type: "string",
+            description: "为什么觉得他今天会这么说（一句话，内部依据，不展示原文细节）",
+          },
+        },
+      },
+    },
+  },
+};
+
+export const SUGGEST_TOOL = {
+  type: "function",
+  function: {
+    name: SUGGEST_TOOL_NAME,
+    description: "根据用户近几天的诵读记账规律，给出至多 3 条「他今天大概会说的记遍数的话」。建议只是候选句：用户点发后还要经记账解析与确认卡，永不直接落账。",
+    strict: true,
+    parameters: SUGGEST_PARAMETERS_SCHEMA,
+  },
+};
+
+/** App 组装的阅读摘要（近 14 天记账 ops，序号不出现、全是标题文本）。 */
+export interface SuggestReadingItem {
+  book: string;
+  scope: "chapter" | "book";
+  chapter: string | null;
+  mode: "delta" | "set";
+  value: number;
+}
+
+export interface SuggestReadingDay {
+  date: string;
+  items: SuggestReadingItem[];
+}
+
+/** 建议通道系统提示词：只讲判断与纪律，数据段由摘要拼装。 */
+export function buildSuggestPrompt(
+  today: string,
+  reading: SuggestReadingDay[],
+  userTexts: string[] | null,
+): string {
+  const lines: string[] = [];
+  lines.push("你是弦歌（时习）的建议助手。下面是用户近几天的诵读记账记录，请预测他今天会说哪句记遍数的话，用 propose_suggestions 给出至多 3 条候选。");
+  lines.push(`今天是 ${today}。`);
+  lines.push("判断规则：");
+  lines.push("1. 只从记录里看得出的规律出发：同一本书逐日往下读下一篇、两组隔日交替、同一内容固定重复、隔固定天数再来一次——有哪种规律就按哪种往下推今天这一句。");
+  lines.push("2. 每条 utterance 必须是一句能直接发送的记账话：哪本书、哪篇或整本、多少遍都定得下来；书与篇只能用记录里出现过的，不许编造目录里没有的篇。");
+  lines.push("3. 今天已经记过的那句不要再建议；规律断了、样本太少、拿不准 → 宁可少给或给空数组，不许硬凑。");
+  lines.push("4. reason 用一句话说清依据（如「连着三天逐篇往下读」），不复述隐私细节。");
+  if (userTexts && userTexts.length > 0) {
+    lines.push("5. 候选句的说法风格尽量学他平时的原话（语气词、书名号、数字写法），但内容只能来自下面的记账规律，不许从原话里猜新内容。");
+  }
+  lines.push("记账记录（日期→当天记了什么）：");
+  if (reading.length === 0) {
+    lines.push("（无记录）");
+  } else {
+    for (const d of reading) {
+      const parts = d.items.map((it) => {
+        const what = it.scope === "book" ? `《${it.book}》整本` : `《${it.book}》${it.chapter ?? ""}`;
+        return it.mode === "set" ? `${what} 改成 ${it.value} 遍` : `${what} ${it.value} 遍`;
+      });
+      lines.push(`${d.date}：${parts.join("；")}`);
+    }
+  }
+  if (userTexts && userTexts.length > 0) {
+    lines.push("他近几天的原话（只供学说法风格）：");
+    for (const t of userTexts) lines.push(`- ${t}`);
+  }
+  return lines.join("\n");
+}
+
+export interface SuggestValidateResult {
+  ok: boolean;
+  errors: string[];
+  suggestions?: { utterance: string; reason: string }[];
+}
+
+/** 校验建议输出：结构不合规整单失败（App 收到 ok:false 就回落本地引擎）。 */
+export function validateSuggestions(raw: unknown): SuggestValidateResult {
+  if (!isObj(raw)) return { ok: false, errors: ["参数必须是 JSON 对象"] };
+  const arr = raw.suggestions;
+  if (!Array.isArray(arr)) return { ok: false, errors: ["suggestions 必须是数组"] };
+  if (arr.length > SUGGESTIONS_MAX) {
+    return { ok: false, errors: [`suggestions 至多 ${SUGGESTIONS_MAX} 条`] };
+  }
+  const errs: string[] = [];
+  const out: { utterance: string; reason: string }[] = [];
+  const seen = new Set<string>();
+  arr.forEach((it, i) => {
+    if (!isObj(it)) { errs.push(`suggestions[${i}] 必须是对象`); return; }
+    const u = typeof it.utterance === "string" ? it.utterance.trim() : "";
+    if (!u) { errs.push(`suggestions[${i}].utterance 必须是非空字符串`); return; }
+    if (u.length > UTTERANCE_MAX) {
+      errs.push(`suggestions[${i}].utterance 至多 ${UTTERANCE_MAX} 字`);
+      return;
+    }
+    if (typeof it.reason !== "string") {
+      errs.push(`suggestions[${i}].reason 必须是字符串`);
+      return;
+    }
+    const reason = (it.reason as string).trim();
+    if (reason.length > REASON_MAX) {
+      errs.push(`suggestions[${i}].reason 至多 ${REASON_MAX} 字`);
+      return;
+    }
+    if (seen.has(u)) return; // 同句重复只留一条，不算坏输出
+    seen.add(u);
+    out.push({ utterance: u, reason });
+  });
+  if (errs.length) return { ok: false, errors: errs };
+  return { ok: true, errors: [], suggestions: out };
+}
+
 /** 解析 tool arguments 字符串：先原样解，解不开再剥代码围栏/首尾杂字取第一个平衡对象。 */
 export function parseArgs(s: unknown): unknown {
   if (isObj(s)) return s;
