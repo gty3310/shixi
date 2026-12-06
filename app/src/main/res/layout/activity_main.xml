@@ -494,7 +494,7 @@
             android:layout_marginRight="16dp"
             android:layout_marginBottom="280dp"
             android:contentDescription="AI 记遍数"
-            android:src="@drawable/quandian_icon"
+            android:src="@drawable/brush_star_icon"
             android:visibility="gone" />
 
         <include
