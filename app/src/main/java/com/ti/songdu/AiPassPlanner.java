@@ -157,7 +157,7 @@ public final class AiPassPlanner {
 
     // ---------------- 组请求 ----------------
 
-    /** context 每项为 {role, text}，调用方负责只传最近 10 轮；text 是本轮用户原话。 */
+    /** context 每项为 {role, text[, fb]}（fb 是面板本地的点赞/点踩，本函数只读前两元、永不外发），调用方负责只传最近 10 轮；text 是本轮用户原话。 */
     public static String buildRequestJson(String text, LocalDate today, Catalog catalog,
                                           List<String[]> context, String stickyBookId) {
         try {

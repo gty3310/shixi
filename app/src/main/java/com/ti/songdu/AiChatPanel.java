@@ -2,9 +2,12 @@ package com.ti.songdu;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Outline;
+import android.graphics.PorterDuff;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
@@ -14,6 +17,7 @@ import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -45,6 +49,11 @@ import java.util.Map;
  *   确认卡（点 op 行可改数）、show_list 出清单卡（点选成句重走解析）；
  *   未决卡至多一张：新一句话到来即作废旧卡；清单卡的 pending 只活在
  *   内存里，对话层关掉即作废（Claude 评审 Q3 口径）。
+ * - v1.44.0 形态（用户 2026-12-05 定版、12-06 晨纠正）：对话层改底部
+ *   悬浮小框（布局在 panel_ai_chat.xml）；每条 AI 回复气泡下带一行小
+ *   操作钮——播放（经 ReplySpeaker 发声，本版实现为系统 TTS）、复制、
+ *   点赞、点踩（互斥可取消）；点赞/点踩随聊天记录存本机（上下文 JSON
+ *   的 fb 字段），不回传云端；用户自己的气泡不带这行。
  */
 public final class AiChatPanel {
 
@@ -78,6 +87,11 @@ public final class AiChatPanel {
     private AiPassPlanner.Catalog catalog; // 懒建缓存
     private boolean sending;
 
+    // 回复朗读（v1.44.0）：发声只经 ReplySpeaker 接口，面板只管播放钮状态
+    private final ReplySpeaker speaker;
+    private ImageButton speakingBtn;
+    private String speakingKey;
+
     // 未决卡（至多一张）：确认卡记按钮行，清单卡记行区＋按钮行，作废时摘掉并留状态行
     private LinearLayout pendingConfirmCard;
     private LinearLayout pendingConfirmBtnRow;
@@ -98,6 +112,11 @@ public final class AiChatPanel {
         this.sendBtn = activity.findViewById(R.id.aiChatSend);
         this.chipScroll = activity.findViewById(R.id.aiChatChipScroll);
         this.chipRow = activity.findViewById(R.id.aiChatChipRow);
+
+        this.speaker = new SystemTtsSpeaker(ctx);
+        this.speaker.setListener((key, speaking) -> {
+            if (!speaking) root.post(() -> clearSpeakingUi(key));
+        });
 
         activity.findViewById(R.id.aiChatScrim).setOnClickListener(v -> hide());
         activity.findViewById(R.id.aiChatClose).setOnClickListener(v -> hide());
@@ -148,7 +167,7 @@ public final class AiChatPanel {
         if (!enabled(ctx)) return;
         int h = activity.getResources().getDisplayMetrics().heightPixels;
         ViewGroup.LayoutParams lp = sheet.getLayoutParams();
-        lp.height = h * 2 / 3;
+        lp.height = h * 3 / 5; // v1.44.0 悬浮小框：高约六成屏，四边留白
         sheet.setLayoutParams(lp);
         root.setVisibility(View.VISIBLE);
         String draft = prefs.getString(KEY_DRAFT, "");
@@ -165,7 +184,10 @@ public final class AiChatPanel {
     }
 
     public void hide() {
-        // 清单卡的 pending 随对话层关闭即弃；确认卡留在对话流里、重开仍可决定
+        // 收起即停朗读（用户口径）；清单卡的 pending 随对话层关闭即弃；
+        // 确认卡留在对话流里、重开仍可决定
+        speaker.stop();
+        clearSpeakingUi(speakingKey);
         voidListCard("已作废");
         root.setVisibility(View.GONE);
     }
@@ -232,10 +254,11 @@ public final class AiChatPanel {
                 appendContext("assistant", "已解析出 " + r.ops.size() + " 条记账操作，请核对确认卡");
                 addConfirmCard(r.ops);
                 break;
-            case CLARIFY:
-                appendContext("assistant", r.question);
-                addAssistantBubble(r.question);
+            case CLARIFY: {
+                String[] e = appendContext("assistant", r.question);
+                addAssistantBubble(r.question, e);
                 break;
+            }
             case LIST:
                 appendContext("assistant", "已摆出清单，请点选");
                 addListCard(r);
@@ -243,8 +266,8 @@ public final class AiChatPanel {
             case UNPARSABLE: {
                 String msg = r.message != null && r.message.length() > 0 ? r.message
                         : "这句我没听出要记哪本书哪一篇，可以像这样说：《论语》陽貨加两遍";
-                appendContext("assistant", msg);
-                addAssistantBubble(msg);
+                String[] e = appendContext("assistant", msg);
+                addAssistantBubble(msg, e);
                 break;
             }
             default: // INVALID：函数回的东西不合契约，整单丢弃
@@ -740,11 +763,122 @@ public final class AiChatPanel {
     }
 
     private void addAssistantBubble(String text) {
-        LinearLayout row = row(Gravity.START);
-        TextView tv = bubble(text, false);
-        row.addView(tv);
-        messages.addView(row);
+        addAssistantBubble(text, null);
+    }
+
+    /**
+     * AI 回复气泡＋其下操作行（v1.44.0）：播放/复制/点赞/点踩。
+     * entry 是这条回复在上下文里的条目（点赞点踩写回它的 fb 字段持久化）；
+     * 失败提示等不在上下文里的临时气泡传 null，反馈只记内存——它们本就
+     * 不进回放，重启即不在。用户自己的气泡不带操作行（addUserBubble）。
+     */
+    private void addAssistantBubble(String text, String[] entry) {
+        LinearLayout col = new LinearLayout(ctx);
+        col.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.topMargin = dp(8);
+        col.setLayoutParams(clp);
+        col.addView(bubble(text, false));
+        col.addView(actionRow(text, entry));
+        messages.addView(col);
         scrollToBottom();
+    }
+
+    // ---------------- 回复操作行（v1.44.0） ----------------
+
+    private LinearLayout actionRow(final String text, final String[] entry) {
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(2);
+        lp.leftMargin = dp(2);
+        row.setLayoutParams(lp);
+
+        final String[] fb = {entry != null && entry.length > 2 && entry[2] != null ? entry[2] : ""};
+        final ImageButton speakBtn = actionBtn(R.drawable.ic_reply_speak, "朗读这条回复");
+        ImageButton copyBtn = actionBtn(R.drawable.ic_reply_copy, "复制这条回复");
+        final ImageButton upBtn = actionBtn(R.drawable.ic_reply_thumb_up, "点赞");
+        final ImageButton downBtn = actionBtn(R.drawable.ic_reply_thumb_down, "点踩");
+        refreshFbBtns(upBtn, downBtn, fb[0]);
+
+        final String speakKey = "reply-" + System.identityHashCode(speakBtn);
+        speakBtn.setOnClickListener(v -> onSpeakClicked(speakBtn, speakKey, text));
+        copyBtn.setOnClickListener(v -> {
+            ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("AI 回复", text));
+            Toast.makeText(ctx, "已复制", Toast.LENGTH_SHORT).show();
+        });
+        upBtn.setOnClickListener(v -> {
+            fb[0] = "up".equals(fb[0]) ? "" : "up";
+            saveFb(entry, fb[0]);
+            refreshFbBtns(upBtn, downBtn, fb[0]);
+        });
+        downBtn.setOnClickListener(v -> {
+            fb[0] = "down".equals(fb[0]) ? "" : "down";
+            saveFb(entry, fb[0]);
+            refreshFbBtns(upBtn, downBtn, fb[0]);
+        });
+
+        row.addView(speakBtn);
+        row.addView(copyBtn);
+        row.addView(upBtn);
+        row.addView(downBtn);
+        return row;
+    }
+
+    private ImageButton actionBtn(int iconRes, String desc) {
+        ImageButton b = new ImageButton(ctx);
+        b.setImageResource(iconRes);
+        b.setContentDescription(desc);
+        b.setBackgroundColor(0);
+        b.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        b.setPadding(dp(6), dp(6), dp(6), dp(6));
+        b.setColorFilter(ctx.getColor(R.color.muted), PorterDuff.Mode.SRC_IN);
+        b.setLayoutParams(new LinearLayout.LayoutParams(dp(30), dp(30)));
+        return b;
+    }
+
+    /** 点赞/点踩的选中态：选中者墨色、未选 muted 灰（低调灰调，ChatGPT 式排法）。 */
+    private void refreshFbBtns(ImageButton upBtn, ImageButton downBtn, String fb) {
+        upBtn.setColorFilter(ctx.getColor("up".equals(fb) ? R.color.ink : R.color.muted),
+                PorterDuff.Mode.SRC_IN);
+        downBtn.setColorFilter(ctx.getColor("down".equals(fb) ? R.color.ink : R.color.muted),
+                PorterDuff.Mode.SRC_IN);
+    }
+
+    private void saveFb(String[] entry, String fb) {
+        if (entry == null) return;
+        entry[2] = fb;
+        persistContext();
+    }
+
+    private void onSpeakClicked(ImageButton btn, String key, String text) {
+        if (key.equals(speakingKey)) {
+            speaker.stop(); // 再点一次＝停；状态回调负责复位图标
+            return;
+        }
+        clearSpeakingUi(speakingKey);
+        speakingBtn = btn;
+        speakingKey = key;
+        setSpeakBtnPlaying(btn, true);
+        speaker.speak(key, text);
+    }
+
+    private void setSpeakBtnPlaying(ImageButton btn, boolean playing) {
+        btn.setImageResource(playing ? R.drawable.ic_reply_stop : R.drawable.ic_reply_speak);
+        btn.setColorFilter(ctx.getColor(playing ? R.color.ink : R.color.muted),
+                PorterDuff.Mode.SRC_IN);
+    }
+
+    /** 复位正在播放那条的图标；key 对不上（已换条）不动。 */
+    private void clearSpeakingUi(String key) {
+        if (speakingBtn == null) return;
+        if (key != null && speakingKey != null && !key.equals(speakingKey)) return;
+        setSpeakBtnPlaying(speakingBtn, false);
+        speakingBtn = null;
+        speakingKey = null;
     }
 
     private TextView addSystemNote(String text) {
@@ -781,7 +915,7 @@ public final class AiChatPanel {
         tv.setPadding(dp(12), dp(8), dp(12), dp(8));
         tv.setMaxWidth(dp(280));
         if (user) {
-            tv.setBackgroundResource(R.drawable.pill_ink);
+            tv.setBackgroundResource(R.drawable.chat_bubble_user);
             tv.setTextColor(0xFFFFFFFF);
         } else {
             tv.setBackgroundResource(R.drawable.card_bg);
@@ -867,24 +1001,35 @@ public final class AiChatPanel {
                 if (o == null) continue;
                 String role = o.optString("role", "");
                 String text = o.optString("text", "");
-                context.add(new String[]{role, text});
+                // 条目三元组：{role, text, fb}；fb 是 v1.44.0 的点赞/点踩（旧存档无此字段）
+                String[] entry = new String[]{role, text, o.optString("fb", "")};
+                context.add(entry);
                 // 历史回放：只回放对话气泡，确认卡不重建（账以账本为准）
                 if ("user".equals(role)) addUserBubble(text);
-                else if (!text.startsWith("已解析出")) addAssistantBubble(text);
+                else if (!text.startsWith("已解析出")) addAssistantBubble(text, entry);
             }
         } catch (Exception ignored) {
         }
     }
 
-    private void appendContext(String role, String text) {
-        context.add(new String[]{role, text});
+    /** 追加一条上下文并落盘；返回新建的条目（气泡的点赞/点踩往它上面写 fb）。 */
+    private String[] appendContext(String role, String text) {
+        String[] entry = new String[]{role, text, ""};
+        context.add(entry);
         while (context.size() > MAX_CONTEXT_MSGS) context.remove(0);
+        persistContext();
+        return entry;
+    }
+
+    /** 上下文落盘：fb 非空才写字段（旧格式兼容）；发往云端的组装只读 role/text 两元。 */
+    private void persistContext() {
         try {
             JSONArray arr = new JSONArray();
             for (String[] t : context) {
                 JSONObject o = new JSONObject();
                 o.put("role", t[0]);
                 o.put("text", t[1]);
+                if (t.length > 2 && t[2] != null && !t[2].isEmpty()) o.put("fb", t[2]);
                 arr.put(o);
             }
             prefs.edit().putString(KEY_CONTEXT, arr.toString()).apply();
