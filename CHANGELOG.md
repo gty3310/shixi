@@ -9,11 +9,11 @@
 
 ### 新增
 - 匿名使用人数统计：App 首次打开随机生成安装编号（UUID），每天第一次打开时向云端函数 `shixi-ping` 发一次「编号＋版本号」（`UsagePing` 纯逻辑＋`UsageReporter`，后台线程、失败静默、只有 2xx 才记当日已发）。云端表 `app_pings` 主键（编号, 东八区日子）天然幂等、无计数器字段，日活／近 7 天／近 30 天／累计与版本分布全部由视图现算；不存 IP、表与视图对 App key revoke。设置 → 关于新增开关「匿名统计使用人数」（默认开），帮助页常见问题与 README 写明会发什么
-- 部署前置（所有者）：SQL Editor 执行 `supabase/migrations/20261206000000_app_pings.sql`，再 `supabase functions deploy shixi-ping --no-verify-jwt`；未部署时 App 请求 404 静默，不影响任何功能
+- 云端已于 2026-12-06 部署并线上实测（建表 SQL＋`shixi-ping`，见设计文档「部署状态」）
 
 ### 验收
 - 新增 `UsagePingHarness` 25/25；`shixi-ping` 契约测试 6/6；`tools/check_single_writer.sh` 绿灯（不触及遍数账）
-- 未验（如实）：本机无 Android SDK 未整包构建，`UsageReporter` 仅对桩类编译检查；函数与 SQL 待部署实测
+- 未验（如实）：本机无 Android SDK 未整包构建，`UsageReporter` 仅对桩类编译检查；App 端真机上报待发版后确认
 
 ## [1.46.1] - 2026-12-06
 

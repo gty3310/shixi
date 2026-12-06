@@ -28,7 +28,11 @@
 - 表与视图对 App 的 publishable key 和登录用户一律 `revoke`，只能在 Supabase 后台看。
 - 设置 → 关于 →「匿名统计使用人数」可关，默认开；帮助页常见问题里写明会发什么。
 
-## 部署（所有者在 Supabase 后台做一次）
+## 部署状态
+
+**2026-12-06 已部署**（Claude 经 Supabase 管理接口代操作，令牌只限 shixi 项目）：建表 SQL 已执行（`anon`/`authenticated` 对表与视图零权限已核）；`shixi-ping` 已部署（verify_jwt 关）；线上实测——合法上报 200 并落行、同日重发不多行、坏编号 400、GET 405；测试行已删，表为空。
+
+## 部署（所有者在 Supabase 后台做一次）（以下留作重建参考）
 
 和 AI 记遍数是**同一个 Supabase 项目**、同一把 publishable key，App 端不需要任何新密钥。
 
@@ -52,4 +56,5 @@ select * from app_usage_versions;         -- 各版本有多少台
 
 - `tools/usage_harness/UsagePingHarness.java`：25/25（编号合法性、今天发不发、东八区日子、2xx 判定、请求体逐字与转义）。
 - `node --test --experimental-strip-types supabase/functions/shixi-ping/contract.test.ts`：6/6（字段校验、多余字段丢弃、东八区切日）。
-- 未验（如实）：本机无 Android SDK，未整包构建；`UsageReporter` 仅对 Android 桩类做了编译检查。函数与 SQL 未部署实测，待所有者部署后按上面第 3 步自测。
+- 云端线上实测通过（见「部署状态」）。
+- 未验（如实）：本机无 Android SDK，未整包构建；`UsageReporter` 仅对 Android 桩类做了编译检查，待发版构建后真机确认 App 端确实上报（打开 App 后查 `app_usage_summary` 的 today 应 +1）。
