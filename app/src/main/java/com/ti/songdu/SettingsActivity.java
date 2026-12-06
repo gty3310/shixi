@@ -1,6 +1,7 @@
 package com.ti.songdu;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Typeface;
@@ -517,6 +518,19 @@ public class SettingsActivity extends Activity {
         rowLog.addView(logGo);
         rowLog.setOnClickListener(v -> WhatsNew.show(this));
         root.addView(rowLog);
+        // v1.46.1：播放监测诊断（Bug 乙）——章监测为什么没记上，看本机流水尾部
+        LinearLayout rowDiag = rowLine();
+        TextView labDiag = rowLabel("播放监测诊断");
+        labDiag.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        rowDiag.addView(labDiag);
+        TextView diagGo = new TextView(this);
+        diagGo.setText("看 ›");
+        diagGo.setTextSize(14);
+        diagGo.setTextColor(getColor(R.color.accent));
+        rowDiag.addView(diagGo);
+        rowDiag.setOnClickListener(v -> showPassDiag());
+        root.addView(rowDiag);
 
         addDivider(root);
 
@@ -547,6 +561,25 @@ public class SettingsActivity extends Activity {
         enginePollHandler.removeCallbacks(enginePoll);
         enginePollHandler.removeCallbacks(ttsPoll);
         super.onPause();
+    }
+
+    /** v1.46.1：播放监测诊断——本机流水尾部只读查看（不上传、不外发）。 */
+    private void showPassDiag() {
+        String text = PassDiagLog.tail(this, 6000);
+        if (text.length() == 0) text = "（暂无记录：还没装载过带内容包的曲目）";
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextSize(11);
+        tv.setTextColor(getColor(R.color.ink));
+        tv.setPadding(dp(16), dp(12), dp(16), dp(12));
+        tv.setTextIsSelectable(true);
+        ScrollView sv = new ScrollView(this);
+        sv.addView(tv);
+        new AlertDialog.Builder(this)
+                .setTitle("播放监测诊断（最近记录）")
+                .setView(sv)
+                .setPositiveButton("关", null)
+                .show();
     }
 
     /** v1.18.0 识读模型状态行：当前引擎已下载／去下载

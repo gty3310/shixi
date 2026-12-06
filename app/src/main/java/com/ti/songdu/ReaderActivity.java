@@ -181,6 +181,9 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
     private boolean finishDialogShowing = false;
     private String lastToggleLabel = null;
     private String lastSpeedLabel = null;
+    /** v1.46.1：章监测状态行（与主页播放卡同口径，轮询里变更才刷） */
+    private TextView txtReaderMonitorState;
+    private String lastMonitorLine = null;
 
     private final Runnable poll = new Runnable() {
         @Override
@@ -232,6 +235,7 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
         btnRFollow = findViewById(R.id.btnRFollow);
         btnRFollowChars = findViewById(R.id.btnRFollowChars);
         btnRRecite = findViewById(R.id.btnRRecite);
+        txtReaderMonitorState = findViewById(R.id.txtReaderMonitorState);
         sentPanel = findViewById(R.id.sentPanel);
         sentNoteEditRow = findViewById(R.id.sentNoteEditRow);
         sentPanelText = findViewById(R.id.sentPanelText);
@@ -1004,6 +1008,14 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
             svc.chapterGateArmed = mine && !isFinishing();
             checkChapterAdvancePopup(svc, mine);
         }
+        // v1.46.1：章监测状态行（仅本页曲目是当前曲时显示服务口径，否则提示未开启）
+        if (txtReaderMonitorState != null) {
+            String line = mine ? svc.monitorStatusLine() : "自动记遍：未开启";
+            if (!line.equals(lastMonitorLine)) {
+                lastMonitorLine = line;
+                txtReaderMonitorState.setText(line);
+            }
+        }
         // v1.37.0：读会话级状态——念注/跟读停顿期间正文播放器虽停，会话仍在播，钮不翻态
         String toggleLabel = (mine && svc.isSessionPlaying()) ? "❚❚" : "▶";
         if (!toggleLabel.equals(lastToggleLabel)) {
@@ -1397,6 +1409,13 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
                         public void onState(boolean running, String error) {
                             if (!running && error != null) {
                                 reciteOn = false;
+                                // v1.46.1：旧版这条出错退出路径漏了复位章监测暂停
+                                // 标志——标志一残留，服务进程不重启，首页与阅读页的
+                                // 章监测就双双停摆（Bug 乙代码实锤的泄漏路径之一）。
+                                // 与 stopRecite/onDestroy 的复位口径对齐。
+                                if (PlayerService.instance != null) {
+                                    PlayerService.instance.chapterSuspended = false;
+                                }
                                 refreshReciteButton();
                                 Toast.makeText(ReaderActivity.this,
                                         "识读已停止：" + error, Toast.LENGTH_LONG).show();

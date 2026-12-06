@@ -73,6 +73,8 @@ public class MainActivity extends Activity implements PlayerService.Listener {
     private AiChatPanel aiPanel;
     private ImageView fabAi;
     private TextView nowTitle, nowPos, nowDur, btnBarToggle, nowLoop;
+    /** v1.46.1：播放卡上的章监测状态行与手动记遍兜底钮（Bug 乙可观测性） */
+    private TextView txtMonitorState, btnManualFinish;
     /** v1.11.0 播放器栏「悬浮字幕」钮（状态靠样式，见 refreshOverlayBtn） */
     private TextView btnOverlaySub;
     /** UI 简化 v1.46.0：播放器上的倍速数字，点它展开/收起倍速面板（speedRow） */
@@ -178,6 +180,20 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         btnBarToggle = findViewById(R.id.btnBarToggle);
         nowLoop = findViewById(R.id.nowLoop);
         playerSeek = findViewById(R.id.playerSeek);
+        txtMonitorState = findViewById(R.id.txtMonitorState);
+        btnManualFinish = findViewById(R.id.btnManualFinish);
+        btnManualFinish.setOnClickListener(v -> {
+            // v1.46.1：监测没在工作时的兜底——落点由服务判定（章能定位才显示
+            // 此钮），落账走 PassCounter 唯一入口，与阅读页「已读到末尾」同口径
+            PlayerService svc = PlayerService.instance;
+            if (svc == null || svc.current == null) return;
+            String bid = svc.manualFinishBookId();
+            int ch = svc.manualFinishChapter();
+            if (bid == null || ch < 0) return;
+            PassCounter.get(this).recordManualFinish(svc.current, bid, ch);
+            Toast.makeText(this, "已记一遍", Toast.LENGTH_SHORT).show();
+            refreshAll();
+        });
         speedRow = findViewById(R.id.speedRow);
         dayList = findViewById(R.id.dayList);
         listContainer = findViewById(R.id.listContainer);
@@ -3496,6 +3512,13 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         ToggleChip.apply(nowLoop, loopMode.chipLabel(), loopOn);
         nowLoop.setContentDescription(loopMode.toast());
         btnSpeed.setText(SpeedControl.labelOf(store.speed));
+        // v1.46.1：章监测状态行（服务不在时只留一行「未开启」，兜底钮收起）
+        if (txtMonitorState != null) {
+            txtMonitorState.setText(svc == null ? "自动记遍：未开启" : svc.monitorStatusLine());
+            boolean showManual = svc != null && svc.current != null
+                    && svc.manualFinishBookId() != null && svc.manualFinishChapter() >= 0;
+            btnManualFinish.setVisibility(showManual ? View.VISIBLE : View.GONE);
+        }
         if (svc == null || svc.current == null) {
             nowTitle.setText("未在播放");
             nowPos.setText("0:00");
