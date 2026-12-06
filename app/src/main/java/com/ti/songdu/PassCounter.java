@@ -67,7 +67,10 @@ public final class PassCounter {
 
     public boolean commit(PassMonitor.Event e, LocalDate day) {
         if (e == null || e.dedupKey == null || e.dedupKey.length() == 0) return false;
-        if (!seen.add(e.dedupKey)) return false;
+        if (!seen.add(e.dedupKey)) {
+            noteDedupDrop(e);
+            return false;
+        }
         if (e.chapter) {
             if (e.bookId != null && e.chapterIndex >= 0) writeChapter(e.bookId, e.chapterIndex, day);
         } else {
@@ -76,6 +79,32 @@ public final class PassCounter {
         }
         appendEvent(e, day);
         return true;
+    }
+
+    // ---------- v1.46.1 去重丢弃可观测 ----------
+    // 丢弃本身是幂等的正常工作（同一遍重复上报就该丢）；但「不同遍被误当
+    // 同一遍丢掉」正是 Bug 乙 主因的症状——丢弃必须看得见：计数（按日存
+    // 诊断偏好，不是遍数账）＋诊断流水一行。正常运行这个数应≈0（同一遍的
+    // 重复上报在 PassMonitor 内部已拦下，到这里的丢弃几乎都值得看一眼）。
+
+    private static final String DIAG_PREFS = "pass_diag";
+
+    private void noteDedupDrop(PassMonitor.Event e) {
+        String dayKey = "drops_" + LocalDate.now();
+        android.content.SharedPreferences p =
+                app.getSharedPreferences(DIAG_PREFS, Context.MODE_PRIVATE);
+        int n = p.getInt(dayKey, 0) + 1;
+        p.edit().putInt(dayKey, n).apply();
+        PassDiagLog.log(app, "DEDUP_DROP key=" + e.dedupKey
+                + " kind=" + (e.chapter ? "chapter" : "track")
+                + " book=" + e.bookId + " ch=" + e.chapterIndex
+                + " todayDrops=" + n);
+    }
+
+    /** 今日被去重丢弃的自动事件数（诊断口径；播放页状态行在 >0 时明示）。 */
+    public int dedupDropsToday() {
+        return app.getSharedPreferences(DIAG_PREFS, Context.MODE_PRIVATE)
+                .getInt("drops_" + LocalDate.now(), 0);
     }
 
     /**
@@ -279,6 +308,7 @@ public final class PassCounter {
         s.chapter = o.optInt("chapter", -1);
         s.attempt = o.optInt("attempt", 1);
         s.playId = o.optInt("playId", 1);
+        s.passId = o.optString("passId", "");
         s.armed = o.optBoolean("armed", false);
         s.tail = o.optBoolean("tail", false);
         // v1.40.0 末句门现场。旧版快照没有这两项：lsKnown 缺省 false＝按旧口径
@@ -307,6 +337,7 @@ public final class PassCounter {
             o.put("chapter", s.chapter);
             o.put("attempt", s.attempt);
             o.put("playId", s.playId);
+            o.put("passId", s.passId == null ? "" : s.passId);
             o.put("armed", s.armed);
             o.put("tail", s.tail);
             o.put("lsPlayed", s.lsPlayed);
