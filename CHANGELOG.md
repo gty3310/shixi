@@ -5,7 +5,7 @@
 
 ## [1.47.0] - 2026-12-06
 
-发布提交：（定版提交，发布后回填） · 对比：https://github.com/gty3310/shixi/compare/v1.46.2...v1.47.0 · 需求：今日一句（Claude 的 PR #7，用户 2026-12-06 定最快上线）；父级评审定「改后合入」，用户拍板六本全要＋精选展示按用户实际拥有的书过滤，Claude 按评审收口（`70d3cae`）后经 PR #7 合入 main（`d5e8e93`）。本版只做定版与发版、不改功能代码。原排本号的阅读页三件顺延 v1.48.0、导入阅读器改为排在其后另行定号（见 `docs/ai-chat-bubble/ROADMAP-V2.md` 顺延注记四）。提交：（定版提交，发布后回填）
+发布提交：69b76a9 · 对比：https://github.com/gty3310/shixi/compare/v1.46.2...v1.47.0 · 需求：今日一句（Claude 的 PR #7，用户 2026-12-06 定最快上线）；父级评审定「改后合入」，用户拍板六本全要＋精选展示按用户实际拥有的书过滤，Claude 按评审收口（`70d3cae`）后经 PR #7 合入 main（`d5e8e93`）。本版只做定版与发版、不改功能代码。原排本号的阅读页三件顺延 v1.48.0、导入阅读器改为排在其后另行定号（见 `docs/ai-chat-bubble/ROADMAP-V2.md` 顺延注记四）。提交：69b76a9（定版）＋本回填提交
 
 ### 新增
 - 今日一句：首页卡片＋四屏默想，读我的笔记，六本经典 72 句精选。首页书单顶部一张卡片（随书单一起滚动；来自笔记的标「来自我的笔记」，默想过的标「已默想」；冷启动「回到上次位置」的滚动量已补卡片偏移）；点开四屏 `DailyActivity`：①这一句 ②注解（我的笔记、字词、译文、体会）③默想（三个选项，也可自己写）④完成（分享——文字可改、可复制或发送；存入我的笔记；到原文去读），上滑或点 ↓ 翻下一屏、下滑回上一屏
@@ -18,9 +18,10 @@
 ### 验收
 - 合并后的主树上由发版方亲自重跑：`DailyHarness` 26/26（含按已有书过滤用例：书库只有《大学》《论语》时，任何一天都不会挑出其他四本的精选句）；`tools/check_single_writer.sh` 绿灯（没动遍数记账）
 - 回归抽查不倒退：AiPassPlannerHarness 77/77、AiSuggestionHarness 68/68、NetStateHarness 19/19、PassIntegrationHarness 346/346（均与 v1.46.1 基线一致）
-- 发版门（v1.46.2 立，此后每版必过）：①从构建产物 APK 解包内容核对打入的钥匙为新钥匙前缀（只比对前缀、不记录全值）；②用这把 publishable key（绝不用 service_role）向生产端点 `shixi-chat` 发真实冒烟一条记遍数句，断言 HTTP 200 且出 record 提案——结果发布后回填
-- 构建与包身份：（发布后回填）
+- 发版门（v1.46.2 立，此后每版必过）：①从构建产物 APK 解包内容核对打入的钥匙为新钥匙前缀（只比对前缀、不记录全值）——最终包实测：dex 中只检出新钥匙前缀、共 2 处引用，旧钥匙无踪迹；②用这把 publishable key（绝不用 service_role）向生产端点 `shixi-chat` 发真实冒烟一条记遍数句——「论语阳货篇加一遍」HTTP 200 且 ok，回 record 提案（陽貨第十七、chapter、delta +1）
+- 构建与包身份：`bash build-manual.sh` 在定版提交 69b76a9 处全量通过，aapt badging 实测 versionCode 74 / versionName 1.47.0（aapt 与 BuildInfo 两处对齐），`aapt dump permissions` 实测 `ACCESS_NETWORK_STATE` 在位；APK size 43191311、md5 1808dd7f006663c00297b5601de9534b、sha256 401c18c862e68bb338dee3dbb4672bdf3c3edfc0e1e18372de15464060095b88
 - 未验（如实）：本机无 KVM、安卓模拟器起不来，未做模拟器/真机验证——真机待查五项：①有笔记、无笔记两种首页卡片；②四屏上滑翻页与内容滚动的冲突；③「存入我的笔记」后在复习页能看到；④「到原文去读」的定位，尤其论语按篇；⑤冷启动回到上次位置的滚动
+- 发布记录（2026-12-06）：本版已发布（tag v1.47.0＝提交 69b76a9）。GitHub Release 已挂 APK＋update.json，匿名回读 update.json 字段核对无误（1.47.0/74/size/sha256 一致）；Drive「_软件 / 时习 APP / 安装文件」已换为本版（shixi-v1470.apk，file id 13xFUrQpWRQKxi_v3OzA0_WtIjj5e4olF，size/md5Checksum 回读与本地一致），夹内只留本版、旧 v1.46.2 已移入回收站。**Gitee 通道留一处欠账（如实）**：发行仓 Release（id 1415992）已建、update.json（1645 B）已挂、latest 已指向本版，但 APK 附件前两程上传均在约 300 秒处被连接切断（RemoteDisconnected，与 v1.46.1／v1.46.2 同因：晚间本机出口到 Gitee 上行慢、43 MB 需时超过连接存活上限）；幂等重试脚本 `~/workspace/release-train-1470/gitee_retry_loop.sh` 已在后台循环重跑（独立目录与进度文件，不与 v1.46.1／v1.46.2 尚在跑的重试互相干扰），网络窗口一好即自动补齐并回读校验。补齐前 App 内更新走 update.json 的 GitHub 源，不受影响；Gitee 直装链接暂不可用
 
 ## [1.46.2] - 2026-12-06
 
