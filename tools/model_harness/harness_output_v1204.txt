@@ -1,4 +1,4 @@
-git trees 索引：132 条（真实仓快照）
+git trees 索引：338 条（真实仓快照）
   PASS trees 索引非空且含清单
   PASS 清单获取并解析成功
   PASS 基础版计划构建成功、共 4 件

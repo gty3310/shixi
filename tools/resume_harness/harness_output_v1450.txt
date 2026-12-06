@@ -1,0 +1,20 @@
+  PASS checkpoint: first sample saves
+  PASS checkpoint: within interval does not save
+  PASS checkpoint: interval met but no real progress does not save
+  PASS checkpoint: interval + progress saves
+  PASS checkpoint: baseline aligned after save
+  PASS checkpoint: backward seek beyond delta also saves
+  PASS checkpoint: after reset the next sample saves
+  PASS lastpos: roundtrip keeps every field
+  PASS lastpos: null/empty/garbage parses to null
+  PASS lastpos: negative position clamps to 0
+  PASS lastpos: separator inside trackId is stripped on encode
+  PASS loadstart: chapter tap starts at chapter head, saved mid ignored
+  PASS loadstart: plain load starts at 0 despite saved mid position
+  PASS loadstart: auto-advance into next chapter starts at 0
+  PASS loadstart: cold-start restore lands on the global last position
+  PASS loadstart: restore near the end falls back to 0
+  PASS loadstart: explicit seek wins over restore
+  PASS loadstart: explicit seek clamps to duration-500
+  PASS loadstart: unknown duration passes positions through
+19 passed, 0 failed
