@@ -9,7 +9,7 @@
 
 ## [1.48.1] - 2026-12-06
 
-发布提交：（发版回填时补） · 对比：https://github.com/gty3310/shixi/compare/v1.48.0...v1.48.1 · 需求：用户 2026-12-06 晚亲手把 Gitee 发行仓改名 `xiange-releases` → `shixi-releases` 并改公开，本版把 App 内写死的 Gitee 更新源地址同步换到新仓。纯修复版：除更新源地址外无任何功能代码改动，不触遍数记账。
+发布提交：3da91ae（同版重建定版；初版定版 e77fdd2 已被取代，tag v1.48.1 已移至 3da91ae） · 对比：https://github.com/gty3310/shixi/compare/v1.48.0...v1.48.1 · 需求：用户 2026-12-06 晚亲手把 Gitee 发行仓改名 `xiange-releases` → `shixi-releases` 并改公开，本版把 App 内写死的 Gitee 更新源地址同步换到新仓。纯修复版：除更新源地址与安装前红字提示外无任何功能代码改动，不触遍数记账。
 
 ### 修复
 - App 内 Gitee 更新源地址换到改名后的发行仓：`AppUpdater` 的 `GITEE_LATEST_API` 由 `gty3310/xiange-releases` 改为 `gty3310/shixi-releases`；全仓现行引用同步换名（代码、README 的现行机制描述），CHANGELOG 与 README 内的历史条目按史实保留旧名、不改
@@ -18,7 +18,11 @@
 - 发行侧补齐：v1.48.0 在新仓留下的空壳 Release（id 1416132，只有 update.json、无 APK 附件）已补挂 APK 并经 API 回读附件 size 核对，本版起双源附件齐全
 
 ### 验收
-（发版回填时补：构建与回归、发版门、发布记录）
+- 主树回归（同版重建后在 3da91ae 树上重跑，输出存档各 harness 目录 `harness_output_v1481.txt`）：`UsagePingHarness` 25/25、`DailyHarness` 26/26、`NetStateHarness` 19/19、`PassIntegrationHarness` 346/346；`tools/check_single_writer.sh` 绿灯（不触遍数账）
+- 构建与包身份：`bash build-manual.sh`（加固版：钥匙预检＋签名后证书指纹自检均通过）在同版重建提交 3da91ae 处全量通过，aapt badging 实测 versionCode 76 / versionName 1.48.1。**最终包（重建）**：size 43195407、md5 `0a6c26b582c23b0601e8886e69cff4b7`、sha256 `1cc5b023d179065ad3534b1ab5fb7cee02659cb60bff7f2699555f7fdc637aca`。22:32 先行构建（size 43191311、md5 `038d617e17d21db562325cb55920d6a2`、sha256 `da03fa04c92fb2e81f1314765a71b241a20ec9924529edca2cc0145f0e8a4312`）**已被取代**，各通道文件均已换为重建包
+- 发版门（重建包重过）：①解包核对——dex 中 publishable key 只有 shixi 项目新钥匙一把（与构建钥匙文件全值一致）、旧钥匙无踪迹；包内 Gitee 地址为 `shixi-releases`、`xiange-releases` 零残留；红字定稿文案在包内可检出。②用 publishable key 向生产端点 `shixi-chat` 冒烟「论语阳货篇加一遍」HTTP 200 且 ok、回 record 提案（陽貨第十七、chapter、delta +1）
+- 发布记录（2026-12-06）：GitHub Release 已同版替换为重建包资产＋update.json 并改 Release 说明，匿名回读 update.json 与本地逐字一致、APK 匿名回读 Content-Length 43195407；Drive「_软件 / 时习 APP / 安装文件」已换重建包（file id `1tx9pHvUaqZPH9NltC95Y12lcG7aBkBj8`，回读 size/md5Checksum 与本地一致），先行构建文件已移入回收站、夹内只留重建包。**Gitee 欠账（如实）**：新仓 `shixi-releases` 的 v1.48.1 Release 创建与两个 APK 附件（本版＋补齐 v1.48.0 空壳）上传多次被晚间上行约 300 秒连接上限切断，幂等后台重试（`~/workspace/release-train-1481/`，进度 `gitee-progress.jsonl`）持续补传中；新仓匿名 API 已实测可达、latest 仍为 v1.48.0（Release id 1416132，其 update.json 已在仓内），旧仓名 API 路径改名后仍返回 200（Gitee 保留旧路径解析），已装旧版用户的 Gitee 线不断。补齐前果：已装 v1.48.0 的用户经 Gitee 线暂看不到 v1.48.1（App 先取 Gitee 清单），GitHub 与 Drive 两通道的重建包已就位、手动与 GitHub 路径不受影响
+- 未验（如实）：本版为配置纠偏＋提示文案，无 bug 修复对象，未做模拟器／真机验证（本机无 KVM）；红字框在真机上的呈现、国内网络下经 Gitee 线实际检查更新与下载，待真机验收
 
 ## [1.48.0] - 2026-12-06
 
