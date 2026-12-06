@@ -85,7 +85,7 @@ public final class AppUpdater {
     private static final int NOTIF_READY_ID = 4202;
 
     private static final String GITEE_LATEST_API =
-            "https://gitee.com/api/v5/repos/gty3310/xiange-releases/releases/latest";
+            "https://gitee.com/api/v5/repos/gty3310/shixi-releases/releases/latest";
     private static final String GITHUB_LATEST_API =
             "https://api.github.com/repos/gty3310/shixi/releases/latest";
     private static final String MANIFEST_ASSET = "update.json";

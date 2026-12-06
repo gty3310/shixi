@@ -7,6 +7,18 @@
 
 （暂无）
 
+## [1.48.1] - 2026-12-06
+
+发布提交：（发版回填时补） · 对比：https://github.com/gty3310/shixi/compare/v1.48.0...v1.48.1 · 需求：用户 2026-12-06 晚亲手把 Gitee 发行仓改名 `xiange-releases` → `shixi-releases` 并改公开，本版把 App 内写死的 Gitee 更新源地址同步换到新仓。纯修复版：除更新源地址外无任何功能代码改动，不触遍数记账。
+
+### 修复
+- App 内 Gitee 更新源地址换到改名后的发行仓：`AppUpdater` 的 `GITEE_LATEST_API` 由 `gty3310/xiange-releases` 改为 `gty3310/shixi-releases`；全仓现行引用同步换名（代码、README 的现行机制描述），CHANGELOG 与 README 内的历史条目按史实保留旧名、不改
+- 国内自动更新自此打通：此前发行仓为私有，App 匿名取 Gitee 源清单是 404，国内用户实际只能走 GitHub 兜底（时通时断）；改公开＋本版换址后，国内走 Gitee、海外走 GitHub，双源互备
+- 发行侧补齐：v1.48.0 在新仓留下的空壳 Release（id 1416132，只有 update.json、无 APK 附件）已补挂 APK 并经 API 回读附件 size 核对，本版起双源附件齐全
+
+### 验收
+（发版回填时补：构建与回归、发版门、发布记录）
+
 ## [1.48.0] - 2026-12-06
 
 发布提交：ea03001 · 对比：https://github.com/gty3310/shixi/compare/v1.47.0...v1.48.0 · 需求：用户 2026-12-06「别人装了以后，不登录也想知道有多少人在用」，选定匿名心跳方案，功能由 Claude 的 PR #6 实现并合入 main（`950ec0f`）；用户 2026-12-06 晚拍板本功能单独发 v1.48.0，原排本号的阅读页三件顺延 v1.49.0（见 `docs/ai-chat-bubble/ROADMAP-V2.md` 顺延注记五）。本版只做定版与发版，功能代码零改动。设计 `docs/usage-stats/DESIGN.md`。提交：ea03001（定版）＋本回填提交
