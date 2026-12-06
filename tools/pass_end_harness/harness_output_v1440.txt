@@ -1,0 +1,20 @@
+  PASS mid-chapter start, play to the end: one chapter, one track
+  PASS note at the last sentence: not counted while the note plays
+  PASS note at the last sentence: counted after the note finishes
+  PASS first full listen counts
+  PASS drag back into the last sentence and replay it: no second count
+  PASS drag back before the last sentence and hear it whole: a new pass
+  PASS start inside the last sentence: chapter not counted, track counted
+  PASS start exactly at the last sentence start: counted
+  PASS seek to the final sliver: chapter not counted, track counted
+  PASS no last-sentence data: mid start still counts (legacy)
+  PASS no last-sentence data: seek to end, chapter not counted (legacy)
+  PASS killed in tail after the last sentence: snapshot due
+  PASS killed in tail after the last sentence: settling counts once
+  PASS killed in tail without the last sentence: chapter not due
+  PASS killed in tail without the last sentence: chapter skipped, track settles
+  PASS legacy snapshot without ls fields: still settles (upgrade-safe)
+  PASS multi-chapter: mid start counts ch2 and ch3, one track
+  PASS last chapter mid start, samples short of the end: counted at track end
+  PASS mid start, leave before the last sentence: no count
+19 passed, 0 failed

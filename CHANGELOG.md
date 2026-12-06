@@ -3,6 +3,23 @@
 本项目按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 维护，
 版本号遵循语义化版本。每版条目记发布提交短 hash 与对比链接。
 
+## [1.44.0] - 未发布（开发完成待审；未打 tag）
+
+需求与设计：用户 2026-12-05 定版（聊天层改底部悬浮小框＋悬浮钮换「斜笔三星」）、2026-12-06 晨纠正（每条 AI 回复带 ChatGPT 式操作排——播放/复制/点赞/点踩，用户原话本意即「这些都很重要」；纠正到达时面板代码尚未动，无返工）；路线图：`docs/ai-chat-bubble/ROADMAP-V2.md` v1.44.0 条目（本版为插入版，原 v1.44.0 笔记/搜句起整体顺延一位至 v1.45.0–v1.48.0）；任务清单：`docs/ai-chat-bubble/TASKLIST-V1440.md`
+
+### 新增
+- 聊天层改悬浮小框（用户定版形态）：点气泡后不再整页展开——底部浮起圆角长方形框，左右各留 16dp、底部留 16dp，四边露出原页面；框底换 24dp 圆角白底细边（新增 `chat_sheet_bg`）＋12dp elevation 阴影；遮罩层由半透明压暗改为全透明（背景全露出、点击收起逻辑不变，按用户「显得真正悬浮」口径取舍，待真机看）；框高由屏高 2/3 改为 3/5（约六成）。框内学 Facebook Messenger：气泡对话（用户靠右换 18dp 圆角墨底 `chat_bubble_user`、AI 靠左沿用 card_bg）、输入框换宣纸色胶囊底（`chat_input_bg`）、发送钮改 44dp 圆形墨底白箭头（`circle_ink`）。确认卡/清单卡/建议 chips 均为框内自适应容器、宽度随框收窄，行为与 pending 纪律与 v1.42/v1.43 逐字不变
+- 键盘跟随：MainActivity、ChapterListActivity 此前均未声明 windowSoftInputMode，本版补 `adjustResize`——键盘弹起时窗口缩高，底部锚定的悬浮框随之抬升、输入栏保持可见（真机待验）
+- AI 回复操作排（2026-12-06 纠正口径）：每条 AI 回复气泡下加一行四钮（ChatGPT 式排法：30dp 小钮、灰调 tint，闲置 muted 灰、选中 ink 墨色）——播放（喇叭图标，朗读该条全文，再点停、播放中换停止图标，收起聊天层即停）、复制（全文进剪贴板＋Toast「已复制」）、点赞、点踩（互斥单选、可再点取消）。用户自己的气泡不带这行；系统小注与确认/清单卡不带。点赞/点踩随聊天记录只存本机：上下文 JSON 每条加可选 `fb` 字段，恢复回放按条还原；发往云端的请求组装只读 role/text 两元、fb 永不外发（`AiPassPlanner` 注释已标明）；不在上下文里的临时气泡（失败提示等）反馈只记内存——它们本就不回放。本版只记录状态，不做云端回传
+- 发声接口接缝（前瞻）：新增 `ReplySpeaker` 接口＋`SystemTtsSpeaker` 实现（安卓系统 TTS：懒初始化、中文优先缺数据退系统默认、语速不干预＝系统默认、不为此加设置项；初始化失败明示「朗读不可用」）。用户已定方向：后续专门版本换端侧本地 TTS 模型（中英双语、离线），届时只换实现，UI 与状态逻辑不动；路线图横切事项已记此方向
+- 悬浮钮换定稿图标「斜笔三星」：用户 2026-12-05 选定（米白底与软件底色一致、墨笔斜置、笔尖三颗朱砂星）；定稿原图入仓存档 `docs/ai-chat-bubble/brush-star-icon-final.png`，入包图按现行规格（216×216、drawable-nodpi、圆形裁切）生成 `brush_star_icon.png`，首页与篇目页两处 FAB 换指它；旧 `quandian_icon.png` 退出 drawable-nodpi（圈点定稿图仍存 docs 存档，`DESIGN.md` 图标条已加改定注记）。角标核查：设计稿写的「有建议时钮角加朱砂角标」现行代码未实现（布局与代码均无角标视图），与新图标右下星星无冲突点；角标补做另行排版
+
+### 验收
+- 全量回归：AiPassPlannerHarness 77/77；AiSuggestionHarness 68/68；BookCardHarness 60/60；BookCountHarness 11/11；BookDurationHarness 42/42；ChapterStatHarness 38/38；CompletionHarness 13/13；HandleHarness 8/8；ModelPlanHarness 14/14；NoteCueHarness 49/49；NoteCueSliceHarness 108/108；NotesHarness 6/6；PassHarness 33/33；PassEndHarness 19/19；PlanHarness 43/43；ResumeHarness 19/19；SpeedHarness 14/14；SpeedControlHarness 34/34；UpdateHarness 62/62；V1370Harness 24/24；reader_note（node）20/20；函数契约测试 19/19（本版未动函数，顺带跑）；输出存各 harness 目录 `harness_output_v1440.txt`（NoteCueSlice 为 `harness_output_v1440_slice.txt`）；`tools/check_single_writer.sh` 绿灯（本版不触记账写路径，基线未动）。ChapterEditHarness 34/36——与 v1.38.0–v1.43.0 各条所记同一既有日期敏感失败（本周档/上周档），pristine 同值、本版未触其路径。JudgeHarness 需数据文件入参，非零参回归项，未跑（同前版口径）
+- 构建与包身份：`bash build-manual.sh` 全量通过，aapt badging 实测 versionCode 69 / versionName 1.44.0；APK size 43124727、md5 9390d47c93bc2482bbca795e30257e3f、sha256 244b4681f37576397efc85ec06a6df149b2b3e6cc25dc724ac41d394db3eafde
+- 未验（如实）：本机无 KVM、安卓模拟器起不来，未做模拟器/真机验证——悬浮框的边距/圆角/阴影实际观感、键盘跟随抬升、圆形发送钮与操作排的视觉（五枚矢量图标形状、灰调 tint）、系统 TTS 真机发声与停止、点赞点踩重启还原、新图标圆形裁切后的样子，均待真机验
+- 与任务书不一致处：①遮罩由半透明压暗改全透明（任务书只说沿用收起逻辑；按用户「露出背景、显得真正悬浮」的原话取舍，已在上文标明）。②入包图标由 1600×1600 原稿缩为 216×216（与现行 quandian 入包规格一致，FAB 56dp 圆形裁切下无可见损失）。③操作排的选中态用 ink 墨色而非朱砂红——四钮同排时墨色更低调、守「至多一个点缀色」的既定 UI 口径，朱砂仍只在图标与既有强调处
+
 ## [1.43.0] - 未发布（开发完成待审；云端函数未部署、未打 tag）
 
 需求与设计：`docs/ai-chat-bubble/DESIGN.md` §2A（建议消息原设计）＋ `docs/ai-chat-bubble/ROADMAP-V2.md` v1.43.0 条目 ＋ 用户 2026-12-05 裁断（在线用线上 AI 结合阅读记录＋聊天记录判断、离线用本地规律引擎；隐私开关管聊天记录是否外发）；任务清单：`docs/ai-chat-bubble/TASKLIST-V1430.md`

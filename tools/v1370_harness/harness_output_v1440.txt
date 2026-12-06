@@ -1,0 +1,25 @@
+  PASS normalize 正序
+  PASS normalize 逆序交换
+  PASS normalize 同句
+  PASS isRange 多句
+  PASS isRange 单句为假
+  PASS 锚句无色点黄→黄
+  PASS 锚句黄点绿→覆盖为绿
+  PASS 锚句蓝点蓝→整段清
+  PASS 锚句绿点黄→覆盖为黄
+  PASS stepAll +1 逐篇加
+  PASS stepAll 不改入参
+  PASS stepAll -1 下限 0
+  PASS stepAll 全 0 再减仍 0
+  PASS stepAll 空数组
+  PASS stepAll null→空
+  PASS stepAll 20 篇 -1 无负数
+  PASS LastPosition 往返
+  PASS LastPosition 缺省值往返
+  PASS parse null→null
+  PASS parse 空串→null
+  PASS parse 段数不足→null
+  PASS parse 数字坏→null
+  PASS parse 无 trackId→null
+  PASS parse 负 posMs 钳 0
+v1370 harness: 24 passed, 0 failed
