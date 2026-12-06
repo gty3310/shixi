@@ -5,15 +5,20 @@
 
 ## [Unreleased]
 
-需求与设计：用户 2026-12-06「别人装了以后，不登录也想知道有多少人在用」，选定匿名心跳方案；设计 `docs/usage-stats/DESIGN.md`。
+（暂无）
+
+## [1.48.0] - 2026-12-06
+
+发布提交：（定版提交，短 hash 见本条回填）· 对比：https://github.com/gty3310/shixi/compare/v1.47.0...v1.48.0 · 需求：用户 2026-12-06「别人装了以后，不登录也想知道有多少人在用」，选定匿名心跳方案，功能由 Claude 的 PR #6 实现并合入 main（`950ec0f`）；用户 2026-12-06 晚拍板本功能单独发 v1.48.0，原排本号的阅读页三件顺延 v1.49.0（见 `docs/ai-chat-bubble/ROADMAP-V2.md` 顺延注记五）。本版只做定版与发版，功能代码零改动。设计 `docs/usage-stats/DESIGN.md`。
 
 ### 新增
 - 匿名使用人数统计：App 首次打开随机生成安装编号（UUID），每天第一次打开时向云端函数 `shixi-ping` 发一次「编号＋版本号」（`UsagePing` 纯逻辑＋`UsageReporter`，后台线程、失败静默、只有 2xx 才记当日已发）。云端表 `app_pings` 主键（编号, 东八区日子）天然幂等、无计数器字段，日活／近 7 天／近 30 天／累计与版本分布全部由视图现算；不存 IP、表与视图对 App key revoke。设置 → 关于新增开关「匿名统计使用人数」（默认开），帮助页常见问题与 README 写明会发什么
 - 云端已于 2026-12-06 部署并线上实测（建表 SQL＋`shixi-ping`，见设计文档「部署状态」）
 
 ### 验收
-- 新增 `UsagePingHarness` 25/25；`shixi-ping` 契约测试 6/6；`tools/check_single_writer.sh` 绿灯（不触及遍数账）
-- 未验（如实）：本机无 Android SDK 未整包构建，`UsageReporter` 仅对桩类编译检查；App 端真机上报待发版后确认
+- 主树重跑（合并后 main 上亲自重跑，输出存档各 harness 目录 `harness_output_v1480.txt`）：`UsagePingHarness` 25/25；`shixi-ping` 契约测试 6/6；`DailyHarness` 26/26；抽查不倒退——AiPassPlanner 77/77、AiSuggestion 68/68、NetState 19/19、PassIntegration 346/346；`tools/check_single_writer.sh` 绿灯（不触及遍数账）
+- 构建、发版门与发布记录见本条回填
+- 未验（如实）：本版为功能版、无 bug 修复，未做模拟器／真机验证（本机无 KVM）；App 端真机上报待 Ti 装后打开一次 App、我方再查 `app_usage_summary` 的 today 是否 +1，发版后跟进
 
 ## [1.47.0] - 2026-12-06
 
