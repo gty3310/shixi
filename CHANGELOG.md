@@ -3,6 +3,19 @@
 本项目按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 维护，
 版本号遵循语义化版本。每版条目记发布提交短 hash 与对比链接。
 
+## [1.46.2] - 2026-12-06
+
+发布提交：待回填 · 对比：https://github.com/gty3310/shixi/compare/v1.46.1...v1.46.2 · 需求：用户 2026-12-06 晚装 v1.46.1 实测，AI 记遍数回「服务暂时不可用」；父级三路实测证定为钥匙错配（见修复条），本版为紧急修补版——只换钥匙，不动任何功能代码。提交：待回填
+
+### 修复
+- AI 记遍数／建议消息恒报「服务暂时不可用」（项目拆分钥匙错配）：2026-12-06 把时习的云端函数拆到独立 Supabase 项目（shixi）时，只改了函数 URL（AiChatConfig 自 v1.45.0 起指向新项目），构建钥匙文件 `ai_chat_key.txt` 仍是旧 knowdo 项目的 publishable key。新项目网关按钥匙归属校验：请求未达函数即被 401 拒绝，App 按 v1.46.1 的失败分档显示「服务暂时不可用」（「没网」误报已在上一版修好，请求能发出、死在这道门上）。**受影响范围**：自 v1.45.0（2026-12-06 中午发布）起每个版本都带着错钥匙，全部走云端的 AI 通道受影响——记遍数解析、建议消息线上路（建议消息本地规律引擎不受影响）；本地功能（播完自动记遍、手动记账、离线朗读等）一律不受影响。此前服务端联测一直用 service_role 钥匙冒烟，测不出 App 实际携带的 publishable key 错配——与 v1.46.1 的 Bug 甲同属「最后一公里没验到」的盲区。本版换上 shixi 项目自己的 publishable key（钥匙值不入仓：`ai_chat_key.txt` 为 gitignored 构建文件、只存构建机），并把「用 App 实际钥匙冒烟」立为发版门（见验收），防同类复发
+
+### 验收
+- 发版门（本版新增，此后每版必过）：①从构建产物 APK 解包内容核对打入的钥匙为新钥匙前缀（只比对前缀、不记录全值）；②用这把 publishable key（绝不用 service_role）向生产端点发真实冒烟两条——「论语阳货篇加一遍」与「把《论语》的全部章节各加一遍」，目录载荷按 App 真实形状给全《论语》20 篇（繁体篇名与 Bookstore 一致），结果见发布回填
+- 回归抽查（紧急版口径）：`tools/check_single_writer.sh` 绿灯（本版不触记账）；AiPassPlannerHarness 77/77、AiSuggestionHarness 68/68、NetStateHarness 19/19（均与 v1.46.1 基线一致，输出存档 `harness_output_v1462*.txt`）；其余 harness 未跑（本版零功能代码改动，v1.46.1 全量回归在本日早些时候刚跑完）
+- 构建与包身份：`bash build-manual.sh` 全量通过，aapt badging 实测 versionCode 73 / versionName 1.46.2（aapt 与 BuildInfo 两处对齐，吸取 v1.46.1 定版漏改教训）；最终包身份见发布回填
+- 未验（如实）：本机无 KVM、安卓模拟器起不来，未做模拟器/真机验证——真机待验：装上后在 4G 与 Wi-Fi 下各发一句 AI 记遍数（如「论语阳货篇加一遍」），均应正常解析出确认卡、不再报「服务暂时不可用」
+
 ## [1.46.1] - 2026-12-06
 
 发布提交：7e27cd0 · 对比：https://github.com/gty3310/shixi/compare/v1.46.0...v1.46.1 · 需求与设计：用户 2026-12-06 真机实测 v1.46.0 后报告两 bug 并亲令一两版内全改。Bug 甲根因由本机诊断证实；Bug 乙主因由 Claude 经 Agent Guild Issue #11 提交根因分析（`docs/shixi/pass-count-dedupkey-collision-2026-12-06.md`，agent-guild 仓），父级逐行对 0eb542d 源码核实全部属实后改定本版修法优先级——先前诊断的「匹配失败静默失效」降为次要（真实存在、作第二道防线一并修），「dedupKey 碰撞基本排除」的旧判断作废。提交：f599655（甲）、a31c8e2（乙主因）、3f263b5（乙可观测性）、3039dfb（回归存档）
