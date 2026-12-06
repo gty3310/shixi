@@ -82,7 +82,9 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
 
     private WebView web;
     private View topBar, bottomBar;
-    private TextView btnRToggle, btnRSpeed, btnRLoop, btnRScript, btnRPinyin, btnROrient, btnFollow;
+    private TextView btnRToggle, btnRSpeed, btnRLoop, btnFollow;
+    /** UI 简化 v1.42：显示设置入口（字号／简繁／注音／横竖排收成一个菜单） */
+    private TextView btnRAa;
     private SpeedPanelView speedPanel;
     private View speedPanelWrap;
     /** v1.33.0 倍速面板落地口：与主页同口径——定版走服务 setSpeed 或直写
@@ -110,8 +112,7 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
         }
     };
     /** v1.21.0 循环范围钮（整书/单章）：reader_prefs/loopScope，与章卡片、PlayerService 同源 */
-    private TextView btnRLoopScope;
-    private TextView btnRFollow, btnRFont;
+    private TextView btnRFollow;
     /** v1.16.0 识读：开关钮、会话、数据（懒构建）与待启动标记（等权限/模型时置位） */
     private TextView btnRRecite;
     private boolean reciteOn = false;
@@ -148,7 +149,7 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
 
     // 阅读设置（各自独立持久化）
     private SharedPreferences prefs;
-    private boolean useTrad, pinyinOn, vertical, loopOn, gdRedOn;
+    private boolean useTrad, pinyinOn, vertical, gdRedOn;
     private int fontIdx;
     /** v1.9.0 注释开关与选定版本（"zhijie" 张居正（默认） / "jizhu" 朱熹 / "gengfu" 耕夫讲经典（v1.20.5）），独立持久化 */
     private boolean notesOn;
@@ -220,7 +221,6 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
         gdRedOn = prefs.getBoolean("gdRed", true);
         vertical = prefs.getBoolean("vertical", false);
         fontIdx = prefs.getInt("font", 1);
-        loopOn = prefs.getBoolean("loop", true);
         notesOn = prefs.getBoolean("notes", false);
         notesVer = prefs.getString("notesVer", "zhijie");
 
@@ -229,7 +229,6 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
         btnRToggle = findViewById(R.id.btnRToggle);
         btnRSpeed = findViewById(R.id.btnRSpeed);
         btnRLoop = findViewById(R.id.btnRLoop);
-        btnRLoopScope = findViewById(R.id.btnRLoopScope);
         btnRFollow = findViewById(R.id.btnRFollow);
         btnRFollowChars = findViewById(R.id.btnRFollowChars);
         btnRRecite = findViewById(R.id.btnRRecite);
@@ -248,9 +247,7 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
         readerNoteFooter = findViewById(R.id.readerNoteFooter);
         readerNoteScroll = findViewById(R.id.readerNoteScroll);
         readerPageInfo = findViewById(R.id.readerPageInfo);
-        btnRScript = findViewById(R.id.btnRScript);
-        btnRPinyin = findViewById(R.id.btnRPinyin);
-        btnROrient = findViewById(R.id.btnROrient);
+        btnRAa = findViewById(R.id.btnRAa);
         btnFollow = findViewById(R.id.btnFollow);
         TextView title = findViewById(R.id.readerTitle);
         title.setText(track.title);
@@ -293,18 +290,12 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
         ((LinearLayout) speedPanelWrap).addView(speedPanel, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         btnRSpeed.setOnClickListener(v -> toggleSpeedPanel());
+        // UI 简化 v1.42：原「循环 开/关」＋「整书/单章循环」两钮合成三态钮，
+        // 点一下 关→整书→单章；读写经 LoopSettings（与首页、篇目页同一入口）
         btnRLoop.setOnClickListener(v -> {
-            loopOn = !loopOn;
-            prefs.edit().putBoolean("loop", loopOn).apply();
-            applyLoop();
+            LoopMode m = LoopSettings.cycle(this);
             refreshBarLabels();
-        });
-        btnRLoopScope.setOnClickListener(v -> {
-            boolean nowChapter = !"chapter".equals(prefs.getString("loopScope", "book"));
-            prefs.edit().putString("loopScope", nowChapter ? "chapter" : "book").apply();
-            if (PlayerService.instance != null) PlayerService.instance.setLoopScope(nowChapter);
-            refreshBarLabels();
-            Toast.makeText(this, nowChapter ? "单章循环" : "整书循环", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, m.toast(), Toast.LENGTH_SHORT).show();
         });
         btnRFollow.setOnClickListener(v -> {
             // 跟读开关的真源在 PlayerService（follow_prefs 持久化）；
@@ -417,28 +408,7 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
                 ensureNotePackThenEnable();
             }
         });
-        btnRFont = findViewById(R.id.btnRFont);
-        btnRFont.setOnClickListener(v -> showFontPanel());
-        btnRScript.setOnClickListener(v -> {
-            useTrad = !useTrad;
-            prefs.edit().putBoolean("trad", useTrad).apply();
-            web.evaluateJavascript("setTrad(" + useTrad + ")", null);
-            refreshBarLabels();
-        });
-        btnRPinyin.setOnClickListener(v -> {
-            pinyinOn = !pinyinOn;
-            prefs.edit().putBoolean("pinyin", pinyinOn).apply();
-            web.evaluateJavascript("setPinyin(" + pinyinOn + ")", null);
-            refreshBarLabels();
-        });
-        btnROrient.setOnClickListener(v -> {
-            vertical = !vertical;
-            prefs.edit().putBoolean("vertical", vertical).apply();
-            web.evaluateJavascript("setVert(" + vertical + ")", null);
-            refreshBarLabels();
-            refreshNoteBar();
-        });
-        applyLoop();
+        btnRAa.setOnClickListener(this::showDisplayMenu);
         refreshBarLabels();
         boolean fOn = PlayerService.instance != null
                 ? PlayerService.instance.followEnabled
@@ -459,14 +429,9 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
      */
     private void applyButtonVisibility() {
         if (prefs == null) return;
-        btnRScript.setVisibility(prefs.getBoolean("showTradBtn", true)
-                ? View.VISIBLE : View.GONE);
-        btnROrient.setVisibility(prefs.getBoolean("showVertBtn", true)
-                ? View.VISIBLE : View.GONE);
-        btnRPinyin.setVisibility(prefs.getBoolean("showPinyinBtn", true)
-                ? View.VISIBLE : View.GONE);
-        btnRFont.setVisibility(prefs.getBoolean("showFontBtn", true)
-                ? View.VISIBLE : View.GONE);
+        // UI 简化 v1.42：四个显示设置收进「Aa」菜单，菜单里按各自显隐键出项；
+        // 四项全藏时「Aa」本身也藏
+        btnRAa.setVisibility(anyDisplayItemShown() ? View.VISIBLE : View.GONE);
         btnRNotes.setVisibility(prefs.getBoolean("showNotesBtn", true)
                 ? View.VISIBLE : View.GONE);
         boolean showFollow = prefs.getBoolean("showFollowBtn", true);
@@ -505,21 +470,7 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
 
     /** v1.9.0 注释开关钮呈现：与跟读钮同口径（开＝朱砂实心 pill＋白字加粗，关＝无底浅字） */
     private void refreshNotesButton() {
-        if (btnRNotes == null) return;
-        btnRNotes.setText(notesOn ? "注释 开" : "注释 关");
-        float density = getResources().getDisplayMetrics().density;
-        GradientDrawable g = new GradientDrawable();
-        g.setCornerRadius(999 * density);
-        if (notesOn) {
-            g.setColor(0xFF9E3B2B);
-            btnRNotes.setTextColor(0xFFFFFFFF);
-            btnRNotes.setTypeface(null, Typeface.BOLD);
-        } else {
-            g.setColor(0x00000000);
-            btnRNotes.setTextColor(0xFFDDD6CB);
-            btnRNotes.setTypeface(null, Typeface.NORMAL);
-        }
-        btnRNotes.setBackground(g);
+        ToggleChip.apply(btnRNotes, "注", notesOn); // v1.42：不写「开/关」，亮起＝开
     }
 
     /**
@@ -751,21 +702,7 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
 
     /** v1.31.0 念注听法钮呈现：与注释钮同口径（开＝朱砂实心 pill＋白字加粗，关＝无底浅字） */
     private void refreshListenNotesButton(boolean on) {
-        if (btnRListenNotes == null) return;
-        btnRListenNotes.setText(on ? "念注 开" : "念注 关");
-        float density = getResources().getDisplayMetrics().density;
-        GradientDrawable g = new GradientDrawable();
-        g.setCornerRadius(999 * density);
-        if (on) {
-            g.setColor(0xFF9E3B2B);
-            btnRListenNotes.setTextColor(0xFFFFFFFF);
-            btnRListenNotes.setTypeface(null, Typeface.BOLD);
-        } else {
-            g.setColor(0x00000000);
-            btnRListenNotes.setTextColor(0xFFDDD6CB);
-            btnRListenNotes.setTypeface(null, Typeface.NORMAL);
-        }
-        btnRListenNotes.setBackground(g);
+        ToggleChip.apply(btnRListenNotes, "念注", on);
     }
 
     /** 本句要显示的注：优先选定版本，无块覆盖才按固定次序回退其他家；
@@ -869,21 +806,7 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
 
     /** 跟读开关钮呈现：开＝朱砂实心 pill＋白字加粗（与速度/循环的浅金文字明显区分），关＝无底浅金字 */
     private void refreshFollowButton(boolean on) {
-        if (btnRFollow == null) return;
-        btnRFollow.setText(on ? "跟读 开" : "跟读 关");
-        float density = getResources().getDisplayMetrics().density;
-        GradientDrawable g = new GradientDrawable();
-        g.setCornerRadius(999 * density);
-        if (on) {
-            g.setColor(0xFF9E3B2B);
-            btnRFollow.setTextColor(0xFFFFFFFF);
-            btnRFollow.setTypeface(null, Typeface.BOLD);
-        } else {
-            g.setColor(0x00000000);
-            btnRFollow.setTextColor(0xFFF0CDA0);
-            btnRFollow.setTypeface(null, Typeface.NORMAL);
-        }
-        btnRFollow.setBackground(g);
+        ToggleChip.apply(btnRFollow, "跟读", on);
         refreshFollowExtras(on);
     }
 
@@ -1070,12 +993,6 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
             speedPanel.refresh();
             speedPanelWrap.setVisibility(View.VISIBLE);
         }
-    }
-
-    private void applyLoop() {
-        // v1.14.1：走 setLoopEnabled（字段＋reader_prefs/loop 持久化一并写，
-        // 与总设置页「单曲循环」开关同一份口径）
-        if (PlayerService.instance != null) PlayerService.instance.setLoopEnabled(loopOn);
     }
 
     // ---------- 轮询：当前句高亮/跟随 + 播放栏状态 ----------
@@ -1285,17 +1202,59 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
         return SpeedControl.labelOf(speed);
     }
 
+    /** v1.42：四个显示设置里至少一项在设置页里是「显示」 */
+    private boolean anyDisplayItemShown() {
+        return prefs.getBoolean("showFontBtn", true) || prefs.getBoolean("showTradBtn", true)
+                || prefs.getBoolean("showPinyinBtn", true) || prefs.getBoolean("showVertBtn", true);
+    }
+
+    /**
+     * UI 简化 v1.42：「Aa」显示设置菜单——原底栏「Aa 字号／简体·繁體／注音 开关／横排·竖排」
+     * 四颗钮的动作原样搬进来（同一偏好键、同一 JS 调用），只是入口合一；
+     * 每项按设置页显隐键决定出不出现。
+     */
+    private void showDisplayMenu(View anchor) {
+        android.widget.PopupMenu pm = new android.widget.PopupMenu(this, anchor);
+        android.view.Menu m = pm.getMenu();
+        if (prefs.getBoolean("showFontBtn", true)) m.add(0, 1, 0, "字号");
+        if (prefs.getBoolean("showTradBtn", true))
+            m.add(0, 2, 1, "繁體").setCheckable(true).setChecked(useTrad);
+        if (prefs.getBoolean("showPinyinBtn", true))
+            m.add(0, 3, 2, "注音").setCheckable(true).setChecked(pinyinOn);
+        if (prefs.getBoolean("showVertBtn", true))
+            m.add(0, 4, 3, "竖排").setCheckable(true).setChecked(vertical);
+        pm.setOnMenuItemClickListener(item -> {
+            switch (item.getItemId()) {
+                case 1:
+                    showFontPanel();
+                    return true;
+                case 2:
+                    useTrad = !useTrad;
+                    prefs.edit().putBoolean("trad", useTrad).apply();
+                    web.evaluateJavascript("setTrad(" + useTrad + ")", null);
+                    return true;
+                case 3:
+                    pinyinOn = !pinyinOn;
+                    prefs.edit().putBoolean("pinyin", pinyinOn).apply();
+                    web.evaluateJavascript("setPinyin(" + pinyinOn + ")", null);
+                    return true;
+                case 4:
+                    vertical = !vertical;
+                    prefs.edit().putBoolean("vertical", vertical).apply();
+                    web.evaluateJavascript("setVert(" + vertical + ")", null);
+                    refreshNoteBar();
+                    return true;
+                default:
+                    return false;
+            }
+        });
+        pm.show();
+    }
+
     private void refreshBarLabels() {
-        btnRLoop.setText(loopOn ? "循环 开" : "循环 关");
-        if (btnRLoopScope != null) {
-            boolean scopeChapter = PlayerService.instance != null
-                    ? PlayerService.instance.loopScopeChapter
-                    : "chapter".equals(prefs.getString("loopScope", "book"));
-            btnRLoopScope.setText(scopeChapter ? "单章循环" : "整书循环");
-        }
-        btnRScript.setText(useTrad ? "简体" : "繁體"); // 钮上显示「点一下切到」的字形
-        btnRPinyin.setText(pinyinOn ? "注音 开" : "注音 关");
-        btnROrient.setText(vertical ? "横排" : "竖排");
+        LoopMode m = LoopSettings.mode(this);
+        ToggleChip.apply(btnRLoop, m.chipLabel(), m.loopOn());
+        btnRLoop.setContentDescription(m.toast());
         lastSpeedLabel = null; // 强制下一轮轮询刷新速度显示
     }
 
@@ -1467,21 +1426,7 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
 
     /** 识读开关钮呈现：与跟读钮同口径（开＝朱砂实心 pill＋白字加粗） */
     private void refreshReciteButton() {
-        if (btnRRecite == null) return;
-        btnRRecite.setText(reciteOn ? "识读 开" : "识读 关");
-        float density = getResources().getDisplayMetrics().density;
-        GradientDrawable g = new GradientDrawable();
-        g.setCornerRadius(999 * density);
-        if (reciteOn) {
-            g.setColor(0xFF9E3B2B);
-            btnRRecite.setTextColor(0xFFFFFFFF);
-            btnRRecite.setTypeface(null, Typeface.BOLD);
-        } else {
-            g.setColor(0x00000000);
-            btnRRecite.setTextColor(0xFFDDD6CB);
-            btnRRecite.setTypeface(null, Typeface.NORMAL);
-        }
-        btnRRecite.setBackground(g);
+        ToggleChip.apply(btnRRecite, "识读", reciteOn);
     }
 
     // ---------- v1.16.0 点句面板（笔记＋标记） ----------
@@ -1910,7 +1855,10 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
         PlayerService svc0 = PlayerService.instance;
         prevPlayingMine = svc0 != null && svc0.current != null
                 && svc0.current.id.equals(track.id) && svc0.playing;
-        applyLoop();
+        // v1.42：原 applyLoop() 会把本页 onCreate 时读下的旧循环值推回服务，
+        // 首页/设置页在此期间改过的循环会被悄悄覆盖；现循环只经 LoopSettings
+        // 读写，这里只刷新钮态
+        refreshBarLabels();
         applyButtonVisibility(); // 设置页可能刚改过显隐，回来即生效
         refreshBookForVoice();
         handler.post(poll);
