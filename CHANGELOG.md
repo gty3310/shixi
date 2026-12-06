@@ -3,6 +3,26 @@
 本项目按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 维护，
 版本号遵循语义化版本。每版条目记发布提交短 hash 与对比链接。
 
+## [1.46.0] - 未发布（开发完成待审；未打 tag）
+
+需求与设计：Claude 的 UI 简化第一期（Issue #5 提案＋PR #4 实现，分支 `ccr-5ca42ad5-a6pltk`，设计稿 `docs/ui-simplify/DESIGN.md`、说明 `docs/ui-simplify/FOR-MUSE.md`）；用户看过设计稿整体认可后由 Claude 开 PR，Muse 评审定「改后 merge」——合入顺序为先本地四版栈、后 PR，冲突以本地栈为准（悬浮钮斜笔三星＋建议角标不收进菜单、不动位置形态）。路线图：`docs/ai-chat-bubble/ROADMAP-V2.md` v1.46.0 条目（阅读器顺延 v1.47.0、笔记/搜句 v1.48.0、打卡 v1.49.0、设置注册表 v1.50.0、答疑 v1.51.0）
+
+### 改进
+- 首页播放条改纸白三行播放卡（`player_card` 替 `player_bg`，墨黑条退场）：第一行篇名＋时间＋字幕图标，第二行细进度条，第三行倍速数字｜退15·播放·进15｜循环三态钮；标题只写篇名（去掉「正在循环播放·／已暂停·」前缀）；播放卡空白处不再充当播放/暂停（防误触，篇名行点按/上滑进阅读页保留）；七颗倍速钮默认收起、点倍速数字展开
+- 首页顶栏收纳：添加书籍／帮助／设置／复制群消息四颗胶囊 → 「＋」＋「⋯」菜单两颗图标钮（去向不变）；「长按卡片可拖动排序」常驻提示删除、移入帮助页（功能保留）；底部导航纯文字 → 图标＋两字（听读／复习／计划）
+- 阅读页底栏改同款纸白卡：第一排播放控制（退/进 15 改圆箭头内嵌小「15」图标）、第二排注·念注·跟读·识读，统一 `ToggleChip` 呈现口径（亮起＝开，永不写开/关）；「循环开/关」＋「整书/单章」两钮合成为一颗三态钮（关→整书→单章）；字号／简繁／注音／竖排收进右上「Aa」菜单，仍受设置页显隐开关控制（四项全隐藏时 Aa 消失）
+- 帮助页、设置页文案同步新口径
+
+### 修复
+- 循环设置旧值覆盖：阅读页 `onResume` 会把本页旧循环值推回服务、覆盖在别处刚改的值——根因是循环偏好在首页/阅读页/篇目页/设置页有四份读写拷贝。本版新增 `LoopSettings`（循环设置唯一读写入口）＋ `LoopMode`（纯逻辑：三态↔双偏好唯一换算），四处拷贝收为一处，覆盖 bug 随之消除（红线二系统性收口）
+
+### 验收
+- 合并：PR #4 以 merge 提交合入本地栈顶（栈顶结构见发版报告）；冲突仅 circle_ink.xml 一处 add/add（内容等价，留本地份）；activity_main.xml 与 SettingsActivity.java 自动合并后回读核验——fabAiChat（斜笔三星图标）与 fabAiBadge 角标视图俱在、角标逻辑（AiChatPanel）未被触碰、设置页隐私开关行与「本地语音」行与 PR 的 addShowRow/LoopSettings 改动各保各的；PR 内「v1.42」字样一律改标 v1.46.0（注释 20 余处、harness 输出文件改名 harness_output_v1460.txt、FOR-MUSE 说明同步）
+- 新增 `LoopModeHarness` 23/23（tools/loopmode_harness，输出 `harness_output_v1460.txt`）
+- 全量回归（合并树）：AiPassPlannerHarness 77/77；AiSuggestionHarness 68/68；BookCardHarness 60/60；BookCountHarness 11/11；BookDurationHarness 42/42；ChapterStatHarness 38/38；CompletionHarness 13/13；HandleHarness 8/8；ModelPlanHarness 14/14（run.sh 联网取真实仓数据通过）；NoteCueHarness 49/49；NoteCueSliceHarness 108/108；NotesHarness 6/6；PassHarness 33/33；PassEndHarness 19/19；PlanHarness 43/43；ResumeHarness 19/19；SpeedHarness 14/14；SpeedControlHarness 34/34；TtsHarness 65/65；UpdateHarness 62/62；V1370Harness 24/24；reader_note（node）20/20；ChapterEditHarness 34/36（v1.38 起既有日期敏感基线，合并前后同值、未倒退）；JudgeHarness 需数据入参未跑（与基线同）；函数契约测试本版未动函数、沿用同代码 28/28 结论；`tools/check_single_writer.sh` 绿灯（本版不触记账写路径，红线一自查通过）
+- 构建与包身份：`bash build-manual.sh` 全量通过，aapt badging 实测 versionCode 71 / versionName 1.46.0；APK size 43149890、md5 a8c2d3c50cb98370475fa2e0a9a4d305、sha256 7ce240e582e831b65948acb21a00d3b6528ec547bd28186ca065c6fb32e2239f
+- 未验（如实）：本机无 KVM、安卓模拟器起不来，未做模拟器/真机验证——真机待验清单：①360dp 宽播放卡第三排拥挤度；②「⋯」菜单三项去向；③循环三态四处（首页/阅读页/篇目页/设置页）同步；④Aa 菜单显隐随设置页开关；⑤底部导航选中着色；⑥悬浮钮（斜笔三星＋角标）与新播放卡在首页的相对位置、点开悬浮小框后框体不被播放卡遮挡
+
 ## [1.45.0] - 未发布（开发完成待审；未打 tag）
 
 需求与设计：用户 2026-12-06 拍板本地 TTS 选型（Kokoro int8，调研结论：单模型中英混读、约 140MB 上游整包、Apache-2.0）＋同日提出阅读器需求（路线图顺延：阅读器插为 v1.46.0，原 v1.45.0 笔记/搜句起顺延两位至 v1.47.0–v1.50.0）；路线图：`docs/ai-chat-bubble/ROADMAP-V2.md` v1.45.0 条目；任务清单：`docs/ai-chat-bubble/TASKLIST-V1450.md`
