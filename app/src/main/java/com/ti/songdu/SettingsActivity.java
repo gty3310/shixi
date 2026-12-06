@@ -453,6 +453,27 @@ public class SettingsActivity extends Activity {
         sugHint.setTextColor(getColor(R.color.muted));
         sugHint.setPadding(0, dp(2), 0, dp(2));
         root.addView(sugHint);
+        // 本地语音（v1.45.0）：AI 回复的本地朗读——下载/删除/音色都在这一行进；
+        // 普通设置行不出现模型真名（界面口径，与识读组一致）
+        LinearLayout rowTts = rowLine();
+        TextView labTts = rowLabel("本地语音");
+        labTts.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        rowTts.addView(labTts);
+        ttsStateView = new TextView(this);
+        ttsStateView.setTextSize(14);
+        ttsStateView.setTextColor(getColor(R.color.muted));
+        rowTts.addView(ttsStateView);
+        rowTts.setOnClickListener(v -> TtsModelUi.show(this, this::refreshTtsState));
+        root.addView(rowTts);
+        TextView ttsHint = new TextView(this);
+        ttsHint.setText("点开 AI 回复的播放钮时用它朗读：离线、中英混读；"
+                + "没下载时先用系统朗读顶替");
+        ttsHint.setTextSize(13);
+        ttsHint.setTextColor(getColor(R.color.muted));
+        ttsHint.setPadding(0, dp(2), 0, dp(2));
+        root.addView(ttsHint);
+        refreshTtsState();
         LinearLayout rowAiClear = rowLine();
         TextView labAiClear = rowLabel("清空 AI 记录");
         labAiClear.setLayoutParams(new LinearLayout.LayoutParams(
@@ -516,11 +537,15 @@ public class SettingsActivity extends Activity {
         // v1.20.1：识读模型下载中回到设置页，状态行继续转进度
         enginePollHandler.removeCallbacks(enginePoll);
         enginePoll.run();
+        // v1.45.0：本地语音下载中同理
+        enginePollHandler.removeCallbacks(ttsPoll);
+        ttsPoll.run();
     }
 
     @Override
     protected void onPause() {
         enginePollHandler.removeCallbacks(enginePoll);
+        enginePollHandler.removeCallbacks(ttsPoll);
         super.onPause();
     }
 
@@ -529,7 +554,36 @@ public class SettingsActivity extends Activity {
      *  v1.20.4：刷新时一并按当前偏好回刷引擎分段控件（对话框里选了「只用
      *  基础版」出口切回基础版时，控件须与持久化偏好一致） */
     private TextView engineStateView;
+    private TextView ttsStateView;
     private TextView[] engineChips;
+    private final Runnable ttsPoll = new Runnable() {
+        @Override
+        public void run() {
+            refreshTtsState();
+            if (TtsModelStore.isDownloading()) {
+                enginePollHandler.postDelayed(this, 700);
+            }
+        }
+    };
+
+    /** 本地语音状态行（v1.45.0）：未下载／下载中／已下载＋当前音色 */
+    private void refreshTtsState() {
+        TextView tv = ttsStateView;
+        if (tv == null) return;
+        if (TtsModelStore.isDownloading()) {
+            TtsModelStore.DlState s = TtsModelStore.active;
+            int pct = s != null && s.total > 0 ? (int) (s.done * 100 / s.total) : 0;
+            tv.setText("下载中 · " + pct + "% ›");
+            return;
+        }
+        if (TtsModelStore.isReady(this)) {
+            tv.setText("已下载 · " + KokoroVoices.displayLabel(TtsModelStore.voiceSid(this)) + " ›");
+        } else if (TtsModelStore.presentBytes(this) > 0) {
+            tv.setText("未下完 · 继续下载 ›");
+        } else {
+            tv.setText("未下载（约 " + TtsModelUi.fmtBytes(TtsModelStore.TOTAL_BYTES) + "）· 去下载 ›");
+        }
+    }
     private final android.os.Handler enginePollHandler = new android.os.Handler();
     private final Runnable enginePoll = new Runnable() {
         @Override
