@@ -102,12 +102,13 @@ export function buildSystemPrompt(ctx: ChatContext): string {
   lines.push("判断规则：");
   lines.push("1. 能确定地翻成记账操作（哪本书、哪篇或整本、多少遍、哪天都定得下来）→ record，ops 给全；一句多事拆成多条 ops。");
   lines.push("2. 缺关键信息、且用一句话问清最快（没说遍数、日期含糊或超出三天、整本说要改成 N 遍）→ clarify，reply 里具体问到缺哪一项。");
-  lines.push("3. 缺的是哪本书或哪一篇、篇名对不上目录、或用户明说要看清单 → show_list：缺书给 listKind=book；已知是哪本书、缺篇给 listKind=chapter 并填那本书的 bookRef。");
+  lines.push("3. 缺的是哪本书或哪一篇，分两种：原话完全没提书、也没提篇（如只说「读了三遍」），或提了第几篇/节却没说哪本书 → clarify 问是哪本书哪一篇；原话用了指代（「那本书」「这本书」）却没说清是哪本、篇名对不上目录、或用户明说要看清单 → show_list：缺书给 listKind=book；已知是哪本书、缺篇给 listKind=chapter 并填那本书的 bookRef。");
   lines.push("4. 与记账无关（闲聊、问天气、让写文章）→ none，reply 里一句话说明这里是记遍数的地方，并给一个说法示例。");
-  lines.push("5. 数字：中文数字（一、两、十一、二十一）转整数；没说遍数默认 1；模糊量词（几遍、好几遍）不许猜，走 clarify。遍数只能是整数，半遍记不了，走 clarify。");
+  lines.push("5. 数字：中文数字（一、两、十一、二十一）转整数；遍数必须出自原话——原话没说遍数绝不许猜、绝不许默认 1，走 clarify 问遍数；模糊量词（几遍、好几遍）同样不许猜，走 clarify。遍数只能是整数，半遍记不了，走 clarify。");
   lines.push("6. 动作：读了/加/再记＝delta 正数；减/多记了/记多了＝delta 负数；改成/其实是/应该是 N 遍＝set（只许单篇，整本说 set 走 clarify）。");
   lines.push("7. 篇名简繁互认（陽貨＝阳货）；「第 N 篇/节」按下面目录的顺序从 1 数起；「最后一篇」是该书末篇；大学/中庸口头说的「节/章」与「篇」同义。");
   lines.push("8. 任一部分拿不准，整单走 clarify 或 show_list，不出半张卡。reply 只写一句话，不复述 ops 字段。");
+  lines.push("9. 原话点到的篇名必须对到目录里同名那一篇的序号，不许记到前后相邻篇；原话点名了某一篇，就不许整本记账。");
   const sticky = ctx.books.find((b) => b.bookRef === ctx.stickyBookRef);
   if (sticky) {
     lines.push(`用户没说哪本书时，先考虑书${sticky.bookRef}《${sticky.title}》（他刚才在看的那本），再结合对话上下文；还定不下走 show_list 或 clarify。`);
@@ -139,6 +140,9 @@ export interface ValidateResult {
   proposal?: Obj | null;
   action?: string;
   reply?: string;
+  /** 确定性语义校验（篇名锁定/遍数出处）判失败时的兜底出口：重试仍犯时
+   * 由 index.ts 把整单改成这个 clarify 返回（fail-closed，绝不落错账）。 */
+  fallback?: { action: "clarify"; reply: string };
 }
 
 function checkOp(errs: string[], path: string, o: unknown, ctx: ChatContext): Obj | null {
@@ -199,8 +203,114 @@ function checkOp(errs: string[], path: string, o: unknown, ctx: ChatContext): Ob
   return { bookRef: book.bookRef, scope, chapterRef, date: o.date, mode, value };
 }
 
-/** 校验模型回填的 tool arguments（结构＋业务规则），通过则产出序号形态提案。 */
-export function validateArgs(raw: unknown, ctx: ChatContext): ValidateResult {
+// ---------------- 确定性语义校验（线上联测修复批） ----------------
+//
+// 联测暴露两类主线/兜底线共有的语义错误，根源不在结构而在模型对目录与
+// 原话的对齐不可靠：(A) 原话明明点名陽貨，ops 却落到相邻篇（微子、子
+// 路）；(B) 原话没说遍数，模型自行猜 count=1。这两类不靠 prompt 碰运
+// 气，靠下面两个确定性校验器兜底（主防线），prompt 口径只是第二道：
+// A 篇名锁定：原话里恰好点到目录中某一篇，就锁定那一篇；ops 与之不符
+//   判失败回喂，重试仍犯 → fallback 改出 clarify。
+// B 遍数出处：record 的每个 value 必须能在原话里找到对应的数字说法
+//   （阿拉伯数字或中文数字，含「一百」这类合成数）；原话没有任何遍数
+//   表达而 op 带了 count 同样判失败；重试仍犯 → fallback 改出 clarify。
+// 两个校验器只在调用方传入 userText（用户最后一句原话）时启用。
+
+const TRAD_TO_SIMP: Record<string, string> = {
+  學: "学", 為: "为", 長: "长", 鄉: "乡", 黨: "党", 顏: "颜", 淵: "渊",
+  憲: "宪", 衛: "卫", 靈: "灵", 陽: "阳", 貨: "货", 張: "张", 堯: "尧",
+  節: "节", 論: "论", 語: "语", 進: "进", 貢: "贡", 問: "问", 傳: "传",
+  書: "书", 門: "门", 則: "则", 樂: "乐", 禮: "礼", 義: "义",
+};
+function simpVariant(s: string): string {
+  return [...s].map((ch) => TRAD_TO_SIMP[ch] ?? ch).join("");
+}
+
+/** 篇名尾巴的序数（「陽貨第十七」「學而第一」），剥掉后是可直接点名的核心名。 */
+const ORDINAL_TAIL = /第[〇零一二三四五六七八九十百千\d]+[篇節节章回]?$/;
+
+export interface ChapterLock {
+  bookRef: number;
+  bookTitle: string;
+  chapterRef: number;
+  chapterTitle: string;
+}
+
+/** 篇名锁定：原话恰好点到目录中某一篇（全名或核心名，简繁互认）时返回
+ * 那一篇；没点到、或同时点到多篇（无从锁定）时返回 null。 */
+export function matchChapterLock(text: string, ctx: ChatContext): ChapterLock | null {
+  if (!text) return null;
+  const hits = new Map<number, ChapterLock>();
+  for (const b of ctx.books) {
+    for (const c of b.chapters) {
+      const core = c.title.replace(ORDINAL_TAIL, "");
+      const keys = new Set<string>([c.title, simpVariant(c.title)]);
+      if (core && core !== c.title) {
+        keys.add(core);
+        keys.add(simpVariant(core));
+      }
+      for (const k of keys) {
+        if (k.length >= 2 && text.includes(k)) {
+          hits.set(c.chapterRef, {
+            bookRef: b.bookRef,
+            bookTitle: b.title,
+            chapterRef: c.chapterRef,
+            chapterTitle: c.title,
+          });
+          break;
+        }
+      }
+    }
+  }
+  if (hits.size !== 1) return null;
+  return [...hits.values()][0];
+}
+
+const CN_DIGIT: Record<string, number> = {
+  零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 兩: 2, 三: 3, 四: 4, 五: 5,
+  六: 6, 七: 7, 八: 8, 九: 9,
+};
+const CN_UNIT: Record<string, number> = {
+  十: 10, 拾: 10, 百: 100, 佰: 100, 千: 1000, 仟: 1000,
+};
+
+/** 解析一串连续中文数字（如「二十一」「一百」「十」），解不出返回 null。 */
+export function parseChineseNumber(run: string): number | null {
+  let result = 0;
+  let current = -1; // 最近读到的个位数；-1 = 还没有（「十」开头按 1 算）
+  let seen = false;
+  for (const ch of run) {
+    if (ch in CN_DIGIT) {
+      current = CN_DIGIT[ch];
+      seen = true;
+      continue;
+    }
+    const unit = CN_UNIT[ch];
+    if (unit === undefined) return null;
+    seen = true;
+    result += (current < 0 ? 1 : current) * unit;
+    current = -1;
+  }
+  if (!seen) return null;
+  if (current >= 0) result += current;
+  return result;
+}
+
+/** 原话里出现过的全部数字（阿拉伯数字＋中文数字），供遍数出处校验。 */
+export function extractNumbers(text: string): Set<number> {
+  const out = new Set<number>();
+  if (!text) return out;
+  for (const m of text.matchAll(/\d+/g)) out.add(parseInt(m[0], 10));
+  for (const m of text.matchAll(/[零〇一二两兩三四五六七八九十拾百佰千仟]+/g)) {
+    const v = parseChineseNumber(m[0]);
+    if (v !== null) out.add(v);
+  }
+  return out;
+}
+
+/** 校验模型回填的 tool arguments（结构＋业务规则），通过则产出序号形态提案。
+ * userText 传入时（线上路径必传）额外跑篇名锁定与遍数出处两道确定性校验。 */
+export function validateArgs(raw: unknown, ctx: ChatContext, userText?: string): ValidateResult {
   if (!isObj(raw)) return { ok: false, errors: ["参数必须是 JSON 对象"] };
   const a = raw;
   const action = a.action;
@@ -242,6 +352,52 @@ export function validateArgs(raw: unknown, ctx: ChatContext): ValidateResult {
     if (v) ops.push(v);
   });
   if (errs.length) return { ok: false, errors: errs };
+  // 结构过关后跑确定性语义校验（篇名锁定＋遍数出处），只认用户原话。
+  let fallback: ValidateResult["fallback"];
+  if (userText) {
+    const lock = matchChapterLock(userText, ctx);
+    if (lock) {
+      let hit = false;
+      let lockFailed = false;
+      ops.forEach((o, i) => {
+        if (o.bookRef !== lock.bookRef) return;
+        if (o.scope === "book") {
+          errs.push(`ops[${i}] 原话点名了《${lock.bookTitle}》${lock.chapterTitle}（序号 ${lock.chapterRef}），不许整本记账，应 scope=chapter 且 chapterRef=${lock.chapterRef}`);
+          lockFailed = true;
+        } else if (o.chapterRef === lock.chapterRef) {
+          hit = true;
+        } else {
+          errs.push(`ops[${i}].chapterRef 应为 ${lock.chapterRef}：原话点名的是《${lock.bookTitle}》${lock.chapterTitle}，不许记到其他篇`);
+          lockFailed = true;
+        }
+      });
+      if (!hit && !lockFailed) {
+        errs.push(`原话点名了《${lock.bookTitle}》${lock.chapterTitle}（序号 ${lock.chapterRef}），ops 里必须有一条 chapterRef=${lock.chapterRef} 的记录`);
+        lockFailed = true;
+      }
+      if (lockFailed) {
+        fallback = {
+          action: "clarify",
+          reply: `你说的是《${lock.bookTitle}》${lock.chapterTitle}吗？我这边没对准，请确认一下是哪一篇、读了几遍`,
+        };
+      }
+    }
+    const nums = extractNumbers(userText);
+    let countFailed = false;
+    ops.forEach((o, i) => {
+      const value = o.value as number;
+      const need = o.mode === "set" ? value : Math.abs(value);
+      if (nums.has(need)) return;
+      countFailed = true;
+      errs.push(nums.size === 0
+        ? `ops[${i}].value=${value} 没有出处：原话里没有任何遍数说法，没说遍数绝不许猜，应改走 clarify 问遍数`
+        : `ops[${i}].value=${value} 在原话里找不到对应的数字说法（原话出现的数字：${[...nums].sort((x, y) => x - y).join("、")}），遍数必须出自原话`);
+    });
+    if (countFailed && !fallback) {
+      fallback = { action: "clarify", reply: "遍数我没听清，请问一共是几遍？" };
+    }
+  }
+  if (errs.length) return { ok: false, errors: errs, ...(fallback ? { fallback } : {}) };
   return { ok: true, errors: [], action: "record", reply, proposal: { ops } };
 }
 

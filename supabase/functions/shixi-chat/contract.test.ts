@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import {
   buildSuggestPrompt,
   buildSystemPrompt,
+  extractNumbers,
+  matchChapterLock,
   PARAMETERS_SCHEMA,
   parseArgs,
   SUGGEST_PARAMETERS_SCHEMA,
@@ -139,6 +141,120 @@ test("buildSystemPrompt：目录带序号、sticky 提示随设置出现", () =>
   assert.doesNotMatch(p, /刚才在看的那本/);
   const p2 = buildSystemPrompt({ ...ctx, stickyBookRef: 3 });
   assert.match(p2, /先考虑书3《论语》/);
+});
+
+// ---------------- 确定性语义校验：篇名锁定（A）＋遍数出处（B） ----------------
+
+test("篇名锁定：原话点名陽貨，ops 落到微子（54）判失败并给 clarify fallback", () => {
+  const v = validateArgs(
+    { ...blank, action: "record", ops: [op({ chapterRef: 54, value: -1 })] },
+    ctx, "陽貨多记了一遍，删掉",
+  );
+  assert.equal(v.ok, false);
+  assert.match(v.errors.join(), /陽貨/);
+  assert.equal(v.fallback?.action, "clarify");
+});
+
+test("篇名锁定：陽貨落 53 通过；简体「阳货」同样锁定", () => {
+  const ok = validateArgs(
+    { ...blank, action: "record", ops: [op({ chapterRef: 53, value: -1 })] },
+    ctx, "陽貨多记了一遍，删掉",
+  );
+  assert.equal(ok.ok, true);
+  const simpBad = validateArgs(
+    { ...blank, action: "record", ops: [op({ chapterRef: 54, value: 2 })] },
+    ctx, "阳货读了两遍",
+  );
+  assert.equal(simpBad.ok, false);
+  const simpOk = validateArgs(
+    { ...blank, action: "record", ops: [op({ chapterRef: 53, value: 2 })] },
+    ctx, "阳货读了两遍",
+  );
+  assert.equal(simpOk.ok, true);
+});
+
+test("篇名锁定：点名了篇却整本记账判失败；点名两篇不锁定", () => {
+  const bookScope = validateArgs(
+    { ...blank, action: "record", ops: [op({ scope: "book", chapterRef: null, value: 2 })] },
+    ctx, "陽貨读了两遍",
+  );
+  assert.equal(bookScope.ok, false);
+  const two = validateArgs(
+    { ...blank, action: "record", ops: [op({ chapterRef: 54, value: 1 })] },
+    ctx, "陽貨和微子都读了一遍",
+  );
+  assert.equal(two.ok, true); // 同时点到两篇 → 不锁定，模型选哪篇都不拦
+});
+
+test("matchChapterLock：目录篇名带序数尾（陽貨第十七）按核心名锁定", () => {
+  const ctx2 = {
+    ...ctx,
+    books: [book(3, "论语", 37, ["學而第一", "陽貨第十七", "微子第十八"])],
+  };
+  assert.equal(matchChapterLock("陽貨读了两遍", ctx2)?.chapterRef, 38);
+  assert.equal(matchChapterLock("阳货读了两遍", ctx2)?.chapterRef, 38);
+  assert.equal(matchChapterLock("今天读了书", ctx2), null);
+  assert.equal(matchChapterLock("陽貨和微子都读了一遍", ctx2), null);
+});
+
+test("遍数出处：原话没说遍数，record 带 count 判失败并给 clarify fallback", () => {
+  const v = validateArgs(
+    { ...blank, action: "record", ops: [op({ bookRef: 1, scope: "book", chapterRef: null, value: 1 })] },
+    ctx, "大学读了",
+  );
+  assert.equal(v.ok, false);
+  assert.match(v.errors.join(), /没说遍数绝不许猜/);
+  assert.equal(v.fallback?.action, "clarify");
+});
+
+test("遍数出处：数字对不上判失败、对得上通过（阿拉伯＋中文合成数）", () => {
+  const bad = validateArgs(
+    { ...blank, action: "record", ops: [op({ bookRef: 1, scope: "book", chapterRef: null, value: 3 })] },
+    ctx, "大学读了两遍",
+  );
+  assert.equal(bad.ok, false);
+  const good = validateArgs(
+    { ...blank, action: "record", ops: [op({ bookRef: 1, scope: "book", chapterRef: null, value: 2 })] },
+    ctx, "大学读了两遍",
+  );
+  assert.equal(good.ok, true);
+  const hundred = validateArgs(
+    { ...blank, action: "record", ops: [op({ bookRef: 1, scope: "book", chapterRef: null, value: 100 })] },
+    ctx, "大学读了一百遍",
+  );
+  assert.equal(hundred.ok, true);
+});
+
+test("遍数出处＋篇名锁定：一句两日两条 ops 全对才通过", () => {
+  const v = validateArgs(
+    {
+      ...blank, action: "record",
+      ops: [op({ date: "2026-12-04", value: 2 }), op({ date: "2026-12-05", value: 1 })],
+    },
+    ctx, "陽貨昨天读了两遍，今天再加一遍",
+  );
+  assert.equal(v.ok, true);
+  const wrongChapter = validateArgs(
+    {
+      ...blank, action: "record",
+      ops: [op({ chapterRef: 49, date: "2026-12-04", value: 2 }), op({ chapterRef: 49, date: "2026-12-05", value: 1 })],
+    },
+    ctx, "陽貨昨天读了两遍，今天再加一遍",
+  );
+  assert.equal(wrongChapter.ok, false);
+});
+
+test("extractNumbers：阿拉伯、中文个位与合成数、两=2", () => {
+  assert.deepEqual([...extractNumbers("读了 3 遍")], [3]);
+  assert.deepEqual([...extractNumbers("读了二十一遍")], [21]);
+  assert.deepEqual([...extractNumbers("读了一百遍")], [100]);
+  assert.deepEqual([...extractNumbers("加两遍")], [2]);
+  assert.deepEqual([...extractNumbers("大学读了")], []);
+});
+
+test("语义校验只在传 userText 时启用（旧调用兼容）", () => {
+  const v = validateArgs({ ...blank, action: "record", ops: [op({ value: 2 })] }, ctx);
+  assert.equal(v.ok, true);
 });
 
 // ---------------- v1.43.0 建议通道 ----------------

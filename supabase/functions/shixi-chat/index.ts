@@ -288,7 +288,8 @@ function cleanSuggestInput(b: Record<string, unknown>): SuggestInput | null {
     }
     if (items.length) reading.push({ date: o.date as string, items });
   }
-  if (reading.length === 0) return null;
+  // reading 是合法数组但没有有效记录：不算坏请求——handleSuggest 直接回
+  // 空建议（没有规律可循就不许硬凑，与 validateSuggestions 允许空数组同口径）。
   let userTexts: string[] | null = null;
   if (Array.isArray(b.userTexts)) {
     const texts: string[] = [];
@@ -305,6 +306,10 @@ function cleanSuggestInput(b: Record<string, unknown>): SuggestInput | null {
 async function handleSuggest(body: Record<string, unknown>, ip: string): Promise<Response> {
   const input = cleanSuggestInput(body);
   if (!input) return json({ ok: false, kind: "suggest", reason: "bad_request" }, 400);
+  if (input.reading.length === 0) {
+    console.log(JSON.stringify({ stage: "suggest_empty", ip }));
+    return json({ ok: true, kind: "suggest", model: MODELS[0], suggestions: [], attempts: 0 });
+  }
   const itemCount = input.reading.reduce((n, d) => n + d.items.length, 0);
   // 只打计数日志，绝不记录摘要与原话
   console.log(JSON.stringify({
@@ -425,7 +430,7 @@ Deno.serve(async (req: Request) => {
         console.log(JSON.stringify({ stage: "no_tool", model }));
         break; // tool_choice 强制下仍不调 → 这条线不可靠，换线
       }
-      const v = validateArgs(res.args, ctx);
+      const v = validateArgs(res.args, ctx, String(history[history.length - 1].content ?? ""));
       if (v.ok) {
         console.log(JSON.stringify({ stage: "ok", model, action: v.action, attempts }));
         return json({
@@ -440,6 +445,19 @@ Deno.serve(async (req: Request) => {
       lastReason = "validation_failed";
       lastErrors = v.errors;
       console.log(JSON.stringify({ stage: "invalid", model, round, errors: v.errors }));
+      // 确定性语义校验（篇名锁定/遍数出处）回喂重试后仍犯：不再硬凑，
+      // 按校验器给的 fallback 改出 clarify（fail-closed，绝不落错账）。
+      if (round === 1 && v.fallback) {
+        console.log(JSON.stringify({ stage: "fallback_clarify", model, attempts }));
+        return json({
+          ok: true,
+          model,
+          action: v.fallback.action,
+          reply: v.fallback.reply,
+          proposal: null,
+          attempts,
+        });
+      }
       if (round === 0) {
         messages = [
           ...base,
