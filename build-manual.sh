@@ -14,6 +14,21 @@ BT=$SDK/build-tools/34.0.0
 AJAR=$SDK/platforms/android-34/android.jar
 SRC=app/src/main
 B=build/manual
+
+# 签名钥匙预检（fail-fast）：开工先查钥匙在不在、指纹记录在不在，缺一立即退出。
+# 绝不自动生成新钥匙——换钥匙等于所有已装用户无法更新、只能卸载重装（见 WORKFLOW.md「签名钥匙」）。
+KS=$HOME/workspace/tools/debug.keystore
+if [ ! -f "$KS" ]; then
+  echo "❌ 签名钥匙不存在：$KS" >&2
+  echo "   请向所有者索取钥匙文件（母本在 Drive 项目备份文件夹，取法同 store_token.txt），放回上述路径再构建。" >&2
+  exit 1
+fi
+EXPECTED_FP=$(grep 'SHA-256 指纹' WORKFLOW.md | grep -oE '([0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2}' | head -1 | tr -d ':' | tr 'A-F' 'a-f')
+if [ -z "$EXPECTED_FP" ]; then
+  echo "❌ WORKFLOW.md 里没找到签名证书 SHA-256 指纹记录，无法核对钥匙；先补记录再构建。" >&2
+  exit 1
+fi
+
 rm -rf $B
 mkdir -p $B/gen $B/classes $B/dex
 
@@ -98,16 +113,20 @@ else
 fi
 $BT/zipalign -f -p 4 $B/unsigned.apk $B/aligned.apk
 
-echo "[6/6] sign (debug key)"
-KS=$HOME/workspace/tools/debug.keystore
-if [ ! -f "$KS" ]; then
-  keytool -genkeypair -keystore "$KS" -storepass android -keypass android \
-    -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10950 \
-    -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
-fi
+echo "[6/6] sign (fixed key, prechecked)"
 $BT/apksigner sign --ks "$KS" --ks-key-alias androiddebugkey \
   --ks-pass pass:android --key-pass pass:android \
   --out $B/songdu-player.apk $B/aligned.apk
+
+echo "[6.5/6] verify signer fingerprint"
+ACTUAL_FP=$($BT/apksigner verify --print-certs $B/songdu-player.apk | grep 'SHA-256 digest' | head -1 | grep -oE '[0-9a-fA-F]{64}' | tr 'A-F' 'a-f')
+if [ "$ACTUAL_FP" != "$EXPECTED_FP" ]; then
+  echo "❌ 产物证书指纹与 WORKFLOW.md 记录不符，拒绝出包（包已签出但不交付）。" >&2
+  echo "   记录：$EXPECTED_FP" >&2
+  echo "   实际：$ACTUAL_FP" >&2
+  exit 1
+fi
+echo "    证书指纹与 WORKFLOW.md 记录一致"
 
 cp $B/songdu-player.apk $HOME/workspace/your_files/songdu-player.apk
 echo "DONE: $B/songdu-player.apk"
