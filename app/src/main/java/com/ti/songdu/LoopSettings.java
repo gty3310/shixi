@@ -4,7 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 /**
- * 循环设置的唯一读写入口（UI 简化 v1.42 起）。
+ * 循环设置的唯一读写入口（UI 简化 v1.46.0 起）。
  *
  * 此前首页播放条、阅读页、篇目页、总设置页各自读写 reader_prefs/loop 与
  * reader_prefs/loopScope（服务在场走 PlayerService.setLoopEnabled/setLoopScope，

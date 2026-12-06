@@ -1,7 +1,7 @@
 import com.ti.songdu.LoopMode;
 
 /**
- * UI 简化 v1.42 循环三态钮判定桌面 harness：直接驱动 App 的 LoopMode 本体。
+ * UI 简化 v1.46.0 循环三态钮判定桌面 harness：直接驱动 App 的 LoopMode 本体。
  * 断言口径：两份底层偏好（loop、loopScope）↔ 三态一一对应；点一下 关→整书→单章→关；
  * 关态不改范围偏好；钮上字样不含「开/关」。
  * 运行：javac -d <out> -sourcepath app/src/main/java tools/loopmode_harness/LoopModeHarness.java

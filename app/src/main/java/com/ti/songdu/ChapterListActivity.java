@@ -75,7 +75,7 @@ public class ChapterListActivity extends Activity {
         hint.setText("播到章尾自动记一遍 · 今日遍数可用 − / + 手动改");
         loopScopeBtn.setOnClickListener(v -> {
             boolean nowChapter = !isScopeChapter();
-            LoopSettings.setScopeChapter(this, nowChapter); // v1.42 循环读写唯一入口
+            LoopSettings.setScopeChapter(this, nowChapter); // v1.46.0 循环读写唯一入口
             refreshScopeBtn();
             Toast.makeText(this, nowChapter ? "单章循环" : "整书循环", Toast.LENGTH_SHORT).show();
         });

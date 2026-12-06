@@ -83,7 +83,7 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
     private WebView web;
     private View topBar, bottomBar;
     private TextView btnRToggle, btnRSpeed, btnRLoop, btnFollow;
-    /** UI 简化 v1.42：显示设置入口（字号／简繁／注音／横竖排收成一个菜单） */
+    /** UI 简化 v1.46.0：显示设置入口（字号／简繁／注音／横竖排收成一个菜单） */
     private TextView btnRAa;
     private SpeedPanelView speedPanel;
     private View speedPanelWrap;
@@ -290,7 +290,7 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
         ((LinearLayout) speedPanelWrap).addView(speedPanel, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         btnRSpeed.setOnClickListener(v -> toggleSpeedPanel());
-        // UI 简化 v1.42：原「循环 开/关」＋「整书/单章循环」两钮合成三态钮，
+        // UI 简化 v1.46.0：原「循环 开/关」＋「整书/单章循环」两钮合成三态钮，
         // 点一下 关→整书→单章；读写经 LoopSettings（与首页、篇目页同一入口）
         btnRLoop.setOnClickListener(v -> {
             LoopMode m = LoopSettings.cycle(this);
@@ -429,7 +429,7 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
      */
     private void applyButtonVisibility() {
         if (prefs == null) return;
-        // UI 简化 v1.42：四个显示设置收进「Aa」菜单，菜单里按各自显隐键出项；
+        // UI 简化 v1.46.0：四个显示设置收进「Aa」菜单，菜单里按各自显隐键出项；
         // 四项全藏时「Aa」本身也藏
         btnRAa.setVisibility(anyDisplayItemShown() ? View.VISIBLE : View.GONE);
         btnRNotes.setVisibility(prefs.getBoolean("showNotesBtn", true)
@@ -470,7 +470,7 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
 
     /** v1.9.0 注释开关钮呈现：与跟读钮同口径（开＝朱砂实心 pill＋白字加粗，关＝无底浅字） */
     private void refreshNotesButton() {
-        ToggleChip.apply(btnRNotes, "注", notesOn); // v1.42：不写「开/关」，亮起＝开
+        ToggleChip.apply(btnRNotes, "注", notesOn); // v1.46.0：不写「开/关」，亮起＝开
     }
 
     /**
@@ -1202,14 +1202,14 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
         return SpeedControl.labelOf(speed);
     }
 
-    /** v1.42：四个显示设置里至少一项在设置页里是「显示」 */
+    /** v1.46.0：四个显示设置里至少一项在设置页里是「显示」 */
     private boolean anyDisplayItemShown() {
         return prefs.getBoolean("showFontBtn", true) || prefs.getBoolean("showTradBtn", true)
                 || prefs.getBoolean("showPinyinBtn", true) || prefs.getBoolean("showVertBtn", true);
     }
 
     /**
-     * UI 简化 v1.42：「Aa」显示设置菜单——原底栏「Aa 字号／简体·繁體／注音 开关／横排·竖排」
+     * UI 简化 v1.46.0：「Aa」显示设置菜单——原底栏「Aa 字号／简体·繁體／注音 开关／横排·竖排」
      * 四颗钮的动作原样搬进来（同一偏好键、同一 JS 调用），只是入口合一；
      * 每项按设置页显隐键决定出不出现。
      */
@@ -1855,7 +1855,7 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
         PlayerService svc0 = PlayerService.instance;
         prevPlayingMine = svc0 != null && svc0.current != null
                 && svc0.current.id.equals(track.id) && svc0.playing;
-        // v1.42：原 applyLoop() 会把本页 onCreate 时读下的旧循环值推回服务，
+        // v1.46.0：原 applyLoop() 会把本页 onCreate 时读下的旧循环值推回服务，
         // 首页/设置页在此期间改过的循环会被悄悄覆盖；现循环只经 LoopSettings
         // 读写，这里只刷新钮态
         refreshBarLabels();

@@ -700,7 +700,7 @@ public class SettingsActivity extends Activity {
 
     // ---------- 单曲循环（真源在 PlayerService，持久化沿用 reader_prefs/loop） ----------
 
-    // v1.42：循环读写收归 LoopSettings（首页、阅读页、篇目页、本页同一入口）
+    // v1.46.0：循环读写收归 LoopSettings（首页、阅读页、篇目页、本页同一入口）
     private boolean loopSingleNow() {
         return LoopSettings.loopOn(this);
     }
@@ -832,7 +832,7 @@ public class SettingsActivity extends Activity {
         addShowRow(root, btnName, key, false);
     }
 
-    /** v1.42：inAaMenu＝该项已收进阅读页右上「Aa」菜单，文案改称菜单项 */
+    /** v1.46.0：inAaMenu＝该项已收进阅读页右上「Aa」菜单，文案改称菜单项 */
     private void addShowRow(LinearLayout root, String btnName, String key, boolean inAaMenu) {
         LinearLayout row = rowLine();
         TextView lab = new TextView(this);
