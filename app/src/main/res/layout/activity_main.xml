@@ -497,6 +497,19 @@
             android:src="@drawable/brush_star_icon"
             android:visibility="gone" />
 
+        <!-- 建议角标（v1.45.0）：位置由 AiChatPanel 按悬浮钮布局动态贴到钮角右上 -->
+        <TextView
+            android:id="@+id/fabAiBadge"
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:background="@drawable/suggest_badge"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:textColor="@android:color/white"
+            android:textSize="10sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
         <include
             layout="@layout/panel_ai_chat"
             android:layout_width="match_parent"

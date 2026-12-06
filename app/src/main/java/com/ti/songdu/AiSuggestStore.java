@@ -36,6 +36,7 @@ public final class AiSuggestStore {
     static final String KEY_SHOWN = "aiSuggestShown";
     static final String KEY_CACHE = "aiSuggestCache";
     static final String KEY_USE_CHAT = "aiSuggestUseChat";
+    static final String KEY_BADGE_SEEN = "aiSuggestBadgeSeen";
 
     private static final int KEEP_DAYS = 90;
 
@@ -479,13 +480,25 @@ public final class AiSuggestStore {
         saveCache(ctx, c);
     }
 
+    // ---------------- 角标已看日期（v1.45.0） ----------------
+
+    /** 悬浮钮角标「已看」日期：打开聊天层即记今天，角标当天不再显。 */
+    public static LocalDate badgeSeenDate(Context ctx) {
+        return parseDate(prefs(ctx).getString(KEY_BADGE_SEEN, ""));
+    }
+
+    public static void markBadgeSeen(Context ctx, LocalDate date) {
+        prefs(ctx).edit().putString(KEY_BADGE_SEEN,
+                date == null ? "" : date.toString()).apply();
+    }
+
     // ---------------- 一键清空（建议侧五样里的四样＋状态） ----------------
 
     public static void clearAll(Context ctx) {
         prefs(ctx).edit()
                 .remove(KEY_OPS_LOG).remove(KEY_ORIGINALS).remove(KEY_TEMPLATES)
                 .remove(KEY_BOUND).remove(KEY_BOUND_DATES).remove(KEY_STATES)
-                .remove(KEY_SHOWN).remove(KEY_CACHE)
+                .remove(KEY_SHOWN).remove(KEY_CACHE).remove(KEY_BADGE_SEEN)
                 .apply();
     }
 

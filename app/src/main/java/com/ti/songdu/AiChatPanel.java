@@ -51,9 +51,15 @@ import java.util.Map;
  *   内存里，对话层关掉即作废（Claude 评审 Q3 口径）。
  * - v1.44.0 形态（用户 2026-12-05 定版、12-06 晨纠正）：对话层改底部
  *   悬浮小框（布局在 panel_ai_chat.xml）；每条 AI 回复气泡下带一行小
- *   操作钮——播放（经 ReplySpeaker 发声，本版实现为系统 TTS）、复制、
- *   点赞、点踩（互斥可取消）；点赞/点踩随聊天记录存本机（上下文 JSON
- *   的 fb 字段），不回传云端；用户自己的气泡不带这行。
+ *   操作钮——播放（经 ReplySpeaker 发声）、复制、点赞、点踩（互斥可
+ *   取消）；点赞/点踩随聊天记录存本机（上下文 JSON 的 fb 字段），不
+ *   回传云端；用户自己的气泡不带这行。
+ * - v1.45.0：播放默认走本地 Kokoro 模型（{@link KokoroSpeaker}，离线
+ *   中英混读）；模型未下载时回退系统 TTS 并明示（本场首次播放时提示
+ *   去设置下载）。悬浮钮补建议角标（设计稿欠账）：有未看的本地建议时
+ *   钮角右上加朱砂角标（内标条数），打开对话层即已看、角标清除；显隐
+ *   口径在 {@link SuggestBadgePolicy}，建议的本地重算由 refreshFab 在
+ *   缓存过期/标脏时顺带做（设计稿触发点①的本地部分，不联网）。
  */
 public final class AiChatPanel {
 
@@ -87,10 +93,18 @@ public final class AiChatPanel {
     private AiPassPlanner.Catalog catalog; // 懒建缓存
     private boolean sending;
 
-    // 回复朗读（v1.44.0）：发声只经 ReplySpeaker 接口，面板只管播放钮状态
+    // 回复朗读（v1.44.0 接口、v1.45.0 双实现）：发声只经 ReplySpeaker
+    // 接口，面板只管播放钮状态与声源路由——本地模型在走 KokoroSpeaker，
+    // 不在回退 SystemTtsSpeaker 并明示
     private final ReplySpeaker speaker;
+    private final KokoroSpeaker kokoroSpeaker;
+    private boolean modelHintShown;
     private ImageButton speakingBtn;
     private String speakingKey;
+
+    // 建议角标（v1.45.0）：宿主布局里的角标视图（fabAiBadge），可缺失
+    private final TextView badgeView;
+    private ImageView fabView;
 
     // 未决卡（至多一张）：确认卡记按钮行，清单卡记行区＋按钮行，作废时摘掉并留状态行
     private LinearLayout pendingConfirmCard;
@@ -114,9 +128,13 @@ public final class AiChatPanel {
         this.chipRow = activity.findViewById(R.id.aiChatChipRow);
 
         this.speaker = new SystemTtsSpeaker(ctx);
-        this.speaker.setListener((key, speaking) -> {
+        this.kokoroSpeaker = new KokoroSpeaker(ctx);
+        ReplySpeaker.Listener speakListener = (key, speaking) -> {
             if (!speaking) root.post(() -> clearSpeakingUi(key));
-        });
+        };
+        this.speaker.setListener(speakListener);
+        this.kokoroSpeaker.setListener(speakListener);
+        this.badgeView = activity.findViewById(R.id.fabAiBadge);
 
         activity.findViewById(R.id.aiChatScrim).setOnClickListener(v -> hide());
         activity.findViewById(R.id.aiChatClose).setOnClickListener(v -> hide());
@@ -147,6 +165,7 @@ public final class AiChatPanel {
 
     /** 给悬浮钮装圆形裁切与点击行为；显隐听设置开关，由宿主在 onResume 调 refreshFab。 */
     public void bindFab(ImageView fab) {
+        fabView = fab;
         fab.setOutlineProvider(new ViewOutlineProvider() {
             @Override public void getOutline(View view, Outline outline) {
                 outline.setOval(0, 0, view.getWidth(), view.getHeight());
@@ -154,11 +173,67 @@ public final class AiChatPanel {
         });
         fab.setClipToOutline(true);
         fab.setOnClickListener(v -> show());
+        // 角标是覆盖层里的兄弟视图：悬浮钮位置会被宿主动态调整（首页按
+        // 播放条实高定位），角标须随钮的布局变化贴到钮角，不能写死边距
+        fab.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, orr, ob) -> positionBadge());
         refreshFab(fab);
     }
 
     public void refreshFab(ImageView fab) {
         if (fab != null) fab.setVisibility(enabled(ctx) ? View.VISIBLE : View.GONE);
+        refreshBadge();
+    }
+
+    // ---------------- 建议角标（v1.45.0） ----------------
+
+    /**
+     * 角标刷新（宿主 onResume 经 refreshFab 触发）：缓存过期/标脏时先只
+     * 跑本地结算＋计算并存缓存（惰性口径的设计稿触发点①，不联网、不
+     * 渲染 chip），再按 {@link SuggestBadgePolicy} 决定显隐与条数。
+     */
+    private void refreshBadge() {
+        if (badgeView == null) return;
+        LocalDate today = LocalDate.now();
+        AiSuggestStore.Cache cache = AiSuggestStore.loadCache(ctx);
+        if (cache == null || !today.equals(cache.date) || cache.dirty) {
+            computeLocalCache(today);
+            cache = AiSuggestStore.loadCache(ctx);
+        }
+        int local = 0;
+        if (cache != null && today.equals(cache.date)) {
+            for (AiSuggestStore.CacheItem it : cache.items) {
+                if ("local".equals(it.source)) local++;
+            }
+        }
+        boolean show = SuggestBadgePolicy.shouldShow(enabled(ctx),
+                cache == null ? null : cache.date, local,
+                AiSuggestStore.badgeSeenDate(ctx), today);
+        badgeView.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (show) {
+            badgeView.setText(SuggestBadgePolicy.badgeText(local));
+            positionBadge();
+        }
+    }
+
+    /** 角标贴悬浮钮右上角（圆心压在钮角上）；钮未布局时跳过，等布局回调再贴。 */
+    private void positionBadge() {
+        if (badgeView == null || fabView == null) return;
+        if (badgeView.getVisibility() != View.VISIBLE) return;
+        int w = fabView.getWidth();
+        if (w == 0) return;
+        int bw = badgeView.getWidth();
+        if (bw == 0) bw = dp(18);
+        ViewGroup.LayoutParams lp = badgeView.getLayoutParams();
+        if (lp instanceof ViewGroup.MarginLayoutParams) {
+            ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) lp;
+            int left = fabView.getLeft() + w - bw / 2;
+            int top = fabView.getTop() - bw / 2;
+            if (mlp.leftMargin != left || mlp.topMargin != top) {
+                mlp.leftMargin = left;
+                mlp.topMargin = top;
+                badgeView.setLayoutParams(mlp);
+            }
+        }
     }
 
     // ---------------- 开关面板 ----------------
@@ -179,6 +254,9 @@ public final class AiChatPanel {
             addSystemNote("这里的话会经云端解析，只适合记诵读遍数，别说敏感私事。");
             prefs.edit().putBoolean(KEY_HINT_SHOWN, true).apply();
         }
+        // 打开对话层即视为已看：角标当天清除（建议本身照常在 chip 行里）
+        AiSuggestStore.markBadgeSeen(ctx, LocalDate.now());
+        if (badgeView != null) badgeView.setVisibility(View.GONE);
         refreshSuggestions();
         scrollToBottom();
     }
@@ -187,6 +265,7 @@ public final class AiChatPanel {
         // 收起即停朗读（用户口径）；清单卡的 pending 随对话层关闭即弃；
         // 确认卡留在对话流里、重开仍可决定
         speaker.stop();
+        kokoroSpeaker.stop();
         clearSpeakingUi(speakingKey);
         voidListCard("已作废");
         root.setVisibility(View.GONE);
@@ -615,14 +694,14 @@ public final class AiChatPanel {
      * 再异步问云端——回来非空才换掉本地条目，失败/空结果静默回落，
      * 建议通道的故障绝不打扰用户（与记账通道的明示失败口径不同）。
      */
-    private void refreshSuggestions() {
-        if (chipScroll == null || chipRow == null) return;
-        final LocalDate today = LocalDate.now();
+    /**
+     * 本地建议的结算＋计算＋存缓存（不渲染、不联网）：refreshSuggestions
+     * 与角标刷新（refreshBadge）共用同一条本地路径——角标只消费缓存，
+     * 不另起计算口径。缓存有效时原样返回。
+     */
+    private AiSuggestStore.Cache computeLocalCache(LocalDate today) {
         AiSuggestStore.Cache cache = AiSuggestStore.loadCache(ctx);
-        if (cache != null && today.equals(cache.date) && !cache.dirty) {
-            renderChips(cache.items);
-            return;
-        }
+        if (cache != null && today.equals(cache.date) && !cache.dirty) return cache;
         List<AiSuggestionEngine.OpEntry> log = AiSuggestStore.loadLog(ctx);
         Map<String, AiSuggestionEngine.PatternState> states = AiSuggestStore.loadStates(ctx);
         List<AiSuggestionEngine.ShownRecord> shown = AiSuggestStore.loadShown(ctx);
@@ -661,7 +740,20 @@ public final class AiChatPanel {
         }
         if (shownChanged) AiSuggestStore.saveShown(ctx, shown);
         AiSuggestStore.saveCache(ctx, fresh);
+        return fresh;
+    }
+
+    private void refreshSuggestions() {
+        if (chipScroll == null || chipRow == null) return;
+        final LocalDate today = LocalDate.now();
+        AiSuggestStore.Cache cache = AiSuggestStore.loadCache(ctx);
+        if (cache != null && today.equals(cache.date) && !cache.dirty) {
+            renderChips(cache.items);
+            return;
+        }
+        AiSuggestStore.Cache fresh = computeLocalCache(today);
         renderChips(fresh.items);
+        List<AiSuggestionEngine.OpEntry> log = AiSuggestStore.loadLog(ctx);
 
         if (log.isEmpty()) return; // 冷启动无样本：不问云端，建议区保持不显示
         if (AiSuggestionRouter.decide(AiChatClient.isOnline(ctx), AiChatConfig.configured())
@@ -857,13 +949,26 @@ public final class AiChatPanel {
     private void onSpeakClicked(ImageButton btn, String key, String text) {
         if (key.equals(speakingKey)) {
             speaker.stop(); // 再点一次＝停；状态回调负责复位图标
+            kokoroSpeaker.stop();
             return;
         }
         clearSpeakingUi(speakingKey);
         speakingBtn = btn;
         speakingKey = key;
         setSpeakBtnPlaying(btn, true);
-        speaker.speak(key, text);
+        // 声源路由（v1.45.0）：本地模型在走本地，离线可读；不在回退系统
+        // TTS 并明示（本场首次），不静默失败、更不假装在用本地模型
+        if (TtsModelStore.isReady(ctx)) {
+            kokoroSpeaker.speak(key, text);
+        } else {
+            if (!modelHintShown) {
+                modelHintShown = true;
+                Toast.makeText(ctx, "本地语音未下载，先用系统朗读顶替；"
+                        + "到设置「AI 记遍数 → 本地语音」下载后可离线朗读",
+                        Toast.LENGTH_LONG).show();
+            }
+            speaker.speak(key, text);
+        }
     }
 
     private void setSpeakBtnPlaying(ImageButton btn, boolean playing) {
