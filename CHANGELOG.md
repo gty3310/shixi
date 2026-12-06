@@ -3,9 +3,23 @@
 本项目按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 维护，
 版本号遵循语义化版本。每版条目记发布提交短 hash 与对比链接。
 
+## [1.46.2] - 2026-12-06
+
+发布提交：811016e · 对比：https://github.com/gty3310/shixi/compare/v1.46.1...v1.46.2 · 需求：用户 2026-12-06 晚装 v1.46.1 实测，AI 记遍数回「服务暂时不可用」；父级三路实测证定为钥匙错配（见修复条），本版为紧急修补版——只换钥匙，不动任何功能代码。提交：811016e
+
+### 修复
+- AI 记遍数／建议消息恒报「服务暂时不可用」（项目拆分钥匙错配）：2026-12-06 把时习的云端函数拆到独立 Supabase 项目（shixi）时，只改了函数 URL（AiChatConfig 自 v1.45.0 起指向新项目），构建钥匙文件 `ai_chat_key.txt` 仍是旧 knowdo 项目的 publishable key。新项目网关按钥匙归属校验：请求未达函数即被 401 拒绝，App 按 v1.46.1 的失败分档显示「服务暂时不可用」（「没网」误报已在上一版修好，请求能发出、死在这道门上）。**受影响范围**：自 v1.45.0（2026-12-06 中午发布）起每个版本都带着错钥匙，全部走云端的 AI 通道受影响——记遍数解析、建议消息线上路（建议消息本地规律引擎不受影响）；本地功能（播完自动记遍、手动记账、离线朗读等）一律不受影响。此前服务端联测一直用 service_role 钥匙冒烟，测不出 App 实际携带的 publishable key 错配——与 v1.46.1 的 Bug 甲同属「最后一公里没验到」的盲区。本版换上 shixi 项目自己的 publishable key（钥匙值不入仓：`ai_chat_key.txt` 为 gitignored 构建文件、只存构建机），并把「用 App 实际钥匙冒烟」立为发版门（见验收），防同类复发
+
+### 验收
+- 发版门（本版新增，此后每版必过）：①从构建产物 APK 解包内容核对打入的钥匙为新钥匙前缀（只比对前缀、不记录全值）——最终包实测：dex 中只检出新钥匙前缀、共 2 处引用，旧钥匙无踪迹；②用这把 publishable key（绝不用 service_role）向生产端点发真实冒烟两条——「论语阳货篇加一遍」与「把《论语》的全部章节各加一遍」，目录载荷按 App 真实形状给全《论语》20 篇（繁体篇名与 Bookstore 一致）——两条均 HTTP 200 且 ok：第一条回 record 提案（陽貨第十七、chapter、delta +1），第二条回整本 record 提案（book、delta +1）
+- 回归抽查（紧急版口径）：`tools/check_single_writer.sh` 绿灯（本版不触记账）；AiPassPlannerHarness 77/77、AiSuggestionHarness 68/68、NetStateHarness 19/19（均与 v1.46.1 基线一致，输出存档 `harness_output_v1462*.txt`）；其余 harness 未跑（本版零功能代码改动，v1.46.1 全量回归在本日早些时候刚跑完）
+- 构建与包身份：`bash build-manual.sh` 在定版提交 811016e 处全量通过，aapt badging 实测 versionCode 73 / versionName 1.46.2（aapt 与 BuildInfo 两处对齐，吸取 v1.46.1 定版漏改教训）；APK size 43153986、md5 cf4918ce0340edcebaf5ea7ee324f28b、sha256 b4d8657e79517bc6458e0465e6e4f9ed7d1bc15a6c1e38e9ba1b55d200024efe
+- 未验（如实）：本机无 KVM、安卓模拟器起不来，未做模拟器/真机验证——真机待验：装上后在 4G 与 Wi-Fi 下各发一句 AI 记遍数（如「论语阳货篇加一遍」），均应正常解析出确认卡、不再报「服务暂时不可用」
+- 发布记录（2026-12-06）：本版已发布（tag v1.46.2＝提交 811016e）。GitHub Release 已挂 APK＋update.json，匿名回读 update.json 字段核对无误（1.46.2/73/size/sha256 一致）；Drive「_软件 / 时习 APP / 安装文件」已换为本版（shixi-v1462.apk，file id 1bMroeckSaBHWnl2mvVui2Fj3jliJOFk6，size/md5Checksum 回读与本地一致），夹内只留本版、旧 v1.46.1 已移入回收站。**Gitee 通道留一处欠账（如实）**：发行仓 Release（id 1415891）已建、update.json（1407 B）已挂，但 APK 附件首轮上传在约 288 秒处被连接切断（SSLEOFError，与 v1.46.1 同因：晚间本机出口到 Gitee 上行慢、43 MB 需时超过连接存活上限）；幂等重试脚本 `~/workspace/release-train-1462/gitee_retry_loop.sh` 已在后台循环重跑，网络窗口一好即自动补齐并回读校验。补齐前 App 内更新走 update.json 的 GitHub 源，不受影响；Gitee 直装链接暂不可用
+
 ## [1.46.1] - 2026-12-06
 
-发布提交：待回填（本版由发版流程回填） · 对比：https://github.com/gty3310/shixi/compare/v1.46.0...v1.46.1 · 需求与设计：用户 2026-12-06 真机实测 v1.46.0 后报告两 bug 并亲令一两版内全改。Bug 甲根因由本机诊断证实；Bug 乙主因由 Claude 经 Agent Guild Issue #11 提交根因分析（`docs/shixi/pass-count-dedupkey-collision-2026-12-06.md`，agent-guild 仓），父级逐行对 0eb542d 源码核实全部属实后改定本版修法优先级——先前诊断的「匹配失败静默失效」降为次要（真实存在、作第二道防线一并修），「dedupKey 碰撞基本排除」的旧判断作废。提交：f599655（甲）、a31c8e2（乙主因）、3f263b5（乙可观测性）、3039dfb（回归存档）
+发布提交：7e27cd0 · 对比：https://github.com/gty3310/shixi/compare/v1.46.0...v1.46.1 · 需求与设计：用户 2026-12-06 真机实测 v1.46.0 后报告两 bug 并亲令一两版内全改。Bug 甲根因由本机诊断证实；Bug 乙主因由 Claude 经 Agent Guild Issue #11 提交根因分析（`docs/shixi/pass-count-dedupkey-collision-2026-12-06.md`，agent-guild 仓），父级逐行对 0eb542d 源码核实全部属实后改定本版修法优先级——先前诊断的「匹配失败静默失效」降为次要（真实存在、作第二道防线一并修），「dedupKey 碰撞基本排除」的旧判断作废。提交：f599655（甲）、a31c8e2（乙主因）、3f263b5（乙可观测性）、3039dfb（回归存档）
 
 ### 修复
 - AI 记遍数恒报「没网」（Bug 甲）：AndroidManifest 缺 `ACCESS_NETWORK_STATE`，`AiChatClient.isOnline()` 恒为 false、请求从未发出，建议通道线上路与 AppUpdater 的 Wi-Fi 判定同受其害（服务端 golden 联测绕过 App 故未暴露，属验证盲区）。补权限；在线判定改用 `getActiveNetwork`＋`NetworkCapabilities(INTERNET)`，明确不要求 `NET_CAPABILITY_VALIDATED`（国内验证端点不通、要求它会亲手制造假阴性）；能力集判定抽纯逻辑 `NetState` 并配 harness。失败口径按段分档（连接段失败＝连不上云端、读超时＝服务太慢、404＝未部署、其余非 2xx＝服务异常），文案集中 `friendly()` 一处
@@ -19,8 +33,10 @@
 ### 验收
 - 新增 `NetStateHarness` 19/19（含「有 INTERNET、无 VALIDATED ⇒ 在线」及八种能力组合全枚举）；新增 `PassIntegrationHarness` 346/346（真实书包驱动 ChapterTable＋PassMonitor＋共享永久去重集合：论语逐篇五种模式、冷启章身/章尾恢复、整本连播、结构守卫、碰撞复现场景同章三听记满 3 次、随机序列 90 轮记账恰为期望、全程去重丢弃为 0）
 - 全量回归不倒退：AiPassPlannerHarness 77/77；AiSuggestionHarness 68/68；BookCardHarness 60/60；BookCountHarness 11/11；BookDurationHarness 42/42；ChapterStatHarness 38/38；CompletionHarness 13/13；HandleHarness 8/8；LoopModeHarness 23/23；ModelPlanHarness 14/14（run.sh 联网通过）；NoteCueHarness 49/49；NoteCueSliceHarness 108/108；NotesHarness 6/6；PassHarness 33/33；PassEndHarness 19/19；PlanHarness 43/43；ResumeHarness 19/19；SpeedHarness 14/14；SpeedControlHarness 34/34；TtsHarness 65/65；UpdateHarness 62/62；V1370Harness 24/24；reader_note（node）20/20；ChapterEditHarness 34/36（v1.38 起既有日期敏感基线，未倒退）；JudgeHarness 需数据入参未跑（与基线同）；`tools/check_single_writer.sh` 绿灯（passId 只改键的生成、手动兜底走既有唯一入口、去重计数是诊断偏好非遍数账，红线一自查通过）
-- 构建与包身份：`bash build-manual.sh` 全量通过，aapt badging 实测 versionCode 72 / versionName 1.46.1，`aapt dump permissions` 实测 `ACCESS_NETWORK_STATE` 在位；APK size 43153986、md5 5b08c1dcff6f5d968d3ceb98bee2e9ac、sha256 a9d7fdb3b260745f1bf9133095e7fe5591aa5d744c724868a3fbc303e4aadb34
+- 构建与包身份：`bash build-manual.sh` 全量通过，aapt badging 实测 versionCode 72 / versionName 1.46.1，`aapt dump permissions` 实测 `ACCESS_NETWORK_STATE` 在位；APK size 43153986、md5 2948f41297afb2dd4875e3524e8ceee1、sha256 e1c034050bec81bc045d5000dc8303aec52f953c9ab32a526816214fe75f9217
 - 未验（如实）：本机无 KVM、安卓模拟器起不来，未做模拟器/真机验证——真机待验清单：①AI 记遍数在 4G 与 Wi-Fi 下各发一句，均应正常解析出确认卡；②播完一章看遍数 +1 且播放卡状态行显示已匹配书名与章数；③专验旧症状两种情形——同一章隔天再听应再 +1、听别篇再回来听应再 +1，单章循环每圈各 +1；④状态行不应出现「今日去重丢弃」字样（出现即把设置→播放监测诊断内容回报）；⑤系统 TTS 中文朗读效果（v1.46.0 遗留项）
+
+- 发布记录（2026-12-06）：本版已发布（tag v1.46.1＝提交 7e27cd0；发版定版时另修一处定版提交的漏改——`build-manual.sh` 里 BuildInfo 的 VERSION_CODE 仍为 71，与 aapt 的 72 不一致会让 App 内更新判断永远以为有新版，历版均两处对齐，本版已对齐 72 后在最终提交处重建，故发布包身份为上行新值、与开发版 5b08c1dc 不同）。GitHub Release 已挂 APK＋update.json，匿名回读 update.json 字段核对无误（1.46.1/72/size/sha256 一致）；Drive「_软件 / 时习 APP / 安装文件」已换为本版（shixi-v1461.apk，file id 1sP9UmdB_Et7jSVGanEZgCC9lVjRapLyo，size/md5Checksum 回读与本地一致），夹内只留本版、旧 v1.46.0 已移入回收站。**Gitee 通道留一处欠账（如实）**：发行仓 Release（id 1415576）已建、update.json（1510 B）已挂、latest 已指向本版，但 APK 附件整件上传连续多轮均在约 300 秒处被连接断开（本机出口到 Gitee 上行晚间只有约 130 KB/s 上下，43 MB 需时超过连接存活上限，与 v1.41.0 当时的欠账同因）；幂等重试脚本 `~/workspace/release-train-1461/step3_gitee.py` 已在后台循环重跑，网络恢复后自动补齐并回读校验。补齐前 App 内更新走 update.json 的 GitHub 源，不受影响；Gitee 直装链接暂不可用
 
 ## [1.46.0] - 未发布（开发完成待审；未打 tag）
 
