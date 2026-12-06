@@ -6,7 +6,9 @@ import android.content.Intent;
 import android.widget.Toast;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 「一句话 → 原文位置 → 打开阅读页」的唯一入口（今日一句、复习页「我的笔记」共用）。
@@ -66,6 +68,20 @@ public final class SentenceLocator {
         h.textT = s.textT;
         h.flat = flat;
         return h;
+    }
+
+    /**
+     * 用户书库里已有的书（预置＋已下载＋自加音频绑定了内容的）：曲目列表里能经
+     * ContentRepo.bookIdFor 归到某本书的，就算有这本书。与 trackFor 同一判据——
+     * 有这本书 ⇔ 能打开它的阅读页。今日一句的精选候选池按它过滤。
+     */
+    public static Set<String> booksInLibrary(Context ctx) {
+        Set<String> out = new LinkedHashSet<>();
+        for (Track t : Store.get(ctx).tracks) {
+            String id = ContentRepo.bookIdFor(t);
+            if (id != null) out.add(id);
+        }
+        return out;
     }
 
     /** 找含该句的曲目（论语按篇，找含该句的那一篇）；没有返回 null */

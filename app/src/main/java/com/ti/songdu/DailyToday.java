@@ -12,7 +12,8 @@ import java.util.List;
 
 /**
  * 今日一句的 Android 侧拼装：读笔记（NotesStore）、读精选（DailyContent）、
- * 交给 DailyPicker 决定今天是哪一句，再拼成一张四屏卡片要的全部内容。
+ * 交给 DailyPicker 决定今天是哪一句（精选只取书库里已有的书，见 SentenceLocator.booksInLibrary），
+ * 再拼成一张四屏卡片要的全部内容。
  * 挑选状态只存 daily_prefs/state 一处。
  */
 public final class DailyToday {
@@ -50,12 +51,11 @@ public final class DailyToday {
 
         LastPosition.Data lp = LastPosition.load(ctx);
         String poolId = lp != null && lp.bookId != null && !lp.bookId.isEmpty() ? lp.bookId : "all";
-        List<String> pool = DailyContent.idsOfBook(ctx, poolId);
-        List<String> all = DailyContent.allIds(ctx);
 
         SharedPreferences sp = ctx.getSharedPreferences("daily_prefs", Context.MODE_PRIVATE);
         DailyPicker.State st = loadState(sp.getString("state", null));
-        DailyPicker.Pick p = DailyPicker.pick(st, LocalDate.now().toString(), noteKeys, poolId, pool, all);
+        DailyPicker.Pick p = DailyPicker.pick(st, LocalDate.now().toString(), noteKeys, poolId,
+                DailyContent.bookOfId(ctx), SentenceLocator.booksInLibrary(ctx));
         if (p == null) return null;
         sp.edit().putString("state", saveState(st)).apply();
 

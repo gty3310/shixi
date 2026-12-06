@@ -81,15 +81,10 @@ public final class DailyContent {
         return null;
     }
 
-    public static List<String> idsOfBook(Context ctx, String bookId) {
-        List<String> out = new ArrayList<>();
-        for (Line l : all(ctx)) if (l.bookId.equals(bookId)) out.add(l.id);
-        return out;
-    }
-
-    public static List<String> allIds(Context ctx) {
-        List<String> out = new ArrayList<>();
-        for (Line l : all(ctx)) out.add(l.id);
+    /** 全部精选 id → 所属书 id（有序）；按书库过滤在 DailyPicker 里统一做 */
+    public static Map<String, String> bookOfId(Context ctx) {
+        Map<String, String> out = new LinkedHashMap<>();
+        for (Line l : all(ctx)) out.put(l.id, l.bookId);
         return out;
     }
 

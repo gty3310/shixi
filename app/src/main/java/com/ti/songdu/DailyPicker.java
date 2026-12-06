@@ -1,14 +1,18 @@
 package com.ti.songdu;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 今日一句：每天挑哪一句（纯逻辑、无 Android 依赖，桌面 harness 直驱）。
  *
  * 规则（用户 2026-12-06 口述）：
- *  1. 没有笔记 → 从精选名句里挑（正在读的那本书优先；那本没有精选再用全部精选）。
+ *  0. 精选只从用户书库里已有的书（预置＋已下载，owned）里挑（用户 2026-12-06 经 Muse 定）：
+ *     没有那本书，就不展示那本书的精选。笔记不受影响（笔记只会长在已有的书上）。
+ *  1. 没有笔记 → 从精选名句里挑（正在读的那本书优先；那本没有精选再用已有各书的全部精选）。
  *  2. 有笔记 → 先把笔记按写下的先后轮一遍。
  *  3. 笔记轮完一遍后 → 一天笔记、一天精选，交替。
  *  4. 同一天固定同一句：当天已挑过且那一条还在，就原样返回，不前进任何游标。
@@ -39,22 +43,30 @@ public final class DailyPicker {
     /**
      * @param today        今天日期串
      * @param noteKeys     笔记键，按写下先后升序
-     * @param poolId       精选池标识（正在读的书 id；无则 "all"）
-     * @param pool         该池里的精选 id（有序）；为空时退到 allCurated
-     * @param allCurated   全部精选 id（有序）
-     * @return 今日一句；笔记与精选都为空时返回 null（不改状态）
+     * @param poolId       正在读的书 id（无则 "all"）
+     * @param curated      全部精选：id → 所属书 id（有序，按书序、书内顺序）
+     * @param owned        用户书库里已有的书 id；精选候选池只含这些书（唯一过滤点）
+     * @return 今日一句；笔记与候选精选都为空时返回 null（不改状态）
      */
     public static Pick pick(State st, String today, List<String> noteKeys,
-                            String poolId, List<String> pool, List<String> allCurated) {
+                            String poolId, Map<String, String> curated, Set<String> owned) {
+        List<String> allCurated = new ArrayList<>(), pool = new ArrayList<>();
+        if (curated != null && owned != null) {
+            for (Map.Entry<String, String> e : curated.entrySet()) {
+                if (!owned.contains(e.getValue())) continue;
+                allCurated.add(e.getKey());
+                if (e.getValue().equals(poolId)) pool.add(e.getKey());
+            }
+        }
         boolean hasNotes = noteKeys != null && !noteKeys.isEmpty();
-        List<String> cur = pool != null && !pool.isEmpty() ? pool : allCurated;
-        String curId = pool != null && !pool.isEmpty() ? poolId : "all";
-        boolean hasCurated = cur != null && !cur.isEmpty();
+        List<String> cur = !pool.isEmpty() ? pool : allCurated;
+        String curId = !pool.isEmpty() ? poolId : "all";
+        boolean hasCurated = !cur.isEmpty();
 
         // 规则 4：同日同句
         if (today.equals(st.date) && st.key != null) {
             if (NOTE.equals(st.kind) && hasNotes && noteKeys.contains(st.key)) return new Pick(st.kind, st.key);
-            if (CURATED.equals(st.kind) && allCurated != null && allCurated.contains(st.key)) return new Pick(st.kind, st.key);
+            if (CURATED.equals(st.kind) && allCurated.contains(st.key)) return new Pick(st.kind, st.key);
         }
         if (!hasNotes && !hasCurated) return null;
 
