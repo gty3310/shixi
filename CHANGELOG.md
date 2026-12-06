@@ -3,6 +3,18 @@
 本项目按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 维护，
 版本号遵循语义化版本。每版条目记发布提交短 hash 与对比链接。
 
+## [Unreleased]
+
+需求与设计：用户 2026-12-06「别人装了以后，不登录也想知道有多少人在用」，选定匿名心跳方案；设计 `docs/usage-stats/DESIGN.md`。
+
+### 新增
+- 匿名使用人数统计：App 首次打开随机生成安装编号（UUID），每天第一次打开时向云端函数 `shixi-ping` 发一次「编号＋版本号」（`UsagePing` 纯逻辑＋`UsageReporter`，后台线程、失败静默、只有 2xx 才记当日已发）。云端表 `app_pings` 主键（编号, 东八区日子）天然幂等、无计数器字段，日活／近 7 天／近 30 天／累计与版本分布全部由视图现算；不存 IP、表与视图对 App key revoke。设置 → 关于新增开关「匿名统计使用人数」（默认开），帮助页常见问题与 README 写明会发什么
+- 部署前置（所有者）：SQL Editor 执行 `supabase/migrations/20261206000000_app_pings.sql`，再 `supabase functions deploy shixi-ping --no-verify-jwt`；未部署时 App 请求 404 静默，不影响任何功能
+
+### 验收
+- 新增 `UsagePingHarness` 25/25；`shixi-ping` 契约测试 6/6；`tools/check_single_writer.sh` 绿灯（不触及遍数账）
+- 未验（如实）：本机无 Android SDK 未整包构建，`UsageReporter` 仅对桩类编译检查；函数与 SQL 待部署实测
+
 ## [1.46.1] - 2026-12-06
 
 发布提交：待回填（本版由发版流程回填） · 对比：https://github.com/gty3310/shixi/compare/v1.46.0...v1.46.1 · 需求与设计：用户 2026-12-06 真机实测 v1.46.0 后报告两 bug 并亲令一两版内全改。Bug 甲根因由本机诊断证实；Bug 乙主因由 Claude 经 Agent Guild Issue #11 提交根因分析（`docs/shixi/pass-count-dedupkey-collision-2026-12-06.md`，agent-guild 仓），父级逐行对 0eb542d 源码核实全部属实后改定本版修法优先级——先前诊断的「匹配失败静默失效」降为次要（真实存在、作第二道防线一并修），「dedupKey 碰撞基本排除」的旧判断作废。提交：f599655（甲）、a31c8e2（乙主因）、3f263b5（乙可观测性）、3039dfb（回归存档）
