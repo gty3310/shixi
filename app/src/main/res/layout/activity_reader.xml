@@ -53,6 +53,20 @@
             android:textColor="@color/gold"
             android:textSize="13sp"
             android:visibility="gone" />
+
+        <!-- UI 简化 v1.42：显示设置（字号／简繁／注音／横竖排）收进右上「Aa」一个入口，
+             原底栏四颗钮退场；各项仍受设置页 show*Btn 显隐键控制 -->
+        <TextView
+            android:id="@+id/btnRAa"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:layout_marginLeft="4dp"
+            android:contentDescription="显示设置：字号、简繁、注音、横竖排"
+            android:gravity="center"
+            android:text="Aa"
+            android:textColor="@color/ink"
+            android:textSize="17sp"
+            android:textStyle="bold" />
     </LinearLayout>
 
     <WebView
@@ -255,224 +269,190 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- 底部小播放栏（沉浸模式整条隐藏） -->
+    <!-- 底部播放栏（UI 简化 v1.42，沉浸模式整条隐藏）：纸白卡，与首页播放器同一套样式。
+         第一行：倍速数字 ｜ 退15 · 播放 · 进15 ｜ 循环三态（关→整书→单章）。
+         第二行：注 · 念注 · 跟读（开时旁边出字数）· 识读——一律不写「开/关」，
+         朱砂实心＝开（ToggleChip 统一口径）。 -->
     <LinearLayout
         android:id="@+id/readerBottomBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@drawable/player_bg"
+        android:background="@drawable/player_card"
         android:orientation="vertical"
-        android:paddingLeft="10dp"
-        android:paddingTop="8dp"
-        android:paddingRight="10dp"
+        android:paddingLeft="12dp"
+        android:paddingTop="6dp"
+        android:paddingRight="12dp"
         android:paddingBottom="10dp">
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center"
+            android:gravity="center_vertical"
             android:orientation="horizontal">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="start|center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/btnRSpeed"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:contentDescription="倍速"
+                    android:gravity="center"
+                    android:minWidth="48dp"
+                    android:paddingLeft="6dp"
+                    android:paddingRight="6dp"
+                    android:text="1.0×"
+                    android:textColor="@color/ink"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
 
             <TextView
                 android:id="@+id/btnRBack15"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:drawableLeft="@drawable/ic_back15"
-                android:drawablePadding="4dp"
-                android:drawableTint="#FFFFFF"
-                android:paddingLeft="12dp"
-                android:paddingTop="8dp"
-                android:paddingRight="12dp"
-                android:paddingBottom="8dp"
-                android:text="15秒"
-                android:textColor="#FFFFFF"
-                android:textSize="14sp" />
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:contentDescription="后退 15 秒"
+                android:drawableTop="@drawable/ic_back15"
+                android:drawableTint="@color/ink"
+                android:gravity="center_horizontal"
+                android:paddingTop="6dp"
+                android:text="15"
+                android:textColor="@color/ink"
+                android:textSize="9sp" />
 
             <TextView
                 android:id="@+id/btnRToggle"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
+                android:layout_width="52dp"
+                android:layout_height="52dp"
                 android:layout_marginLeft="14dp"
                 android:layout_marginRight="14dp"
-                android:paddingLeft="20dp"
-                android:paddingTop="8dp"
-                android:paddingRight="20dp"
-                android:paddingBottom="8dp"
+                android:background="@drawable/circle_ink"
+                android:contentDescription="播放或暂停"
+                android:gravity="center"
                 android:text="▶"
                 android:textColor="#FFFFFF"
                 android:textSize="18sp" />
 
             <TextView
                 android:id="@+id/btnRFwd15"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:drawablePadding="4dp"
-                android:drawableRight="@drawable/ic_fwd15"
-                android:drawableTint="#FFFFFF"
-                android:paddingLeft="12dp"
-                android:paddingTop="8dp"
-                android:paddingRight="12dp"
-                android:paddingBottom="8dp"
-                android:text="15秒"
-                android:textColor="#FFFFFF"
-                android:textSize="14sp" />
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:contentDescription="前进 15 秒"
+                android:drawableTop="@drawable/ic_fwd15"
+                android:drawableTint="@color/ink"
+                android:gravity="center_horizontal"
+                android:paddingTop="6dp"
+                android:text="15"
+                android:textColor="@color/ink"
+                android:textSize="9sp" />
 
-            <TextView
-                android:id="@+id/btnRSpeed"
-                android:layout_width="wrap_content"
+            <LinearLayout
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginLeft="10dp"
-                android:paddingLeft="10dp"
-                android:paddingTop="8dp"
-                android:paddingRight="10dp"
-                android:paddingBottom="8dp"
-                android:text="1.0×"
-                android:textColor="#F0CDA0"
-                android:textSize="14sp" />
+                android:layout_weight="1"
+                android:gravity="end|center_vertical"
+                android:orientation="horizontal">
 
-            <TextView
-                android:id="@+id/btnRLoop"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:paddingLeft="10dp"
-                android:paddingTop="8dp"
-                android:paddingRight="6dp"
-                android:paddingBottom="8dp"
-                android:text="循环 开"
-                android:textColor="#F0CDA0"
-                android:textSize="13sp" />
-
-            <!-- v1.21.0 循环范围：整书 / 单章（reader_prefs/loopScope，与章卡片同源） -->
-            <TextView
-                android:id="@+id/btnRLoopScope"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:paddingLeft="6dp"
-                android:paddingTop="8dp"
-                android:paddingRight="10dp"
-                android:paddingBottom="8dp"
-                android:text="整书循环"
-                android:textColor="#F0CDA0"
-                android:textSize="13sp" />
+                <TextView
+                    android:id="@+id/btnRLoop"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:contentDescription="循环"
+                    android:drawableLeft="@drawable/ic_loop"
+                    android:drawablePadding="2dp"
+                    android:gravity="center"
+                    android:paddingLeft="8dp"
+                    android:paddingRight="8dp"
+                    android:textSize="11sp" />
+            </LinearLayout>
         </LinearLayout>
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
+            android:layout_marginTop="6dp"
             android:gravity="center"
             android:orientation="horizontal">
 
             <TextView
+                android:id="@+id/btnRNotes"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:layout_marginLeft="3dp"
+                android:layout_marginRight="3dp"
+                android:contentDescription="注释"
+                android:gravity="center"
+                android:minWidth="40dp"
+                android:paddingLeft="10dp"
+                android:paddingRight="10dp"
+                android:text="注"
+                android:textColor="@color/ink"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/btnRListenNotes"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:layout_marginLeft="3dp"
+                android:layout_marginRight="3dp"
+                android:contentDescription="念注：听正文＋注释"
+                android:gravity="center"
+                android:minWidth="40dp"
+                android:paddingLeft="10dp"
+                android:paddingRight="10dp"
+                android:text="念注"
+                android:textColor="@color/ink"
+                android:textSize="13sp" />
+
+            <TextView
                 android:id="@+id/btnRFollow"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:paddingLeft="12dp"
-                android:paddingTop="6dp"
-                android:paddingRight="12dp"
-                android:paddingBottom="6dp"
-                android:text="跟读 关"
-                android:textColor="#F0CDA0"
+                android:layout_height="36dp"
+                android:layout_marginLeft="3dp"
+                android:layout_marginRight="3dp"
+                android:contentDescription="跟读"
+                android:gravity="center"
+                android:minWidth="40dp"
+                android:paddingLeft="10dp"
+                android:paddingRight="10dp"
+                android:text="跟读"
+                android:textColor="@color/ink"
                 android:textSize="13sp" />
 
             <TextView
                 android:id="@+id/btnRFollowChars"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:paddingLeft="8dp"
-                android:paddingTop="6dp"
-                android:paddingRight="8dp"
-                android:paddingBottom="6dp"
+                android:layout_height="36dp"
+                android:layout_marginLeft="3dp"
+                android:layout_marginRight="3dp"
+                android:contentDescription="跟读每段字数"
+                android:gravity="center"
+                android:minWidth="40dp"
+                android:paddingLeft="10dp"
+                android:paddingRight="10dp"
                 android:text="15字"
-                android:textColor="#F0CDA0"
+                android:textColor="@color/ink"
                 android:textSize="13sp"
                 android:visibility="gone" />
 
-            <!-- v1.16.0 识读开关：用户领读、App 听读纠错（开＝朱砂实心 pill，同跟读口径） -->
             <TextView
                 android:id="@+id/btnRRecite"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:paddingLeft="12dp"
-                android:paddingTop="6dp"
-                android:paddingRight="12dp"
-                android:paddingBottom="6dp"
-                android:text="识读 关"
-                android:textColor="#DDD6CB"
-                android:textSize="13sp" />
-
-            <!-- v1.9.0 注释开关：与跟读并列，呈现口径一致（开＝朱砂实心 pill） -->
-            <TextView
-                android:id="@+id/btnRNotes"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:paddingLeft="12dp"
-                android:paddingTop="6dp"
-                android:paddingRight="12dp"
-                android:paddingBottom="6dp"
-                android:text="注释 关"
-                android:textColor="#DDD6CB"
-                android:textSize="13sp" />
-
-            <!-- v1.31.0 念注听法开关：开＝听「正文＋注释」，呈现口径同注释钮 -->
-            <TextView
-                android:id="@+id/btnRListenNotes"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:paddingLeft="12dp"
-                android:paddingTop="6dp"
-                android:paddingRight="12dp"
-                android:paddingBottom="6dp"
-                android:text="念注 关"
-                android:textColor="#DDD6CB"
-                android:textSize="13sp" />
-
-            <TextView
-                android:id="@+id/btnRFont"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:paddingLeft="12dp"
-                android:paddingTop="6dp"
-                android:paddingRight="12dp"
-                android:paddingBottom="6dp"
-                android:text="Aa 字号"
-                android:textColor="#DDD6CB"
-                android:textSize="13sp" />
-
-            <TextView
-                android:id="@+id/btnRScript"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:paddingLeft="12dp"
-                android:paddingTop="6dp"
-                android:paddingRight="12dp"
-                android:paddingBottom="6dp"
-                android:text="简体"
-                android:textColor="#DDD6CB"
-                android:textSize="13sp" />
-
-            <TextView
-                android:id="@+id/btnRPinyin"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:paddingLeft="12dp"
-                android:paddingTop="6dp"
-                android:paddingRight="12dp"
-                android:paddingBottom="6dp"
-                android:text="注音 关"
-                android:textColor="#DDD6CB"
-                android:textSize="13sp" />
-
-            <TextView
-                android:id="@+id/btnROrient"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:paddingLeft="12dp"
-                android:paddingTop="6dp"
-                android:paddingRight="12dp"
-                android:paddingBottom="6dp"
-                android:text="竖排"
-                android:textColor="#DDD6CB"
+                android:layout_height="36dp"
+                android:layout_marginLeft="3dp"
+                android:layout_marginRight="3dp"
+                android:contentDescription="识读：我来读，App 听读纠错"
+                android:gravity="center"
+                android:minWidth="40dp"
+                android:paddingLeft="10dp"
+                android:paddingRight="10dp"
+                android:text="识读"
+                android:textColor="@color/ink"
                 android:textSize="13sp" />
         </LinearLayout>
 

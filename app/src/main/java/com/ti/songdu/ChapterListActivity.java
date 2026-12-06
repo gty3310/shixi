@@ -75,9 +75,7 @@ public class ChapterListActivity extends Activity {
         hint.setText("播到章尾自动记一遍 · 今日遍数可用 − / + 手动改");
         loopScopeBtn.setOnClickListener(v -> {
             boolean nowChapter = !isScopeChapter();
-            SharedPreferences rp = getSharedPreferences("reader_prefs", MODE_PRIVATE);
-            rp.edit().putString("loopScope", nowChapter ? "chapter" : "book").apply();
-            if (PlayerService.instance != null) PlayerService.instance.setLoopScope(nowChapter);
+            LoopSettings.setScopeChapter(this, nowChapter); // v1.42 循环读写唯一入口
             refreshScopeBtn();
             Toast.makeText(this, nowChapter ? "单章循环" : "整书循环", Toast.LENGTH_SHORT).show();
         });
@@ -97,9 +95,7 @@ public class ChapterListActivity extends Activity {
     }
 
     private boolean isScopeChapter() {
-        if (PlayerService.instance != null) return PlayerService.instance.loopScopeChapter;
-        return "chapter".equals(getSharedPreferences("reader_prefs", MODE_PRIVATE)
-                .getString("loopScope", "book"));
+        return LoopSettings.scopeChapter(this);
     }
 
     private void refreshScopeBtn() {

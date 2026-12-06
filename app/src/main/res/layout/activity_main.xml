@@ -30,56 +30,25 @@
             android:textSize="26sp"
             android:textStyle="bold" />
 
-        <Button
+        <!-- UI 简化 v1.42：原「添加书籍／帮助／设置／复制群消息」四颗胶囊收为两个图标：
+             ＋＝添加书籍；⋯＝弹出菜单（帮助／设置／复制群消息） -->
+        <ImageView
             android:id="@+id/btnAdd"
-            android:layout_width="wrap_content"
-            android:layout_height="36dp"
-            android:layout_marginRight="8dp"
-            android:background="@drawable/pill_ink"
-            android:minWidth="0dp"
-            android:paddingLeft="11dp"
-            android:paddingRight="11dp"
-            android:text="添加书籍"
-            android:textColor="#FFFFFF"
-            android:textSize="12.5sp" />
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="添加书籍"
+            android:padding="10dp"
+            android:src="@drawable/ic_add" />
 
-        <Button
-            android:id="@+id/btnHelp"
-            android:layout_width="wrap_content"
-            android:layout_height="36dp"
-            android:layout_marginRight="8dp"
-            android:background="@drawable/pill_outline"
-            android:minWidth="0dp"
-            android:paddingLeft="11dp"
-            android:paddingRight="11dp"
-            android:text="帮助"
-            android:textColor="@color/ink"
-            android:textSize="12.5sp" />
-
-        <Button
-            android:id="@+id/btnSettings"
-            android:layout_width="wrap_content"
-            android:layout_height="36dp"
-            android:layout_marginRight="8dp"
-            android:background="@drawable/pill_outline"
-            android:minWidth="0dp"
-            android:paddingLeft="11dp"
-            android:paddingRight="11dp"
-            android:text="设置"
-            android:textColor="@color/ink"
-            android:textSize="12.5sp" />
-
-        <Button
-            android:id="@+id/btnCopy"
-            android:layout_width="wrap_content"
-            android:layout_height="36dp"
-            android:background="@drawable/pill_outline"
-            android:minWidth="0dp"
-            android:paddingLeft="11dp"
-            android:paddingRight="11dp"
-            android:text="复制群消息"
-            android:textColor="@color/ink"
-            android:textSize="12.5sp" />
+        <ImageView
+            android:id="@+id/btnMore"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="更多：帮助、设置、复制群消息"
+            android:padding="10dp"
+            android:src="@drawable/ic_more" />
     </LinearLayout>
 
     <FrameLayout
@@ -109,12 +78,6 @@
                     android:textColor="@color/muted"
                     android:textSize="13sp" />
 
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="长按卡片可拖动排序"
-                    android:textColor="@color/muted"
-                    android:textSize="11sp" />
             </LinearLayout>
 
             <!-- v1.21.0 首页今日进度带（候选 A）：仅有进行中计划时由 MainActivity 填充渲染 -->
@@ -292,30 +255,29 @@
         </LinearLayout>
     </FrameLayout>
 
-    <!-- 播放控制条 -->
+    <!-- 底部播放器（UI 简化 v1.42）：听读为主，播放器常驻底部、不折叠。
+         第一行：篇名＋时间（点按或上滑进阅读页，沿用 HandleGesture）；
+         第二行：细进度条；第三行：倍速数字 ｜ 退15 · 播放 · 进15 ｜ 循环三态 · 悬浮字幕。
+         倍速档位面板默认收起，点倍速数字才展开（SpeedPanelView 口径不变）。 -->
     <LinearLayout
         android:id="@+id/playerBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
-        android:background="@drawable/player_bg"
+        android:layout_marginTop="8dp"
+        android:background="@drawable/player_card"
         android:orientation="vertical"
-        android:padding="14dp">
+        android:paddingLeft="14dp"
+        android:paddingTop="10dp"
+        android:paddingRight="14dp"
+        android:paddingBottom="8dp">
 
-        <!-- 进入阅读界面：点按或上滑都打开当前音频的阅读页 -->
-        <TextView
+        <LinearLayout
             android:id="@+id/btnExpandReader"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center"
-            android:paddingBottom="8dp"
-            android:text="进入阅读界面"
-            android:textColor="#8A8174"
-            android:textSize="12sp" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:contentDescription="打开阅读页"
+            android:gravity="center_vertical"
+            android:minHeight="32dp"
             android:orientation="horizontal">
 
             <TextView
@@ -326,42 +288,23 @@
                 android:ellipsize="end"
                 android:maxLines="1"
                 android:text="未在播放"
-                android:textColor="#FFFFFF"
+                android:textColor="@color/ink"
                 android:textSize="15sp"
                 android:textStyle="bold" />
 
             <TextView
-                android:id="@+id/nowLoop"
+                android:id="@+id/nowPos"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="单曲循环 开"
-                android:textColor="#F0CDA0"
-                android:textSize="12sp" />
-        </LinearLayout>
-
-        <SeekBar
-            android:id="@+id/playerSeek"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:max="1000"
-            android:progressBackgroundTint="#5C564C"
-            android:progressTint="#F0CDA0"
-            android:thumbTint="#F0CDA0" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:orientation="horizontal">
+                android:text="0:00"
+                android:textColor="@color/muted"
+                android:textSize="11sp" />
 
             <TextView
-                android:id="@+id/nowPos"
-                android:layout_width="0dp"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="0:00"
-                android:textColor="#C8C1B4"
+                android:text=" / "
+                android:textColor="@color/muted"
                 android:textSize="11sp" />
 
             <TextView
@@ -369,88 +312,136 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="0:00"
-                android:textColor="#C8C1B4"
+                android:textColor="@color/muted"
                 android:textSize="11sp" />
+
+            <!-- 悬浮字幕钮：只留图标，亮起＝显示中（放篇名行右端，给下排控制钮让宽） -->
+            <TextView
+                android:id="@+id/btnOverlaySub"
+                android:layout_width="34dp"
+                android:layout_height="30dp"
+                android:layout_marginLeft="8dp"
+                android:contentDescription="悬浮字幕"
+                android:drawableLeft="@drawable/ic_subtitle"
+                android:gravity="center"
+                android:paddingLeft="7dp" />
         </LinearLayout>
+
+        <SeekBar
+            android:id="@+id/playerSeek"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:max="1000"
+            android:paddingLeft="0dp"
+            android:paddingRight="0dp"
+            android:progressBackgroundTint="#E5DED0"
+            android:progressTint="@color/ink"
+            android:thumbTint="@color/ink" />
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:gravity="center"
+            android:layout_marginTop="2dp"
+            android:gravity="center_vertical"
             android:orientation="horizontal">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="start|center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/btnSpeed"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:contentDescription="倍速"
+                    android:gravity="center"
+                    android:minWidth="48dp"
+                    android:paddingLeft="8dp"
+                    android:paddingRight="8dp"
+                    android:text="1.0×"
+                    android:textColor="@color/ink"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
 
             <TextView
                 android:id="@+id/btnBack15"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:drawableLeft="@drawable/ic_back15"
-                android:drawablePadding="5dp"
-                android:drawableTint="#FFFFFF"
-                android:paddingLeft="18dp"
-                android:paddingTop="8dp"
-                android:paddingRight="18dp"
-                android:paddingBottom="8dp"
-                android:text="15秒"
-                android:textColor="#FFFFFF"
-                android:textSize="15sp" />
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:contentDescription="后退 15 秒"
+                android:drawableTop="@drawable/ic_back15"
+                android:drawableTint="@color/ink"
+                android:gravity="center_horizontal"
+                android:paddingTop="6dp"
+                android:text="15"
+                android:textColor="@color/ink"
+                android:textSize="9sp" />
 
             <TextView
                 android:id="@+id/btnBarToggle"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginLeft="22dp"
-                android:layout_marginRight="22dp"
-                android:paddingLeft="22dp"
-                android:paddingTop="8dp"
-                android:paddingRight="22dp"
-                android:paddingBottom="8dp"
+                android:layout_width="52dp"
+                android:layout_height="52dp"
+                android:layout_marginLeft="10dp"
+                android:layout_marginRight="10dp"
+                android:background="@drawable/circle_ink"
+                android:contentDescription="播放或暂停"
+                android:gravity="center"
                 android:text="▶"
                 android:textColor="#FFFFFF"
-                android:textSize="19sp" />
+                android:textSize="18sp" />
 
             <TextView
                 android:id="@+id/btnFwd15"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:drawablePadding="5dp"
-                android:drawableRight="@drawable/ic_fwd15"
-                android:drawableTint="#FFFFFF"
-                android:paddingLeft="18dp"
-                android:paddingTop="8dp"
-                android:paddingRight="18dp"
-                android:paddingBottom="8dp"
-                android:text="15秒"
-                android:textColor="#FFFFFF"
-                android:textSize="15sp" />
-
-            <!-- v1.11.0 悬浮字幕钮：名字固定四字，状态靠样式（朱砂填充＝显示中，
-                 灰描边＝已隐藏），点击切换半圆钮显示/隐藏 -->
-            <TextView
-                android:id="@+id/btnOverlaySub"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginLeft="14dp"
-                android:paddingLeft="12dp"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:contentDescription="前进 15 秒"
+                android:drawableTop="@drawable/ic_fwd15"
+                android:drawableTint="@color/ink"
+                android:gravity="center_horizontal"
                 android:paddingTop="6dp"
-                android:paddingRight="12dp"
-                android:paddingBottom="6dp"
-                android:text="悬浮字幕"
-                android:textSize="12sp" />
+                android:text="15"
+                android:textColor="@color/ink"
+                android:textSize="9sp" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="end|center_vertical"
+                android:orientation="horizontal">
+
+                <!-- 循环三态钮：点一下 关→整书→单章（LoopSettings 唯一读写口） -->
+                <TextView
+                    android:id="@+id/nowLoop"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:contentDescription="循环"
+                    android:drawableLeft="@drawable/ic_loop"
+                    android:drawablePadding="2dp"
+                    android:gravity="center"
+                    android:paddingLeft="8dp"
+                    android:paddingRight="8dp"
+                    android:textSize="11sp" />
+            </LinearLayout>
         </LinearLayout>
 
         <LinearLayout
             android:id="@+id/speedRow"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:orientation="horizontal" />
+            android:layout_marginTop="4dp"
+            android:orientation="horizontal"
+            android:visibility="gone" />
     </LinearLayout>
 
-    <!-- 底部三栏（v1.21.0 定案）：听读 / 复习 / 阅读计划 -->
+    <!-- 底部三栏（UI 简化 v1.42：图标＋两字，「阅读计划」改称「计划」） -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="52dp"
+        android:layout_height="58dp"
         android:orientation="horizontal">
 
         <Button
@@ -459,8 +450,12 @@
             android:layout_height="match_parent"
             android:layout_weight="1"
             android:background="#00000000"
+            android:drawableTop="@drawable/ic_nav_listen"
+            android:drawablePadding="1dp"
+            android:paddingTop="7dp"
+            android:stateListAnimator="@null"
             android:text="听读"
-            android:textSize="15sp" />
+            android:textSize="11sp" />
 
         <Button
             android:id="@+id/navReview"
@@ -468,8 +463,12 @@
             android:layout_height="match_parent"
             android:layout_weight="1"
             android:background="#00000000"
+            android:drawableTop="@drawable/ic_nav_review"
+            android:drawablePadding="1dp"
+            android:paddingTop="7dp"
+            android:stateListAnimator="@null"
             android:text="复习"
-            android:textSize="15sp" />
+            android:textSize="11sp" />
 
         <Button
             android:id="@+id/navPlan"
@@ -477,8 +476,12 @@
             android:layout_height="match_parent"
             android:layout_weight="1"
             android:background="#00000000"
-            android:text="阅读计划"
-            android:textSize="15sp" />
+            android:drawableTop="@drawable/ic_nav_plan"
+            android:drawablePadding="1dp"
+            android:paddingTop="7dp"
+            android:stateListAnimator="@null"
+            android:text="计划"
+            android:textSize="11sp" />
     </LinearLayout>
 </LinearLayout>
 

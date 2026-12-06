@@ -119,17 +119,17 @@ public class SettingsActivity extends Activity {
         addSegRow(root, "繁简", new String[]{"简体", "繁体"},
                 readerPrefs.getBoolean("trad", true) ? 1 : 0,
                 idx -> readerPrefs.edit().putBoolean("trad", idx == 1).apply());
-        addShowRow(root, "繁简", "showTradBtn");
+        addShowRow(root, "繁简", "showTradBtn", true);
 
         addSegRow(root, "排版", new String[]{"横排", "竖排"},
                 readerPrefs.getBoolean("vertical", false) ? 1 : 0,
                 idx -> readerPrefs.edit().putBoolean("vertical", idx == 1).apply());
-        addShowRow(root, "横竖排", "showVertBtn");
+        addShowRow(root, "横竖排", "showVertBtn", true);
 
         addSegRow(root, "注音", new String[]{"有注音", "无注音"},
                 readerPrefs.getBoolean("pinyin", true) ? 0 : 1,
                 idx -> readerPrefs.edit().putBoolean("pinyin", idx == 0).apply());
-        addShowRow(root, "注音", "showPinyinBtn");
+        addShowRow(root, "注音", "showPinyinBtn", true);
 
         // v1.27.0 古读标红：默认开；与阅读页共用 reader_prefs/gdRed，阅读页打开时读取
         addSegRow(root, "古读标红", new String[]{"开", "关"},
@@ -147,7 +147,7 @@ public class SettingsActivity extends Activity {
         addSegRow(root, "字号", new String[]{"小", "中", "大", "特大"},
                 clamp(readerPrefs.getInt("font", 1), 0, 3),
                 idx -> readerPrefs.edit().putInt("font", idx).apply());
-        addShowRow(root, "字号", "showFontBtn");
+        addShowRow(root, "字号", "showFontBtn", true);
 
         final int[] chunkVals = {10, 15, 20, 25, 0};
         int curChunk = chunkCharsNow();
@@ -634,16 +634,13 @@ public class SettingsActivity extends Activity {
 
     // ---------- 单曲循环（真源在 PlayerService，持久化沿用 reader_prefs/loop） ----------
 
+    // v1.42：循环读写收归 LoopSettings（首页、阅读页、篇目页、本页同一入口）
     private boolean loopSingleNow() {
-        PlayerService svc = PlayerService.instance;
-        if (svc != null) return svc.loopEnabled;
-        return readerPrefs.getBoolean("loop", true);
+        return LoopSettings.loopOn(this);
     }
 
     private void setLoopSingle(boolean on) {
-        PlayerService svc = PlayerService.instance;
-        if (svc != null) svc.setLoopEnabled(on); // 服务内部同步写 reader_prefs/loop
-        else readerPrefs.edit().putBoolean("loop", on).apply();
+        LoopSettings.setLoopOn(this, on);
     }
 
     /** 多选钮样式（与 styleChips 同一套视觉：朱砂填充＝已勾选，描边＝未勾选） */
@@ -766,9 +763,14 @@ public class SettingsActivity extends Activity {
 
     /** 一行「『X』按钮＋显示/隐藏状态钮」，状态写 reader_prefs 的显隐键（默认显示） */
     private void addShowRow(LinearLayout root, String btnName, String key) {
+        addShowRow(root, btnName, key, false);
+    }
+
+    /** v1.42：inAaMenu＝该项已收进阅读页右上「Aa」菜单，文案改称菜单项 */
+    private void addShowRow(LinearLayout root, String btnName, String key, boolean inAaMenu) {
         LinearLayout row = rowLine();
         TextView lab = new TextView(this);
-        lab.setText("「" + btnName + "」按钮");
+        lab.setText(inAaMenu ? "「Aa」菜单里的「" + btnName + "」" : "「" + btnName + "」按钮");
         lab.setTextSize(13);
         lab.setTextColor(getColor(R.color.muted));
         lab.setLayoutParams(new LinearLayout.LayoutParams(

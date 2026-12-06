@@ -1,0 +1,24 @@
+  PASS loop=false,scope=book -> OFF
+  PASS loop=false,scope=chapter -> OFF（关态不看范围）
+  PASS loop=true,scope=book -> BOOK
+  PASS loop=true,scope=chapter -> CHAPTER
+  PASS OFF.next -> BOOK
+  PASS BOOK.next -> CHAPTER
+  PASS CHAPTER.next -> OFF
+  PASS 点三下回到原态
+  PASS OFF 写回再读一致
+  PASS BOOK 写回再读一致
+  PASS CHAPTER 写回再读一致
+  PASS OFF 不改范围偏好
+  PASS BOOK 写范围=整书
+  PASS CHAPTER 写范围=单章
+  PASS loopOn 口径
+  PASS OFF 钮字不含开/关
+  PASS OFF 钮字极简（≤2 字）
+  PASS BOOK 钮字不含开/关
+  PASS BOOK 钮字极简（≤2 字）
+  PASS CHAPTER 钮字不含开/关
+  PASS CHAPTER 钮字极简（≤2 字）
+  PASS 单章与整书钮字可区分
+  PASS 提示语三态各异
+LoopModeHarness: 23/23

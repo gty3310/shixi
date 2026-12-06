@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 底部播放器（UI 简化 v1.42）：纸白圆角卡，浅描边，取代墨黑播放条 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <corners android:radius="20dp" />
+    <solid android:color="#FFFFFF" />
+    <stroke android:width="1dp" android:color="#E5DED0" />
+</shape>
