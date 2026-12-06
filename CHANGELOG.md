@@ -3,6 +3,25 @@
 本项目按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 维护，
 版本号遵循语义化版本。每版条目记发布提交短 hash 与对比链接。
 
+## [1.46.1] - 未发布（开发完成待审；未打 tag）
+
+需求与设计：用户 2026-12-06 真机实测 v1.46.0 后报告两 bug 并亲令一两版内全改。Bug 甲根因由本机诊断证实；Bug 乙主因由 Claude 经 Agent Guild Issue #11 提交根因分析（`docs/shixi/pass-count-dedupkey-collision-2026-12-06.md`，agent-guild 仓），父级逐行对 0eb542d 源码核实全部属实后改定本版修法优先级——先前诊断的「匹配失败静默失效」降为次要（真实存在、作第二道防线一并修），「dedupKey 碰撞基本排除」的旧判断作废。提交：f599655（甲）、a31c8e2（乙主因）、3f263b5（乙可观测性）、3039dfb（回归存档）
+
+### 修复
+- AI 记遍数恒报「没网」（Bug 甲）：AndroidManifest 缺 `ACCESS_NETWORK_STATE`，`AiChatClient.isOnline()` 恒为 false、请求从未发出，建议通道线上路与 AppUpdater 的 Wi-Fi 判定同受其害（服务端 golden 联测绕过 App 故未暴露，属验证盲区）。补权限；在线判定改用 `getActiveNetwork`＋`NetworkCapabilities(INTERNET)`，明确不要求 `NET_CAPABILITY_VALIDATED`（国内验证端点不通、要求它会亲手制造假阴性）；能力集判定抽纯逻辑 `NetState` 并配 harness。失败口径按段分档（连接段失败＝连不上云端、读超时＝服务太慢、404＝未部署、其余非 2xx＝服务异常），文案集中 `friendly()` 一处
+- 播完一章不自动记遍（Bug 乙主因，dedupKey 碰撞）：自动键 `auto|sessionId|bookId|章序|a{attempt}`／`auto|sessionId|trackId|p{playId}` 中，sessionId 自 v1.35.0 起永久沿用、attempt 每次装载归 1、playId 每进程从头数，而 seen 集合永久——第二天再听、同进程切篇回来再听，键与历史完全相同，事件在记账入口被静默丢弃；手动路径用 UUID 键故正常，与症状严丝合缝。改法：PassMonitor 每开一遍新的（装载/跨章/回绕/拖回重听，即旧计数器自增的每一处）生成新 passId（UUID），键改 `auto|<passId>|<bookId>|<章序>`／`auto|<passId>|<trackId>`；同一遍内共用同一 passId，幂等不破；崩溃补记走快照现成键不受影响；sessionId/attempt/playId 保留作诊断与快照兼容、不再承担唯一性。判定口径（起播点/拖动/末句门/循环/跟读/倍速）一律未动
+- **数据说明（必须写明）**：自 v1.35.0（2026-11-28）以来被去重误丢的自动遍数**没有在任何地方留下记录**（丢弃发生在写账之前），无法从数据补回；只能由用户按印象用手动步进器补记。本版起被去重丢弃的事件计数并写诊断流水（正常应≈0）
+- 识读标志泄漏：ReaderActivity 识读出错回调只复位 reciteOn、漏复位 `PlayerService.chapterSuspended`（stopRecite/onDestroy 都有复位），标志残留后首页与阅读页章监测双双停摆到进程重启——已对齐复位口径
+
+### 改进
+- 章监测可观测性（第二道防线）：建表逻辑抽纯逻辑 `ChapterTable`（不丢章：无时间轴章零宽占位、下标恒对齐、永不误记；末句起点越界回落 -1；全无时间轴判 empty），PassMonitor 加空章跳过守卫；建表结果以原因码存状态，首页播放卡与阅读页底卡共用一行状态明示（已匹配《某书》·共 N 章·监测中／未匹配·不会自动记遍＋原因；今日去重丢弃 >0 时一并明示）；监测没开但章能定位时播放条给手动「听完记一遍」兜底钮（仍走 `PassCounter.recordManualFinish` 唯一入口）；本机诊断流水 `PassDiagLog`（LOAD/COMMIT/CHAPTER_SUSPECT/DEDUP_DROP，64KB 滚动、只存本机不上网）＋设置页「播放监测诊断」查看
+
+### 验收
+- 新增 `NetStateHarness` 19/19（含「有 INTERNET、无 VALIDATED ⇒ 在线」及八种能力组合全枚举）；新增 `PassIntegrationHarness` 346/346（真实书包驱动 ChapterTable＋PassMonitor＋共享永久去重集合：论语逐篇五种模式、冷启章身/章尾恢复、整本连播、结构守卫、碰撞复现场景同章三听记满 3 次、随机序列 90 轮记账恰为期望、全程去重丢弃为 0）
+- 全量回归不倒退：AiPassPlannerHarness 77/77；AiSuggestionHarness 68/68；BookCardHarness 60/60；BookCountHarness 11/11；BookDurationHarness 42/42；ChapterStatHarness 38/38；CompletionHarness 13/13；HandleHarness 8/8；LoopModeHarness 23/23；ModelPlanHarness 14/14（run.sh 联网通过）；NoteCueHarness 49/49；NoteCueSliceHarness 108/108；NotesHarness 6/6；PassHarness 33/33；PassEndHarness 19/19；PlanHarness 43/43；ResumeHarness 19/19；SpeedHarness 14/14；SpeedControlHarness 34/34；TtsHarness 65/65；UpdateHarness 62/62；V1370Harness 24/24；reader_note（node）20/20；ChapterEditHarness 34/36（v1.38 起既有日期敏感基线，未倒退）；JudgeHarness 需数据入参未跑（与基线同）；`tools/check_single_writer.sh` 绿灯（passId 只改键的生成、手动兜底走既有唯一入口、去重计数是诊断偏好非遍数账，红线一自查通过）
+- 构建与包身份：`bash build-manual.sh` 全量通过，aapt badging 实测 versionCode 72 / versionName 1.46.1，`aapt dump permissions` 实测 `ACCESS_NETWORK_STATE` 在位；APK size 43153986、md5 5b08c1dcff6f5d968d3ceb98bee2e9ac、sha256 a9d7fdb3b260745f1bf9133095e7fe5591aa5d744c724868a3fbc303e4aadb34
+- 未验（如实）：本机无 KVM、安卓模拟器起不来，未做模拟器/真机验证——真机待验清单：①AI 记遍数在 4G 与 Wi-Fi 下各发一句，均应正常解析出确认卡；②播完一章看遍数 +1 且播放卡状态行显示已匹配书名与章数；③专验旧症状两种情形——同一章隔天再听应再 +1、听别篇再回来听应再 +1，单章循环每圈各 +1；④状态行不应出现「今日去重丢弃」字样（出现即把设置→播放监测诊断内容回报）；⑤系统 TTS 中文朗读效果（v1.46.0 遗留项）
+
 ## [1.46.0] - 未发布（开发完成待审；未打 tag）
 
 需求与设计：Claude 的 UI 简化第一期（Issue #5 提案＋PR #4 实现，分支 `ccr-5ca42ad5-a6pltk`，设计稿 `docs/ui-simplify/DESIGN.md`、说明 `docs/ui-simplify/FOR-MUSE.md`）；用户看过设计稿整体认可后由 Claude 开 PR，Muse 评审定「改后 merge」——合入顺序为先本地四版栈、后 PR，冲突以本地栈为准（悬浮钮斜笔三星＋建议角标不收进菜单、不动位置形态）。路线图：`docs/ai-chat-bubble/ROADMAP-V2.md` v1.46.0 条目（阅读器顺延 v1.47.0、笔记/搜句 v1.48.0、打卡 v1.49.0、设置注册表 v1.50.0、答疑 v1.51.0）
