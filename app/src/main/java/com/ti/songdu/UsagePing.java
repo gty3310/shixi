@@ -7,7 +7,7 @@ import java.util.TimeZone;
 import java.util.regex.Pattern;
 
 /**
- * 匿名使用人数统计（v1.47.0）的纯逻辑——无 Android 依赖，桌面 harness 直驱本类。
+ * 匿名使用人数统计（v1.48.0）的纯逻辑——无 Android 依赖，桌面 harness 直驱本类。
  *
  * 目的只有一个：不登录也能知道「大概有多少台手机在用」。做法是「匿名心跳」：
  * App 首次打开随机生成一个安装编号（UUID，与人、手机、账号都对不上），

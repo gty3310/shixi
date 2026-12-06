@@ -4,7 +4,7 @@ import java.util.TimeZone;
 import java.util.UUID;
 
 /**
- * v1.47.0 匿名使用人数统计桌面 harness：直驱 UsagePing 纯逻辑。
+ * v1.48.0 匿名使用人数统计桌面 harness：直驱 UsagePing 纯逻辑。
  *
  * 运行：javac --release 8 -encoding UTF-8 -d /tmp/usage-harness \
  *   -sourcepath app/src/main/java tools/usage_harness/UsagePingHarness.java \

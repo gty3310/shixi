@@ -518,7 +518,7 @@ public class SettingsActivity extends Activity {
         rowLog.addView(logGo);
         rowLog.setOnClickListener(v -> WhatsNew.show(this));
         root.addView(rowLog);
-        // 匿名使用人数统计（v1.47.0，用户 2026-12-06 批准）：默认开，关掉即不再发送
+        // 匿名使用人数统计（v1.48.0，用户 2026-12-06 批准）：默认开，关掉即不再发送
         addSegRow(root, "匿名统计使用人数", new String[]{"开", "关"},
                 UsageReporter.isEnabled(this) ? 0 : 1,
                 idx -> UsageReporter.setEnabled(this, idx == 0));

@@ -82,6 +82,11 @@
             android:name=".HelpActivity"
             android:exported="false" />
 
+        <!-- 今日一句：四屏默想（这一句 / 注解 / 默想 / 完成） -->
+        <activity
+            android:name=".DailyActivity"
+            android:exported="false" />
+
         <!-- v1.24.0 就绪通知点装落点（透明页，只转交 AppUpdater.installReady） -->
         <activity
             android:name=".UpdateInstallActivity"

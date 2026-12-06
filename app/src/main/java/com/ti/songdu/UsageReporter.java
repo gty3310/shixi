@@ -11,7 +11,7 @@ import java.util.TimeZone;
 import java.util.UUID;
 
 /**
- * 匿名使用人数统计（v1.47.0）的 Android 侧：安装编号的保管与每日一次的上报。
+ * 匿名使用人数统计（v1.48.0）的 Android 侧：安装编号的保管与每日一次的上报。
  * 判定逻辑都在 {@link UsagePing}（纯逻辑、有 harness），本类只管存取与发请求。
  *
  * · 安装编号：首次需要时用 UUID 随机生成，存本机偏好；与人、设备都对不上。
