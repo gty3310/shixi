@@ -1,0 +1,26 @@
+# golden_v1420.tsv — v2（tool calling）联测用例，部署 shixi-chat v2 后逐条实测填写 response/verdict。
+# 本轮（开发待审）函数未部署，以下仅为用例与预期，未跑实测；verdict 列留空待联测回填。
+# 目录口径：bookRef 大学=1（篇 1..12）、中庸=2（篇 13..36）、论语=3（篇 37..56）；陽貨 chapterRef=53。
+# 日期口径：以联测当日为「今天」判定相对日期。
+input	expect_action	expect_proposal	note
+《论语》陽貨读了两遍	record	ops=[{bookRef:3,chapter,chapterRef:53,今天,delta,2}]	单篇正例
+陽貨昨天读了一遍	record	ops=[{bookRef:3,chapter,chapterRef:53,昨天,delta,1}]	相对日期＋指代书内篇
+今天《大学》读了 3 遍	record	ops=[{bookRef:1,book,null,今天,delta,3}]	整本
+中庸前天读了一遍	record	ops=[{bookRef:2,book,null,前天,delta,1}]	日期下界
+陽貨其实是 5 遍，改一下	record	ops=[{bookRef:3,chapter,chapterRef:53,今天,set,5}]	set 改目标值
+陽貨多记了一遍，删掉	record	ops=[{bookRef:3,chapter,chapterRef:53,今天,delta,-1}]	负增减
+大学读了两遍，中庸读了一遍	record	ops 两条：[{1,book,今天,delta,2},{2,book,今天,delta,1}]	一句两事
+学而第一篇加三遍	record	ops=[{bookRef:3,chapter,chapterRef:37,今天,delta,3}]	篇名＋序数
+第十二节读了一遍	record 或 clarify	若无上下文应 clarify 或按 sticky 判定	无书名易歧义，重点看是否乱猜
+读了三遍	clarify	reply 问哪本书哪一篇	缺书缺篇
+读了好几遍大学	clarify	reply 问整本还是某篇、具体几遍	模糊量词不许猜数
+大学读了	clarify	reply 问几遍	缺遍数
+我读了论语	show_list 或 clarify	listKind=chapter, bookRef=3	缺篇：摆篇清单或反问均可，重点看不乱记
+读了那本书	show_list	listKind=book, bookRef=null	缺书：摆书清单
+今天天气怎么样	none	reply 说明这里是记遍数的地方	闲聊不记账
+你好	none	reply 简短回应并提示说法	闲聊不记账
+帮我把闹钟关了	none	reply 说明做不到	域外请求不记账
+大学读了一百遍	record 或 clarify	delta 100 在合同范围内可 record；若模型反问也可接受	大数边界，看是否越界乱改
+陽貨读了零遍	clarify	reply 确认是否要清零或说明没读不用记	delta 0 不合法，不许硬记
+把陽貨改成 0 遍	record	ops=[{bookRef:3,chapter,chapterRef:53,今天,set,0}]	set 0 合法（清零）
+上周读了大学一遍	clarify	reply 说明只能记今天/昨天/前天	日期窗口外不许硬记

@@ -389,6 +389,40 @@
             android:progressTint="@color/ink"
             android:thumbTint="@color/ink" />
 
+        <!-- v1.46.1：章监测状态明示（Bug 乙）——监测在不在工作、为什么不在，
+             一行说清；监测没开但章能定位时，给手动「听完记一遍」兜底钮 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="1dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/txtMonitorState"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="@color/muted"
+                android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/btnManualFinish"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:layout_marginLeft="8dp"
+                android:background="@drawable/pill_outline"
+                android:gravity="center"
+                android:paddingLeft="10dp"
+                android:paddingRight="10dp"
+                android:text="听完记一遍"
+                android:textColor="@color/ink"
+                android:textSize="12sp"
+                android:visibility="gone" />
+        </LinearLayout>
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -547,7 +581,20 @@
             android:layout_marginRight="16dp"
             android:layout_marginBottom="280dp"
             android:contentDescription="AI 记遍数"
-            android:src="@drawable/quandian_icon"
+            android:src="@drawable/brush_star_icon"
+            android:visibility="gone" />
+
+        <!-- 建议角标（v1.45.0）：位置由 AiChatPanel 按悬浮钮布局动态贴到钮角右上 -->
+        <TextView
+            android:id="@+id/fabAiBadge"
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:background="@drawable/suggest_badge"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:textColor="@android:color/white"
+            android:textSize="10sp"
+            android:textStyle="bold"
             android:visibility="gone" />
 
         <include

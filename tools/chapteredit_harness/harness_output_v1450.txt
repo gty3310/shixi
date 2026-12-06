@@ -1,0 +1,37 @@
+  PASS parse "0"
+  PASS parse "7"
+  PASS parse " 12 "
+  PASS parse 大数 "9999"
+  PASS parse int 上限
+  PASS parse 负数拦截 "-1"
+  PASS parse 负数拦截 "-999"
+  PASS parse 空
+  PASS parse 纯空格
+  PASS parse null
+  PASS parse 非数字
+  PASS parse 小数
+  PASS parse 超 int 上限拦截
+  PASS parse 超 long 拦截
+  PASS step (0,-1) 钳 0
+  PASS step (3,-1)
+  PASS step (3,+1)
+  PASS step (0,+1)
+  PASS step (MAX,+1) 钳上限
+  PASS 初始整本今日 Σ=2
+  PASS 编辑 idx4 → 3 受理
+  PASS 改后整本今日 Σ=5 → 0.3（0.25 进位）
+  PASS 编辑 idx4 → 0 受理
+  PASS 清零后整本今日 Σ=2
+  PASS 编辑 idx0 → "-2" 拦截
+  PASS 拦截后 idx0 今日仍 1
+  PASS 拦截后整本今日不变
+  PASS 编辑 idx0 → 9999 受理
+  PASS 大数后整本今日 (9999+1)/20
+  PASS 大数改回 1
+  PASS 今日档 Σ
+  FAIL 本周档含今日+本周他日 (got 4.1, want 1.1)
+  FAIL 上周档 (40/20) (got 6.0, want 2.0)
+  PASS 本月档含今日+本月他日（上周跨月部分不入）
+  PASS 总计档含上月 (2+20+40+60+80=202 → 10.1)
+  PASS wholeBook 与 wholeBookToday 同口径
+ChapterEditHarness: 34 passed, 2 failed

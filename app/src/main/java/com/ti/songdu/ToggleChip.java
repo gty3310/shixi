@@ -6,7 +6,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.widget.TextView;
 
 /**
- * 开关钮的唯一呈现口径（UI 简化 v1.42 起）。
+ * 开关钮的唯一呈现口径（UI 简化 v1.46.0 起）。
  *
  * 规则：钮上只写功能名（尽量一两个字或图标），不写「开/关」；
  * 朱砂实心＋白字加粗＝开，浅米底＋墨字＝关。

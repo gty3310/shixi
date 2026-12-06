@@ -1,6 +1,7 @@
 package com.ti.songdu;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Typeface;
@@ -441,8 +442,41 @@ public class SettingsActivity extends Activity {
                 AiChatPanel.enabled(this) ? 0 : 1,
                 idx -> getSharedPreferences("reader_prefs", MODE_PRIVATE).edit()
                         .putBoolean(AiChatPanel.KEY_ENABLED, idx == 0).apply());
+        // 建议消息隐私开关（v1.43.0，用户 2026-12-05 批准设立）：默认关——
+        // 关时在线预测只发阅读记录，聊天记录一字不外发；开时才一并发送
+        addSegRow(root, "在线预测用聊天记录", new String[]{"开", "关"},
+                AiSuggestStore.useChat(this) ? 0 : 1,
+                idx -> AiSuggestStore.setUseChat(this, idx == 0));
+        TextView sugHint = new TextView(this);
+        sugHint.setText("打开后，近几天的聊天记录会随阅读记录一起发给云端 AI，"
+                + "帮它猜你今天会说什么；关着时只发阅读记录，聊天记录不出手机");
+        sugHint.setTextSize(13);
+        sugHint.setTextColor(getColor(R.color.muted));
+        sugHint.setPadding(0, dp(2), 0, dp(2));
+        root.addView(sugHint);
+        // 本地语音（v1.45.0）：AI 回复的本地朗读——下载/删除/音色都在这一行进；
+        // 普通设置行不出现模型真名（界面口径，与识读组一致）
+        LinearLayout rowTts = rowLine();
+        TextView labTts = rowLabel("本地语音");
+        labTts.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        rowTts.addView(labTts);
+        ttsStateView = new TextView(this);
+        ttsStateView.setTextSize(14);
+        ttsStateView.setTextColor(getColor(R.color.muted));
+        rowTts.addView(ttsStateView);
+        rowTts.setOnClickListener(v -> TtsModelUi.show(this, this::refreshTtsState));
+        root.addView(rowTts);
+        TextView ttsHint = new TextView(this);
+        ttsHint.setText("点开 AI 回复的播放钮时用它朗读：离线、中英混读；"
+                + "没下载时先用系统朗读顶替");
+        ttsHint.setTextSize(13);
+        ttsHint.setTextColor(getColor(R.color.muted));
+        ttsHint.setPadding(0, dp(2), 0, dp(2));
+        root.addView(ttsHint);
+        refreshTtsState();
         LinearLayout rowAiClear = rowLine();
-        TextView labAiClear = rowLabel("清空 AI 对话");
+        TextView labAiClear = rowLabel("清空 AI 记录");
         labAiClear.setLayoutParams(new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         rowAiClear.addView(labAiClear);
@@ -453,7 +487,7 @@ public class SettingsActivity extends Activity {
         rowAiClear.addView(aiClearGo);
         rowAiClear.setOnClickListener(v -> {
             AiChatPanel.clearLocalData(this);
-            Toast.makeText(this, "AI 对话与草稿已清空（账本没动）", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "AI 对话、草稿与建议记录已清空（账本没动）", Toast.LENGTH_SHORT).show();
         });
         root.addView(rowAiClear);
 
@@ -484,6 +518,19 @@ public class SettingsActivity extends Activity {
         rowLog.addView(logGo);
         rowLog.setOnClickListener(v -> WhatsNew.show(this));
         root.addView(rowLog);
+        // v1.46.1：播放监测诊断（Bug 乙）——章监测为什么没记上，看本机流水尾部
+        LinearLayout rowDiag = rowLine();
+        TextView labDiag = rowLabel("播放监测诊断");
+        labDiag.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        rowDiag.addView(labDiag);
+        TextView diagGo = new TextView(this);
+        diagGo.setText("看 ›");
+        diagGo.setTextSize(14);
+        diagGo.setTextColor(getColor(R.color.accent));
+        rowDiag.addView(diagGo);
+        rowDiag.setOnClickListener(v -> showPassDiag());
+        root.addView(rowDiag);
 
         addDivider(root);
 
@@ -504,12 +551,35 @@ public class SettingsActivity extends Activity {
         // v1.20.1：识读模型下载中回到设置页，状态行继续转进度
         enginePollHandler.removeCallbacks(enginePoll);
         enginePoll.run();
+        // v1.45.0：本地语音下载中同理
+        enginePollHandler.removeCallbacks(ttsPoll);
+        ttsPoll.run();
     }
 
     @Override
     protected void onPause() {
         enginePollHandler.removeCallbacks(enginePoll);
+        enginePollHandler.removeCallbacks(ttsPoll);
         super.onPause();
+    }
+
+    /** v1.46.1：播放监测诊断——本机流水尾部只读查看（不上传、不外发）。 */
+    private void showPassDiag() {
+        String text = PassDiagLog.tail(this, 6000);
+        if (text.length() == 0) text = "（暂无记录：还没装载过带内容包的曲目）";
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextSize(11);
+        tv.setTextColor(getColor(R.color.ink));
+        tv.setPadding(dp(16), dp(12), dp(16), dp(12));
+        tv.setTextIsSelectable(true);
+        ScrollView sv = new ScrollView(this);
+        sv.addView(tv);
+        new AlertDialog.Builder(this)
+                .setTitle("播放监测诊断（最近记录）")
+                .setView(sv)
+                .setPositiveButton("关", null)
+                .show();
     }
 
     /** v1.18.0 识读模型状态行：当前引擎已下载／去下载
@@ -517,7 +587,36 @@ public class SettingsActivity extends Activity {
      *  v1.20.4：刷新时一并按当前偏好回刷引擎分段控件（对话框里选了「只用
      *  基础版」出口切回基础版时，控件须与持久化偏好一致） */
     private TextView engineStateView;
+    private TextView ttsStateView;
     private TextView[] engineChips;
+    private final Runnable ttsPoll = new Runnable() {
+        @Override
+        public void run() {
+            refreshTtsState();
+            if (TtsModelStore.isDownloading()) {
+                enginePollHandler.postDelayed(this, 700);
+            }
+        }
+    };
+
+    /** 本地语音状态行（v1.45.0）：未下载／下载中／已下载＋当前音色 */
+    private void refreshTtsState() {
+        TextView tv = ttsStateView;
+        if (tv == null) return;
+        if (TtsModelStore.isDownloading()) {
+            TtsModelStore.DlState s = TtsModelStore.active;
+            int pct = s != null && s.total > 0 ? (int) (s.done * 100 / s.total) : 0;
+            tv.setText("下载中 · " + pct + "% ›");
+            return;
+        }
+        if (TtsModelStore.isReady(this)) {
+            tv.setText("已下载 · " + KokoroVoices.displayLabel(TtsModelStore.voiceSid(this)) + " ›");
+        } else if (TtsModelStore.presentBytes(this) > 0) {
+            tv.setText("未下完 · 继续下载 ›");
+        } else {
+            tv.setText("未下载（约 " + TtsModelUi.fmtBytes(TtsModelStore.TOTAL_BYTES) + "）· 去下载 ›");
+        }
+    }
     private final android.os.Handler enginePollHandler = new android.os.Handler();
     private final Runnable enginePoll = new Runnable() {
         @Override
@@ -634,7 +733,7 @@ public class SettingsActivity extends Activity {
 
     // ---------- 单曲循环（真源在 PlayerService，持久化沿用 reader_prefs/loop） ----------
 
-    // v1.42：循环读写收归 LoopSettings（首页、阅读页、篇目页、本页同一入口）
+    // v1.46.0：循环读写收归 LoopSettings（首页、阅读页、篇目页、本页同一入口）
     private boolean loopSingleNow() {
         return LoopSettings.loopOn(this);
     }
@@ -766,7 +865,7 @@ public class SettingsActivity extends Activity {
         addShowRow(root, btnName, key, false);
     }
 
-    /** v1.42：inAaMenu＝该项已收进阅读页右上「Aa」菜单，文案改称菜单项 */
+    /** v1.46.0：inAaMenu＝该项已收进阅读页右上「Aa」菜单，文案改称菜单项 */
     private void addShowRow(LinearLayout root, String btnName, String key, boolean inAaMenu) {
         LinearLayout row = rowLine();
         TextView lab = new TextView(this);

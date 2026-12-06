@@ -3,6 +3,117 @@
 本项目按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 维护，
 版本号遵循语义化版本。每版条目记发布提交短 hash 与对比链接。
 
+## [1.46.1] - 2026-12-06
+
+发布提交：待回填（本版由发版流程回填） · 对比：https://github.com/gty3310/shixi/compare/v1.46.0...v1.46.1 · 需求与设计：用户 2026-12-06 真机实测 v1.46.0 后报告两 bug 并亲令一两版内全改。Bug 甲根因由本机诊断证实；Bug 乙主因由 Claude 经 Agent Guild Issue #11 提交根因分析（`docs/shixi/pass-count-dedupkey-collision-2026-12-06.md`，agent-guild 仓），父级逐行对 0eb542d 源码核实全部属实后改定本版修法优先级——先前诊断的「匹配失败静默失效」降为次要（真实存在、作第二道防线一并修），「dedupKey 碰撞基本排除」的旧判断作废。提交：f599655（甲）、a31c8e2（乙主因）、3f263b5（乙可观测性）、3039dfb（回归存档）
+
+### 修复
+- AI 记遍数恒报「没网」（Bug 甲）：AndroidManifest 缺 `ACCESS_NETWORK_STATE`，`AiChatClient.isOnline()` 恒为 false、请求从未发出，建议通道线上路与 AppUpdater 的 Wi-Fi 判定同受其害（服务端 golden 联测绕过 App 故未暴露，属验证盲区）。补权限；在线判定改用 `getActiveNetwork`＋`NetworkCapabilities(INTERNET)`，明确不要求 `NET_CAPABILITY_VALIDATED`（国内验证端点不通、要求它会亲手制造假阴性）；能力集判定抽纯逻辑 `NetState` 并配 harness。失败口径按段分档（连接段失败＝连不上云端、读超时＝服务太慢、404＝未部署、其余非 2xx＝服务异常），文案集中 `friendly()` 一处
+- 播完一章不自动记遍（Bug 乙主因，dedupKey 碰撞）：自动键 `auto|sessionId|bookId|章序|a{attempt}`／`auto|sessionId|trackId|p{playId}` 中，sessionId 自 v1.35.0 起永久沿用、attempt 每次装载归 1、playId 每进程从头数，而 seen 集合永久——第二天再听、同进程切篇回来再听，键与历史完全相同，事件在记账入口被静默丢弃；手动路径用 UUID 键故正常，与症状严丝合缝。改法：PassMonitor 每开一遍新的（装载/跨章/回绕/拖回重听，即旧计数器自增的每一处）生成新 passId（UUID），键改 `auto|<passId>|<bookId>|<章序>`／`auto|<passId>|<trackId>`；同一遍内共用同一 passId，幂等不破；崩溃补记走快照现成键不受影响；sessionId/attempt/playId 保留作诊断与快照兼容、不再承担唯一性。判定口径（起播点/拖动/末句门/循环/跟读/倍速）一律未动
+- **数据说明（必须写明）**：自 v1.35.0（2026-11-28）以来被去重误丢的自动遍数**没有在任何地方留下记录**（丢弃发生在写账之前），无法从数据补回；只能由用户按印象用手动步进器补记。本版起被去重丢弃的事件计数并写诊断流水（正常应≈0）
+- 识读标志泄漏：ReaderActivity 识读出错回调只复位 reciteOn、漏复位 `PlayerService.chapterSuspended`（stopRecite/onDestroy 都有复位），标志残留后首页与阅读页章监测双双停摆到进程重启——已对齐复位口径
+
+### 改进
+- 章监测可观测性（第二道防线）：建表逻辑抽纯逻辑 `ChapterTable`（不丢章：无时间轴章零宽占位、下标恒对齐、永不误记；末句起点越界回落 -1；全无时间轴判 empty），PassMonitor 加空章跳过守卫；建表结果以原因码存状态，首页播放卡与阅读页底卡共用一行状态明示（已匹配《某书》·共 N 章·监测中／未匹配·不会自动记遍＋原因；今日去重丢弃 >0 时一并明示）；监测没开但章能定位时播放条给手动「听完记一遍」兜底钮（仍走 `PassCounter.recordManualFinish` 唯一入口）；本机诊断流水 `PassDiagLog`（LOAD/COMMIT/CHAPTER_SUSPECT/DEDUP_DROP，64KB 滚动、只存本机不上网）＋设置页「播放监测诊断」查看
+
+### 验收
+- 新增 `NetStateHarness` 19/19（含「有 INTERNET、无 VALIDATED ⇒ 在线」及八种能力组合全枚举）；新增 `PassIntegrationHarness` 346/346（真实书包驱动 ChapterTable＋PassMonitor＋共享永久去重集合：论语逐篇五种模式、冷启章身/章尾恢复、整本连播、结构守卫、碰撞复现场景同章三听记满 3 次、随机序列 90 轮记账恰为期望、全程去重丢弃为 0）
+- 全量回归不倒退：AiPassPlannerHarness 77/77；AiSuggestionHarness 68/68；BookCardHarness 60/60；BookCountHarness 11/11；BookDurationHarness 42/42；ChapterStatHarness 38/38；CompletionHarness 13/13；HandleHarness 8/8；LoopModeHarness 23/23；ModelPlanHarness 14/14（run.sh 联网通过）；NoteCueHarness 49/49；NoteCueSliceHarness 108/108；NotesHarness 6/6；PassHarness 33/33；PassEndHarness 19/19；PlanHarness 43/43；ResumeHarness 19/19；SpeedHarness 14/14；SpeedControlHarness 34/34；TtsHarness 65/65；UpdateHarness 62/62；V1370Harness 24/24；reader_note（node）20/20；ChapterEditHarness 34/36（v1.38 起既有日期敏感基线，未倒退）；JudgeHarness 需数据入参未跑（与基线同）；`tools/check_single_writer.sh` 绿灯（passId 只改键的生成、手动兜底走既有唯一入口、去重计数是诊断偏好非遍数账，红线一自查通过）
+- 构建与包身份：`bash build-manual.sh` 全量通过，aapt badging 实测 versionCode 72 / versionName 1.46.1，`aapt dump permissions` 实测 `ACCESS_NETWORK_STATE` 在位；APK size 43153986、md5 5b08c1dcff6f5d968d3ceb98bee2e9ac、sha256 a9d7fdb3b260745f1bf9133095e7fe5591aa5d744c724868a3fbc303e4aadb34
+- 未验（如实）：本机无 KVM、安卓模拟器起不来，未做模拟器/真机验证——真机待验清单：①AI 记遍数在 4G 与 Wi-Fi 下各发一句，均应正常解析出确认卡；②播完一章看遍数 +1 且播放卡状态行显示已匹配书名与章数；③专验旧症状两种情形——同一章隔天再听应再 +1、听别篇再回来听应再 +1，单章循环每圈各 +1；④状态行不应出现「今日去重丢弃」字样（出现即把设置→播放监测诊断内容回报）；⑤系统 TTS 中文朗读效果（v1.46.0 遗留项）
+
+## [1.46.0] - 未发布（开发完成待审；未打 tag）
+
+需求与设计：Claude 的 UI 简化第一期（Issue #5 提案＋PR #4 实现，分支 `ccr-5ca42ad5-a6pltk`，设计稿 `docs/ui-simplify/DESIGN.md`、说明 `docs/ui-simplify/FOR-MUSE.md`）；用户看过设计稿整体认可后由 Claude 开 PR，Muse 评审定「改后 merge」——合入顺序为先本地四版栈、后 PR，冲突以本地栈为准（悬浮钮斜笔三星＋建议角标不收进菜单、不动位置形态）。路线图：`docs/ai-chat-bubble/ROADMAP-V2.md` v1.46.0 条目（阅读器顺延 v1.47.0、笔记/搜句 v1.48.0、打卡 v1.49.0、设置注册表 v1.50.0、答疑 v1.51.0）
+
+### 改进
+- 首页播放条改纸白三行播放卡（`player_card` 替 `player_bg`，墨黑条退场）：第一行篇名＋时间＋字幕图标，第二行细进度条，第三行倍速数字｜退15·播放·进15｜循环三态钮；标题只写篇名（去掉「正在循环播放·／已暂停·」前缀）；播放卡空白处不再充当播放/暂停（防误触，篇名行点按/上滑进阅读页保留）；七颗倍速钮默认收起、点倍速数字展开
+- 首页顶栏收纳：添加书籍／帮助／设置／复制群消息四颗胶囊 → 「＋」＋「⋯」菜单两颗图标钮（去向不变）；「长按卡片可拖动排序」常驻提示删除、移入帮助页（功能保留）；底部导航纯文字 → 图标＋两字（听读／复习／计划）
+- 阅读页底栏改同款纸白卡：第一排播放控制（退/进 15 改圆箭头内嵌小「15」图标）、第二排注·念注·跟读·识读，统一 `ToggleChip` 呈现口径（亮起＝开，永不写开/关）；「循环开/关」＋「整书/单章」两钮合成为一颗三态钮（关→整书→单章）；字号／简繁／注音／竖排收进右上「Aa」菜单，仍受设置页显隐开关控制（四项全隐藏时 Aa 消失）
+- 帮助页、设置页文案同步新口径
+
+### 修复
+- 循环设置旧值覆盖：阅读页 `onResume` 会把本页旧循环值推回服务、覆盖在别处刚改的值——根因是循环偏好在首页/阅读页/篇目页/设置页有四份读写拷贝。本版新增 `LoopSettings`（循环设置唯一读写入口）＋ `LoopMode`（纯逻辑：三态↔双偏好唯一换算），四处拷贝收为一处，覆盖 bug 随之消除（红线二系统性收口）
+
+### 验收
+- 合并：PR #4 以 merge 提交合入本地栈顶（栈顶结构见发版报告）；冲突仅 circle_ink.xml 一处 add/add（内容等价，留本地份）；activity_main.xml 与 SettingsActivity.java 自动合并后回读核验——fabAiChat（斜笔三星图标）与 fabAiBadge 角标视图俱在、角标逻辑（AiChatPanel）未被触碰、设置页隐私开关行与「本地语音」行与 PR 的 addShowRow/LoopSettings 改动各保各的；PR 内「v1.42」字样一律改标 v1.46.0（注释 20 余处、harness 输出文件改名 harness_output_v1460.txt、FOR-MUSE 说明同步）
+- 新增 `LoopModeHarness` 23/23（tools/loopmode_harness，输出 `harness_output_v1460.txt`）
+- 全量回归（合并树）：AiPassPlannerHarness 77/77；AiSuggestionHarness 68/68；BookCardHarness 60/60；BookCountHarness 11/11；BookDurationHarness 42/42；ChapterStatHarness 38/38；CompletionHarness 13/13；HandleHarness 8/8；ModelPlanHarness 14/14（run.sh 联网取真实仓数据通过）；NoteCueHarness 49/49；NoteCueSliceHarness 108/108；NotesHarness 6/6；PassHarness 33/33；PassEndHarness 19/19；PlanHarness 43/43；ResumeHarness 19/19；SpeedHarness 14/14；SpeedControlHarness 34/34；TtsHarness 65/65；UpdateHarness 62/62；V1370Harness 24/24；reader_note（node）20/20；ChapterEditHarness 34/36（v1.38 起既有日期敏感基线，合并前后同值、未倒退）；JudgeHarness 需数据入参未跑（与基线同）；函数契约测试本版未动函数、沿用同代码 28/28 结论；`tools/check_single_writer.sh` 绿灯（本版不触记账写路径，红线一自查通过）
+- 构建与包身份：`bash build-manual.sh` 全量通过，aapt badging 实测 versionCode 71 / versionName 1.46.0；APK size 43149890、md5 a8c2d3c50cb98370475fa2e0a9a4d305、sha256 7ce240e582e831b65948acb21a00d3b6528ec547bd28186ca065c6fb32e2239f
+- 未验（如实）：本机无 KVM、安卓模拟器起不来，未做模拟器/真机验证——真机待验清单：①360dp 宽播放卡第三排拥挤度；②「⋯」菜单三项去向；③循环三态四处（首页/阅读页/篇目页/设置页）同步；④Aa 菜单显隐随设置页开关；⑤底部导航选中着色；⑥悬浮钮（斜笔三星＋角标）与新播放卡在首页的相对位置、点开悬浮小框后框体不被播放卡遮挡
+
+## [1.45.0] - 未发布（开发完成待审；未打 tag）
+
+需求与设计：用户 2026-12-06 拍板本地 TTS 选型（Kokoro int8，调研结论：单模型中英混读、约 140MB 上游整包、Apache-2.0）＋同日提出阅读器需求（路线图顺延：阅读器插为 v1.46.0，原 v1.45.0 笔记/搜句起顺延两位至 v1.47.0–v1.50.0）；路线图：`docs/ai-chat-bubble/ROADMAP-V2.md` v1.45.0 条目；任务清单：`docs/ai-chat-bubble/TASKLIST-V1450.md`
+
+### 新增
+- 本地语音（Kokoro）：AI 回复播放默认走端侧本地模型——`KokoroSpeaker` 实现既有 `ReplySpeaker` 接口（v1.44.0 接缝），OfflineTts（vendored sherpa-onnx，与 ASR 共用同一套 .so、零新增依赖）按句切分（`TtsSentenceChunker`：句末断句、超长按逗号切、再硬切，上限 60 字）逐句流式合成、AudioTrack 边合成边播，第一句出声不等整段；stop 语义与系统实现一致（回调中止合成＋停轨）；语速 1.0、不新增设置项。模型未下载/引擎失败时面板回退 `SystemTtsSpeaker` 并明示（本场首次播放 Toast 提示去设置下载），绝不静默失败或假装在播
+- 模型分发：新增 `TtsModelStore`，照 `AsrModelStore` 同一套机制（同仓 shixi-models、同 git trees 索引＋blobs 通道、2MiB 分片落盘续传、逐片验 md5、拼合验整件 size＋md5、清单与内置校验值逐项核对、前置阶段 90 秒上限）；模型包十件（model.int8.onnx／voices.bin／双 lexicon／tokens／三份 zh 规则 fst／espeak-ng-data.zip／dict.zip）不进 APK；zip 两件落盘后解压到子目录、验标记后删 zip 省空间，就绪判定对 zip 件看解压标记。计划构建抽纯逻辑 `TtsModelPlans`、配置组装抽纯逻辑 `KokoroConfigPlan`，与 App 共用一份实现
+- 设置「本地语音」：设置页 AI 组新增一行（状态：未下载（约 190 MB）／下载中 · N%／已下载 · 当前音色），点行进 `TtsModelUi` 单对话框（确认→进度→失败重试/完成；已下载为管理面：选音色、删除模型二次确认）；音色选择列中文音色 100 个（`KokoroVoices` 官方 sid 表：女声 zf_* sid 3–57 共 55、男声 zm_* sid 58–102 共 45，名号不连续照官方表逐个对位），点一行即保存并用 `KokoroSpeaker` 试听中英混读样例句；默认 sid 57（zf_099，调研终选候选之一），待用户真机试听后定。普通设置行不出现模型真名（守识读组既有界面口径）
+- 建议角标补做（设计稿欠账）：两宿主页覆盖层加 `fabAiBadge`（18dp 朱砂圆＋白边、内标本地建议条数），`AiChatPanel` 随悬浮钮布局变化把角标圆心贴到钮角右上（避开图标右下星星）；显隐口径抽纯逻辑 `SuggestBadgePolicy`——开关开＋今日缓存有本地建议＋今日未看过才显；建议产生沿用 v1.43 惰性口径：宿主 onResume 经 refreshFab 触发，缓存过期/标脏时只跑本地结算＋计算并存缓存（`computeLocalCache` 与 refreshSuggestions 共用同一条本地路径），不联网、不新增后台任务——设计稿触发点①「每天首次打开 App 时重算」的本地部分就此真落地（v1.43 条目记的「等效覆盖」改为真做）；打开聊天层即记已看（`AiSuggestStore` 角标已看日期，随「清空 AI 记录」一并清）、角标清除
+
+### 验收
+- 新增 `TtsHarness` 65/65（tools/tts_harness，输出 `harness_output_v1450.txt`）：KokoroVoices 官方 sid 表（计数 55/45/100、边界 sid、sid85＝zm_061 对官方表、默认 sid 合法）；TtsSentenceChunker（句末断句、超长逗号切不丢字、无标点硬切 60/60/10、空白丢弃）；TtsModelPlans 合成清单正反例（size/md5/extract_to 不符整单拒、缺分片点名、片和不符拒、已就绪跳过）＋staging 真实 kokoro 清单计划构建（10 计划、6 分片件共 94 片）；KokoroConfigPlan 稀疏 fixture（精确大小＋双解压标记正反、lexicon/ruleFsts 串组装）；SuggestBadgePolicy 六态矩阵
+- 全量回归：AiPassPlannerHarness 77/77；AiSuggestionHarness 68/68；BookCardHarness 60/60；BookCountHarness 11/11；BookDurationHarness 42/42；ChapterStatHarness 38/38；CompletionHarness 13/13；HandleHarness 8/8；ModelPlanHarness 14/14（run.sh 联网取真实仓数据通过）；NoteCueHarness 49/49；NoteCueSliceHarness 108/108；NotesHarness 6/6；PassHarness 33/33；PassEndHarness 19/19；PlanHarness 43/43；ResumeHarness 19/19；SpeedHarness 14/14；SpeedControlHarness 34/34；UpdateHarness 62/62；V1370Harness 24/24；reader_note（node）20/20；函数契约测试 19/19（本版未动函数，顺带跑）；输出存各 harness 目录 `harness_output_v1450.txt`（NoteCueSlice 为 `harness_output_v1450_slice.txt`）；`tools/check_single_writer.sh` 绿灯（本版不触记账写路径；角标已看日期是建议侧 UI 状态、随既有建议存储同卷同清，非计数存储，红线一自查通过）
+- 构建与包身份：`bash build-manual.sh` 全量通过，aapt badging 实测 versionCode 70 / versionName 1.45.0；APK size 43141187、md5 b98be4bb93afa7653a62d7fb28932539、sha256 bcd64dcfd616b8d0ecb3a3d425d4744c093b3f5ec0f08576d81ddcc39c93f730
+- 模型包与上传：上游官方包 kokoro-int8-multi-lang-v1_1（tar.bz2 147,031,220 B）已按 AsrModelStore 现行布局备好并上传 Gitee shixi-models 仓——98 件全部新建成功（94 分片＋4 整件，812 秒）、清单 kokoro 段最后合入（HTTP 200）；末尾以 App 只读令牌回读验证：仓内 kokoro blobs 98 个、清单 kokoro 文件 10 件、抽查 model.int8.onnx.part000 与 voices.bin.part025 的 bytes＋md5 与备包值逐字一致
+- 未验（如实）：本机无 KVM、安卓模拟器起不来，未做模拟器/真机验证——Kokoro JNI 真机发声与停止、默认音色听感与 100 音色试听、模型下载全程真机实测（桌面 harness 只验到计划构建与文件口径）、角标视觉位置、设置行状态流转均待真机验；配置组装的纯 JVM 自检只到路径与文件口径层，OfflineTts 原生创建未在本机跑通（无安卓运行时）
+- 与任务书不一致处：①实际下载量 190,611,733 B（约 190.6MB）而非约 140MB——140MB 是上游 tar.bz2 的 bzip2 压缩量，分片通道按原文件逐件传（onnx/voices 近乎不可压）且 espeak-ng-data 为保真未裁全语种数据；设置与文案一律按 190 MB 实数写，不拿压缩包大小冒充。②lexicon-gb-en.txt 未打包（配置只加载 us-en＋zh 两份，省约 6.4MB）。③调研脚本标注的 zm_060(sid85) 与官方 sid 表不符，音色表按官方表取 zm_061
+
+## [1.44.0] - 未发布（开发完成待审；未打 tag）
+
+需求与设计：用户 2026-12-05 定版（聊天层改底部悬浮小框＋悬浮钮换「斜笔三星」）、2026-12-06 晨纠正（每条 AI 回复带 ChatGPT 式操作排——播放/复制/点赞/点踩，用户原话本意即「这些都很重要」；纠正到达时面板代码尚未动，无返工）；路线图：`docs/ai-chat-bubble/ROADMAP-V2.md` v1.44.0 条目（本版为插入版，原 v1.44.0 笔记/搜句起整体顺延一位至 v1.45.0–v1.48.0）；任务清单：`docs/ai-chat-bubble/TASKLIST-V1440.md`
+
+### 新增
+- 聊天层改悬浮小框（用户定版形态）：点气泡后不再整页展开——底部浮起圆角长方形框，左右各留 16dp、底部留 16dp，四边露出原页面；框底换 24dp 圆角白底细边（新增 `chat_sheet_bg`）＋12dp elevation 阴影；遮罩层由半透明压暗改为全透明（背景全露出、点击收起逻辑不变，按用户「显得真正悬浮」口径取舍，待真机看）；框高由屏高 2/3 改为 3/5（约六成）。框内学 Facebook Messenger：气泡对话（用户靠右换 18dp 圆角墨底 `chat_bubble_user`、AI 靠左沿用 card_bg）、输入框换宣纸色胶囊底（`chat_input_bg`）、发送钮改 44dp 圆形墨底白箭头（`circle_ink`）。确认卡/清单卡/建议 chips 均为框内自适应容器、宽度随框收窄，行为与 pending 纪律与 v1.42/v1.43 逐字不变
+- 键盘跟随：MainActivity、ChapterListActivity 此前均未声明 windowSoftInputMode，本版补 `adjustResize`——键盘弹起时窗口缩高，底部锚定的悬浮框随之抬升、输入栏保持可见（真机待验）
+- AI 回复操作排（2026-12-06 纠正口径）：每条 AI 回复气泡下加一行四钮（ChatGPT 式排法：30dp 小钮、灰调 tint，闲置 muted 灰、选中 ink 墨色）——播放（喇叭图标，朗读该条全文，再点停、播放中换停止图标，收起聊天层即停）、复制（全文进剪贴板＋Toast「已复制」）、点赞、点踩（互斥单选、可再点取消）。用户自己的气泡不带这行；系统小注与确认/清单卡不带。点赞/点踩随聊天记录只存本机：上下文 JSON 每条加可选 `fb` 字段，恢复回放按条还原；发往云端的请求组装只读 role/text 两元、fb 永不外发（`AiPassPlanner` 注释已标明）；不在上下文里的临时气泡（失败提示等）反馈只记内存——它们本就不回放。本版只记录状态，不做云端回传
+- 发声接口接缝（前瞻）：新增 `ReplySpeaker` 接口＋`SystemTtsSpeaker` 实现（安卓系统 TTS：懒初始化、中文优先缺数据退系统默认、语速不干预＝系统默认、不为此加设置项；初始化失败明示「朗读不可用」）。用户已定方向：后续专门版本换端侧本地 TTS 模型（中英双语、离线），届时只换实现，UI 与状态逻辑不动；路线图横切事项已记此方向
+- 悬浮钮换定稿图标「斜笔三星」：用户 2026-12-05 选定（米白底与软件底色一致、墨笔斜置、笔尖三颗朱砂星）；定稿原图入仓存档 `docs/ai-chat-bubble/brush-star-icon-final.png`，入包图按现行规格（216×216、drawable-nodpi、圆形裁切）生成 `brush_star_icon.png`，首页与篇目页两处 FAB 换指它；旧 `quandian_icon.png` 退出 drawable-nodpi（圈点定稿图仍存 docs 存档，`DESIGN.md` 图标条已加改定注记）。角标核查：设计稿写的「有建议时钮角加朱砂角标」现行代码未实现（布局与代码均无角标视图），与新图标右下星星无冲突点；角标补做另行排版
+
+### 验收
+- 全量回归：AiPassPlannerHarness 77/77；AiSuggestionHarness 68/68；BookCardHarness 60/60；BookCountHarness 11/11；BookDurationHarness 42/42；ChapterStatHarness 38/38；CompletionHarness 13/13；HandleHarness 8/8；ModelPlanHarness 14/14；NoteCueHarness 49/49；NoteCueSliceHarness 108/108；NotesHarness 6/6；PassHarness 33/33；PassEndHarness 19/19；PlanHarness 43/43；ResumeHarness 19/19；SpeedHarness 14/14；SpeedControlHarness 34/34；UpdateHarness 62/62；V1370Harness 24/24；reader_note（node）20/20；函数契约测试 19/19（本版未动函数，顺带跑）；输出存各 harness 目录 `harness_output_v1440.txt`（NoteCueSlice 为 `harness_output_v1440_slice.txt`）；`tools/check_single_writer.sh` 绿灯（本版不触记账写路径，基线未动）。ChapterEditHarness 34/36——与 v1.38.0–v1.43.0 各条所记同一既有日期敏感失败（本周档/上周档），pristine 同值、本版未触其路径。JudgeHarness 需数据文件入参，非零参回归项，未跑（同前版口径）
+- 构建与包身份：`bash build-manual.sh` 全量通过，aapt badging 实测 versionCode 69 / versionName 1.44.0；APK size 43124727、md5 9390d47c93bc2482bbca795e30257e3f、sha256 244b4681f37576397efc85ec06a6df149b2b3e6cc25dc724ac41d394db3eafde
+- 未验（如实）：本机无 KVM、安卓模拟器起不来，未做模拟器/真机验证——悬浮框的边距/圆角/阴影实际观感、键盘跟随抬升、圆形发送钮与操作排的视觉（五枚矢量图标形状、灰调 tint）、系统 TTS 真机发声与停止、点赞点踩重启还原、新图标圆形裁切后的样子，均待真机验
+- 与任务书不一致处：①遮罩由半透明压暗改全透明（任务书只说沿用收起逻辑；按用户「露出背景、显得真正悬浮」的原话取舍，已在上文标明）。②入包图标由 1600×1600 原稿缩为 216×216（与现行 quandian 入包规格一致，FAB 56dp 圆形裁切下无可见损失）。③操作排的选中态用 ink 墨色而非朱砂红——四钮同排时墨色更低调、守「至多一个点缀色」的既定 UI 口径，朱砂仍只在图标与既有强调处
+
+## [1.43.0] - 未发布（开发完成待审；云端函数未部署、未打 tag）
+
+需求与设计：`docs/ai-chat-bubble/DESIGN.md` §2A（建议消息原设计）＋ `docs/ai-chat-bubble/ROADMAP-V2.md` v1.43.0 条目 ＋ 用户 2026-12-05 裁断（在线用线上 AI 结合阅读记录＋聊天记录判断、离线用本地规律引擎；隐私开关管聊天记录是否外发）；任务清单：`docs/ai-chat-bubble/TASKLIST-V1430.md`
+
+### 新增
+- 建议消息（混合路由）：打开 AI 对话层时，输入框上方多一行建议 chip——猜你今天会说什么，点一条＝把这句话当自己的话发出去走解析＋确认卡，绝不绕过确认直落账；冷启动无样本不显示。路由按用户裁断：在线且函数可用→线上 AI（近 14 天阅读记录摘要＋可选聊天原文，见隐私开关），离线／线上失败或空结果→本地规律引擎；惰性计算（打开对话层时按当天缓存重算，不设后台任务）
+- 本地规律引擎（§2A）：新增纯逻辑 `AiSuggestionEngine`＋`AiPhraseTemplate`——落账样本（ops 日志＋已落账原话）只存本机、90 天滚动删；四类确定性模式（P1 逐日递增／P2 交替／P3 固定重复／P4 间隔周期），置信 ≥0.7 才出、上限 3 条、同目标去重、今日已落账不出、链条须止于昨天（休眠不出）；展示未落成计 miss（1 次 −0.1、2 次减半、≥3 次丢弃冷却 14 天，落成清零、冷却到期清零）；文案套用户原句模板（挖槽 {书}／{篇}／{篇序}／{篇组}／{遍数}、数字风格照原文中文／阿拉伯、篇组绑定句优先、带「昨天／前天」的模板不用于今日、无模板走内置兜底句式）
+- 隐私开关（用户 2026-12-05 批准设立）：设置「AI 记遍数」组新增开关「在线预测用聊天记录」，默认关——关时在线预测只发阅读记录摘要、聊天记录一字不外发（隐私门收在 `AiSuggestPlanner.buildRequestJson` 一处：关时原文参数根本不被读取、请求体无 userTexts 字段）；开时近几天已落账原话（≤12 条）一并发送；离线路径永不外发。开关说明文案：「打开后，近几天的聊天记录会随阅读记录一起发给云端 AI，帮它猜你今天会说什么；关着时只发阅读记录，聊天记录不出手机」
+- 函数侧建议通道：shixi-chat 新增 `kind:"suggest"` 请求类型与第二个 strict tool `propose_suggestions`（suggestions[{utterance ≤80 字, reason ≤120 字}]、≤3 条、空数组合法）；`validateSuggestions` 结构校验（同句去重、超量／超长整单判失败、fail-closed 不硬凑）；输入硬钳（阅读摘要末 14 天、单日 ≤40 项、原话 ≤12 条×500 字）；与记账通道共用模型链、校验回喂重试 1 次与 IP 限速（10/分·100/天）；函数不落库、日志只打计数不记原话
+- 样本回写与清空扩围：确认卡落账成功后，面板把该批 ops＋原话写进建议样本（新增 `AiSuggestStore`，reader_prefs）并把建议缓存标脏；设置「清空 AI 对话」扩为「清空 AI 记录」——上下文、草稿、原文、ops 日志与模板库、建议缓存与状态一并清（账本不动）。ops 日志是落账后的回执留存、不是计数存储：任何统计不读它（红线一自查通过，单写基线未动）
+
+### 验收
+- 函数契约测试扩至 19/19（原 14＋suggest 5：tool schema 形状、validateSuggestions 正反例、buildSuggestPrompt 带／不带原话两形态、cleanSuggestInput 硬钳）；index.ts 以打桩 Deno 全局做过解析加载检查
+- 新增 `AiSuggestionHarness` 68/68——四类模式各正反例、置信公式与 miss 结算（−0.1／减半／冷却 14 天／落成清零／异账不记／冷却到期清零；含一处 harness 实测抓到的状态归一化缺陷：冷却期满当天无候选时残留 misses≥3 会永久压死复活模式，已在引擎结算与计算双入口统一归一化后复绿）、休眠、去重留最高、模板抽取与回填（§2A 三示例逐字对位：第四章推进、前／后十章各用各的原句、《中庸》整本句复现；中文数字风格保真；带昨天模板降级兜底；篇组风格不合不用）、路由四组合、隐私门（关时请求体断言不含哨兵原话且无 userTexts 字段、开时才含）、响应解析正反例、建议句经 fixture v2 响应喂 `AiPassPlanner.plan` 往返对位（ops 与预测等值）；输出存 `tools/ai_chat_harness/harness_output_v1430.txt`
+- 全量回归：AiPassPlannerHarness 77/77；BookCardHarness 60/60；BookCountHarness 11/11；BookDurationHarness 42/42；ChapterStatHarness 38/38；CompletionHarness 13/13；HandleHarness 8/8；ModelPlanHarness 14/14；NoteCueHarness 49/49；NoteCueSliceHarness 108/108；NotesHarness 6/6；PassHarness 33/33；PassEndHarness 19/19；PlanHarness 43/43；ResumeHarness 19/19；SpeedHarness 14/14；SpeedControlHarness 34/34；UpdateHarness 62/62；V1370Harness 24/24；reader_note（node）20/20；`tools/check_single_writer.sh` 绿灯。ChapterEditHarness 34/36——与 v1.38.0–v1.42.0 条目所记同一既有日期敏感失败，本版未触及改数代码路径，与本版无关。JudgeHarness 需数据文件入参（args[0]），非零参回归项，未跑
+- 构建与包身份：`bash build-manual.sh` 全量通过，aapt badging 实测 versionCode 68 / versionName 1.43.0；APK size 43169086、md5 9373bc9cd1bce25c7a38244bc8fe7b0e、sha256 87af8efc2749f526e72e3172627fc64f2df06133bf9c49ddaa98d2a6d706d80e
+- 未验（如实）：云端函数 suggest 通道未部署（部署需 Supabase PAT、随发版一起办），在线建议未做联测、suggest golden 用例未建；本机无 KVM、安卓模拟器起不来，未做模拟器/真机验证——建议 chip 的显示与点击、隐私开关拨动、清空扩围均待真机验
+- 与设计不一致处：①往返校验不做（路线图在线路径原有一条「建议句先自检能否解析」）：点发后本就走解析＋确认卡，解析不回最多换来一次反问、不落账；往返要多打至多 3 次解析请求，与现行 10/分限速相冲——任务清单已预告，待父级裁断。②隐私开关语义按用户口径：开关只管聊天记录外发与否、路由照常在线走线上（覆盖路线图「未开启只走本地引擎」旧措辞）。③§2A 未明文处两处解释性实现：预测落成即清零 miss；冷却到期清零在结算与计算双入口归一化。④「每天首开 App 重算」以打开聊天层时计算等效覆盖（建议只在聊天层出现、无后台任务）
+
+## [1.42.0] - 未发布（开发完成待审；云端函数未部署、未打 tag）
+
+需求与设计：`docs/ai-chat-bubble/DESIGN-V2.md`（PR #2 评审稿）＋ Claude 扩展设计 `docs/ai-chat-bubble/CHATBOT-CAPABILITIES.md`；路线图：`docs/ai-chat-bubble/ROADMAP-V2.md`；任务清单：`docs/ai-chat-bubble/TASKLIST-V1420.md`；模型与纪律基线：`docs/ai-chat-bubble/LLM-BASELINE.md`
+
+### 新增
+- AI 记遍数换 v2 地基（chat 改 tool calling 架构）：云端函数 shixi-chat 由 v1 的「response_format JSON＋单模型 qwen3-32b＋App 侧校验」改为与知行 task-agent 同构的 strict tool calling——单 tool `propose_pass_action`（action＝record／clarify／show_list／none，全字段 required＋additionalProperties:false、nullable 表达可选）；模型链与知行对齐（gpt-oss-120b 优先、qwen3-32b 兜底，`SHIXI_CHAT_MODEL` 可覆盖为单模型）；tool_choice 强制单 tool、parallel_tool_calls=false、max_tokens 1500、上游超时 30 秒、provider.data_collection=deny；不用 require_parameters（2026-12-05 知行实测：它把 OpenRouter 端点筛到零回 404，合规靠校验层）；每条模型线首调＋校验失败回喂重试 1 次，校验连败 fail-closed 只回 `{ok:false}`、不换线硬凑，上游错／无 tool 调用才换线。合同与校验收在新增 `contract.ts`（零依赖、JSON Schema＋手写校验，与知行 contract.ts 同形态），函数本体只管请求清洗（messages ≤12 轮、单条 ≤4000 字、catalog 硬钳：书 ≤32、篇/书 ≤1000、总篇 ≤2000、序号全局唯一、today 格式、stickyBookRef 须在目录内）与限速（沿用 v1：同 IP 10/分、100/天，best-effort）
+- 临时序号指代篇目：下发目录带 bookRef（书序）／chapterRef（篇序，全目录统一递增），模型只能回填序号、碰不到 bookId 与篇下标；App 侧 `AiPassPlanner` 按序号映射回本地篇目并复核「该篇确属该书」，映射不出整单作废。记遍数行为与 v1.39.0 等价：业务校验（整本禁 set、日期限今日起三天、value 范围）、set→delta 换算、落账预览（逐篇钳 0）口径逐字不变，落账仍只走 PassCounter
+- 清单卡（show_list 渲染）：模型判「缺书」摆书目清单、「缺篇」摆该书篇目清单（行内带本地拼装的篇数／今日已记遍数，卡面不用模型原话）；点选＝把选择说成一句话（「我选的是《论语》陽貨篇」）作为新一轮用户话重走云端解析——合同里 show_list 提案不带遍数/日期骨架，本地合成 ops 缺数据来源，故不走 DESIGN-V2 §2.4 草案的本地合成（偏离已记 ROADMAP-V2.md）。pending 纪律（Claude 评审 Q3）：未决卡至多一张，新一句话到来即作废旧卡（摘按钮/行区、留「已作废」状态行）；清单卡 pending 只活在内存、对话层关闭即作废；确认卡点「确认记账」先置灰防重复点击落重账
+- 确认卡卡内改数（DESIGN-V2 §2.2/§6）：点确认卡任意 op 行弹数字编辑（set 改目标值、delta 改带符号增减），改完经新增纯逻辑 `AiPassPlanner.revalue` 按当前账本重算 delta 与预览（set 按现值反算增减、整本按逐篇钳 0 重算），越界拒绝并保留原值；App 客户端读超时 30 秒放宽到 90 秒（双模型线＋重试的最坏耗时）
+
+### 验收
+- 函数契约测试：`supabase/functions/shixi-chat/contract.test.ts`（node --test）14/14——schema 形状（全字段 required、additionalProperties:false）、validateArgs 正反例（跨书 chapterRef、整本 set、日期窗口、clarify 空反问、show_list 配套）、parseArgs、buildSystemPrompt 序号拼装
+- App 侧 harness：`AiPassPlannerHarness` 迁移 v2 契约并扩至 77/77——请求组装（messages 轮次、catalog 序号分配：大学 bookRef 1 篇 1..12、中庸 2 篇 13..36、论语 3 篇 37..56、陽貨 chapterRef 53、stickyBookRef）、record 落账入口逐条对位（整本/单篇/set→delta/预览钳 0/日期下界）、clarify/none/show_list 透传、revalue 三形态重算、27 条反例整单 INVALID（含 v1 三态旧形态、ok:false、跨书 chapterRef）；输出存 `tools/ai_chat_harness/harness_output_v1420.txt`
+- golden 用例：新增 `tools/ai_chat_harness/golden_v1420.tsv` 20 条（record/clarify/show_list/none 各形态与边界）——**函数未部署，本轮未跑联测**，待部署后逐条实测回填；v1 的 `golden_v1390.tsv`（7/7）留作历史记录不动
+- 全量回归：BookCardHarness 60/60；BookCountHarness 11/11；BookDurationHarness 42/42；ChapterStatHarness 38/38；CompletionHarness 13/13；HandleHarness 8/8；NoteCueHarness 49/49；NoteCueSliceHarness 108/108；NotesHarness 6/6；PassHarness 33/33；PassEndHarness 19/19；PlanHarness 43/43；ResumeHarness 19/19；SpeedHarness 14/14；SpeedControlHarness 34/34；UpdateHarness 62/62；V1370Harness 24/24；ModelPlanHarness 14/14；reader_note（node）20/20；`tools/check_single_writer.sh` 绿灯（本版不触记账写路径，基线未动）。ChapterEditHarness 34/36——与 v1.38.0–v1.41.0 条目所记同一既有日期敏感失败（本周/上周档），本版未触及改数代码路径，与本版无关。JudgeHarness 需数据文件入参（args[0]），非零参回归项，未跑
+- 构建与包身份：`bash build-manual.sh` 全量通过，aapt badging 实测 versionCode 67 / versionName 1.42.0；APK size 43148606、md5 86416021c5192ed709c4f4faf5b03c75、sha256 8dd4f41e0708d81a12891386405ab40bc0f3da72fab613702ef7b0c8342c2f69
+- 未验（如实）：云端函数未部署（部署需 Supabase PAT、随发版一起办），golden_v1420 未联测；本机无 KVM、安卓模拟器起不来，未做模拟器/真机验证；本版为架构换代＋行为等价版（非 bug 修复版），发版前须在真机走一遍 v1.39.0 的记遍数全路径＋本版新增的清单点选与卡内改数
+
 ## [1.41.0] - 2026-12-05
 
 发布提交：5405722 · 对比：https://github.com/gty3310/shixi/compare/v1.40.0...v1.41.0· 需求与设计：`docs/playback-ux/DESIGN.md` 第一节（用户 2026-12-04 通话审定），任务清单：`docs/playback-ux/TASKLIST-V1410.md`

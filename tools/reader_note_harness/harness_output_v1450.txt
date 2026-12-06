@@ -1,0 +1,21 @@
+  PASS 子罕渲染注元素数 == 块数 30
+  PASS idx52 是标记（无 t）
+  PASS idx52 块归属 a/b
+  PASS idx53 带 t（落点）
+  PASS 第 53 句 noteHTML 为空（块内不重复）
+  PASS 第 54 句 noteHTML 含该块导读
+  PASS 该块导读全文只出现一次
+  PASS dd 页脚为空串
+  PASS markNote(52) 亮 nt53
+  PASS markNote(53) 仍亮 nt53
+  PASS markNote(0) 亮本块尾 nt0（块 0-0）
+  PASS markNote(0) 后 nt53 不再亮
+  PASS zj 跨句页脚
+  PASS zj 单句页脚
+  PASS jz 页脚
+  PASS gf 页脚
+  PASS zj 句逐句渲染（块中句也有元素）
+  PASS zj 当前句亮自己那份 nt7（非块尾 nt9）
+  PASS noteFor 优先选定 dd（标记）
+  PASS noteEndFor 落到带 t 的 zj
+note template test: 20 passed, 0 failed

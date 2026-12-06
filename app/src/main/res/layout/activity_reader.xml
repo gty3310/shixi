@@ -456,6 +456,19 @@
                 android:textSize="13sp" />
         </LinearLayout>
 
+        <!-- v1.46.1：章监测状态明示（Bug 乙）——与主页播放卡同一行口径，
+             文案由 PlayerService.monitorStatusLine 统一给出 -->
+        <TextView
+            android:id="@+id/txtReaderMonitorState"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:ellipsize="end"
+            android:gravity="center"
+            android:maxLines="1"
+            android:textColor="#9C9484"
+            android:textSize="11sp" />
+
         <!-- v1.33：原常驻的跟读说明行与跟读调试读数行已删（用户亲点）；
              跟读说明改走点开跟读时的 3 秒浮层（ReaderActivity.showFollowHintBubble），调试读数不再上屏 -->
 

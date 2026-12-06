@@ -8,18 +8,26 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * v1.39.0 AI 记遍数的纯逻辑层（无 Android 依赖，桌面 harness 直驱，照
+ * AI 记遍数的纯逻辑层（无 Android 依赖，桌面 harness 直驱，照
  * ChapterTodayEdit / ChapterStatLine 先例）：
  *
- * 1) 组请求：把用户原话、今日日期、本地书目目录、最近上下文、粘性书
- *    拼成 shixi-chat 的请求 JSON（契约见 docs/ai-chat-bubble/DESIGN.md §3）。
- * 2) 解响应：函数返回三态（ok / clarify / unparsable）→ 本地再验一遍
- *    （书/篇必须命中目录、数值与日期在约束内，见 §3 字段约束），不合
- *    一律 INVALID 丢弃，绝不猜测落账。
+ * v2（v1.42.0，DESIGN-V2.md）：云端通道改为 strict tool calling
+ * （propose_pass_action），目录只下发临时序号（bookRef 按书序 1..N、
+ * chapterRef 全目录统一递增），真实 bookId/chapterIndex 不出端；响应是
+ * {ok, action, reply, proposal}，本类负责序号→id 映射与第二遍校验。
+ * 与函数侧 contract.ts 是同一份合同的两半：字段规则两边同改。
+ *
+ * 1) 组请求：用户原话＋最近上下文组成 messages（最后一条是用户这句），
+ *    本地书目目录带序号下发，另带 stickyBookRef 与今日日期。
+ * 2) 解响应：record → 本地再验一遍（序号必须命中目录且篇序号属于那本书、
+ *    数值与日期在约束内）并换算落账预览；clarify → 反问；none → 说明；
+ *    show_list → 清单卡数据；ok:false 或不合契约一律 INVALID 丢弃，
+ *    绝不猜测落账。
  * 3) set（改成 N 遍）在这里换算成 delta＝目标值−现值（与 ChapterTodayEdit
  *    既有口径一致），落账仍只走 PassCounter 的增减入口。
  * 4) 确认卡的落账预览（before → after）在这里用现值算好，面板只管显示；
  *    整本口径与 PassCounter.manualStepWholeBookOn 同规：逐篇钳到 0 再求和。
+ *    改数（revalue）也在这里重算，面板不自算。
  */
 public final class AiPassPlanner {
 
@@ -56,6 +64,60 @@ public final class AiPassPlanner {
         int chapterOn(String bookId, int chapterIndex, LocalDate date);
     }
 
+    // ---------------- 序号映射（与函数侧 contract.ts 同一口径） ----------------
+
+    /**
+     * bookRef＝书在目录中的次序（从 1 起）；chapterRef＝全目录统一递增
+     * （按书序、书内按篇序从 1 数起）。映射只由目录结构决定，组请求与
+     * 解响应共用同一份，序号不落盘、不跨请求复用。
+     */
+    static final class RefMap {
+        private final Catalog catalog;
+
+        RefMap(Catalog catalog) {
+            this.catalog = catalog;
+        }
+
+        int bookRefOf(String bookId) {
+            if (catalog == null || bookId == null) return -1;
+            for (int i = 0; i < catalog.books.size(); i++) {
+                if (bookId.equals(catalog.books.get(i).bookId)) return i + 1;
+            }
+            return -1;
+        }
+
+        Book bookOfRef(int bookRef) {
+            if (catalog == null || bookRef < 1 || bookRef > catalog.books.size()) return null;
+            return catalog.books.get(bookRef - 1);
+        }
+
+        int chapterRefOf(String bookId, int chapterIndex) {
+            if (catalog == null) return -1;
+            int ref = 0;
+            for (Book b : catalog.books) {
+                if (b.bookId.equals(bookId)) {
+                    return chapterIndex >= 0 && chapterIndex < b.chapterCount()
+                            ? ref + chapterIndex + 1 : -1;
+                }
+                ref += b.chapterCount();
+            }
+            return -1;
+        }
+
+        /** chapterRef 属于 bookRef 那本书时返回篇序，否则 -1。 */
+        int chapterIndexOf(int bookRef, int chapterRef) {
+            Book b = bookOfRef(bookRef);
+            if (b == null) return -1;
+            int base = 0;
+            for (Book x : catalog.books) {
+                if (x == b) break;
+                base += x.chapterCount();
+            }
+            int idx = chapterRef - base - 1;
+            return idx >= 0 && idx < b.chapterCount() ? idx : -1;
+        }
+    }
+
     // ---------------- 计划结果 ----------------
 
     public static final class PlannedOp {
@@ -72,12 +134,14 @@ public final class AiPassPlanner {
     }
 
     public static final class Result {
-        public enum Kind {OK, CLARIFY, UNPARSABLE, INVALID}
+        public enum Kind {OK, CLARIFY, UNPARSABLE, LIST, INVALID}
 
         public Kind kind;
         public final List<PlannedOp> ops = new ArrayList<>();
         public String question;        // CLARIFY 时的反问
         public String message;         // UNPARSABLE 时的说明
+        public String listKind;        // LIST 时："book" / "chapter"
+        public String listBookId;      // LIST 且 listKind=chapter 时：摆哪本书的篇目
         public String invalidReason;   // INVALID 时的内部原因（只进日志/测试，不展示原文）
 
         static Result invalid(String why) {
@@ -88,25 +152,46 @@ public final class AiPassPlanner {
         }
     }
 
+    public static final String DEFAULT_NONE_MESSAGE =
+            "这句我没听出要记哪本书哪一篇，可以像这样说：《论语》陽貨加两遍";
+
     // ---------------- 组请求 ----------------
 
-    /** context 每项为 {role, text}，调用方负责只传最近 10 轮。 */
+    /** context 每项为 {role, text[, fb]}（fb 是面板本地的点赞/点踩，本函数只读前两元、永不外发），调用方负责只传最近 10 轮；text 是本轮用户原话。 */
     public static String buildRequestJson(String text, LocalDate today, Catalog catalog,
                                           List<String[]> context, String stickyBookId) {
         try {
             JSONObject root = new JSONObject();
-            root.put("text", text == null ? "" : text);
+            RefMap refs = new RefMap(catalog);
+            JSONArray msgs = new JSONArray();
+            if (context != null) {
+                for (String[] turn : context) {
+                    if (turn == null || turn.length < 2) continue;
+                    JSONObject mo = new JSONObject();
+                    mo.put("role", turn[0]);
+                    mo.put("content", turn[1]);
+                    msgs.put(mo);
+                }
+            }
+            JSONObject last = new JSONObject();
+            last.put("role", "user");
+            last.put("content", text == null ? "" : text);
+            msgs.put(last);
+            root.put("messages", msgs);
             root.put("today", today.toString());
             JSONArray cat = new JSONArray();
             if (catalog != null) {
-                for (Book b : catalog.books) {
+                int chapterRef = 0;
+                for (int bi = 0; bi < catalog.books.size(); bi++) {
+                    Book b = catalog.books.get(bi);
                     JSONObject bo = new JSONObject();
-                    bo.put("bookId", b.bookId);
+                    bo.put("bookRef", bi + 1);
                     bo.put("title", b.title);
                     JSONArray chs = new JSONArray();
                     for (int i = 0; i < b.chapterCount(); i++) {
+                        chapterRef++;
                         JSONObject co = new JSONObject();
-                        co.put("index", i);
+                        co.put("chapterRef", chapterRef);
                         co.put("title", b.chapterTitles.get(i));
                         chs.put(co);
                     }
@@ -115,20 +200,8 @@ public final class AiPassPlanner {
                 }
             }
             root.put("catalog", cat);
-            JSONArray ctx = new JSONArray();
-            if (context != null) {
-                for (String[] turn : context) {
-                    if (turn == null || turn.length < 2) continue;
-                    JSONObject to = new JSONObject();
-                    to.put("role", turn[0]);
-                    to.put("text", turn[1]);
-                    ctx.put(to);
-                }
-            }
-            root.put("context", ctx);
-            if (stickyBookId != null && stickyBookId.length() > 0) {
-                root.put("stickyBookId", stickyBookId);
-            }
+            int stickyRef = refs.bookRefOf(stickyBookId);
+            if (stickyRef > 0) root.put("stickyBookRef", stickyRef);
             return root.toString();
         } catch (Exception e) {
             return null;
@@ -146,26 +219,35 @@ public final class AiPassPlanner {
         } catch (Exception e) {
             return Result.invalid("响应不是 JSON");
         }
-        String status = root.optString("status", "");
-        if ("clarify".equals(status)) {
-            String q = root.optString("question", "").trim();
-            if (q.length() == 0) return Result.invalid("clarify 缺 question");
+        if (!root.has("ok")) return Result.invalid("响应缺 ok（不是 v2 契约）");
+        if (!root.optBoolean("ok", false)) {
+            String reason = root.optString("reason", "");
+            return Result.invalid("函数 fail-closed" + (reason.length() > 0 ? "：" + reason : ""));
+        }
+        String action = root.optString("action", "");
+        String reply = root.optString("reply", "").trim();
+        if ("clarify".equals(action)) {
+            if (reply.length() == 0) return Result.invalid("clarify 缺 reply");
             Result r = new Result();
             r.kind = Result.Kind.CLARIFY;
-            r.question = q;
+            r.question = reply;
             return r;
         }
-        if ("unparsable".equals(status)) {
+        if ("none".equals(action)) {
             Result r = new Result();
             r.kind = Result.Kind.UNPARSABLE;
-            r.message = root.optString("message", "");
+            r.message = reply.length() > 0 ? reply : DEFAULT_NONE_MESSAGE;
             return r;
         }
-        if (!"ok".equals(status)) return Result.invalid("status 不认识：" + status);
+        if ("show_list".equals(action)) return planList(root, catalog);
+        if (!"record".equals(action)) return Result.invalid("action 不认识：" + action);
         if (catalog == null) return Result.invalid("本地目录为空");
-        JSONArray arr = root.optJSONArray("ops");
-        if (arr == null || arr.length() == 0) return Result.invalid("ok 但 ops 为空");
+        JSONObject proposal = root.optJSONObject("proposal");
+        if (proposal == null) return Result.invalid("record 缺 proposal");
+        JSONArray arr = proposal.optJSONArray("ops");
+        if (arr == null || arr.length() == 0) return Result.invalid("record 但 ops 为空");
 
+        RefMap refs = new RefMap(catalog);
         Result r = new Result();
         r.kind = Result.Kind.OK;
         LocalDate earliest = today.minusDays(2);
@@ -173,20 +255,27 @@ public final class AiPassPlanner {
             JSONObject o = arr.optJSONObject(i);
             if (o == null) return Result.invalid("ops[" + i + "] 不是对象");
             PlannedOp op = new PlannedOp();
-            op.bookId = o.optString("bookId", "");
-            Book book = catalog.find(op.bookId);
-            if (book == null) return Result.invalid("bookId 不在目录：" + op.bookId);
+            if (!o.has("bookRef")) return Result.invalid("ops[" + i + "] 缺 bookRef");
+            Book book = refs.bookOfRef(o.optInt("bookRef", -1));
+            if (book == null) return Result.invalid("bookRef 不在目录：" + o.optInt("bookRef", -1));
+            op.bookId = book.bookId;
             op.chapterCount = book.chapterCount();
             String scope = o.optString("scope", "");
             if ("chapter".equals(scope)) {
                 op.bookScope = false;
-                if (!o.has("chapterIndex")) return Result.invalid("单篇缺 chapterIndex");
-                op.chapterIndex = o.optInt("chapterIndex", -1);
-                if (op.chapterIndex < 0 || op.chapterIndex >= book.chapterCount()) {
-                    return Result.invalid("chapterIndex 越界：" + op.chapterIndex);
+                if (!o.has("chapterRef") || o.isNull("chapterRef")) {
+                    return Result.invalid("单篇缺 chapterRef");
+                }
+                int chapterRef = o.optInt("chapterRef", -1);
+                op.chapterIndex = refs.chapterIndexOf(o.optInt("bookRef", -1), chapterRef);
+                if (op.chapterIndex < 0) {
+                    return Result.invalid("chapterRef 不属于该书：" + chapterRef);
                 }
             } else if ("book".equals(scope)) {
                 op.bookScope = true;
+                if (o.has("chapterRef") && !o.isNull("chapterRef")) {
+                    return Result.invalid("整本不许带 chapterRef");
+                }
             } else {
                 return Result.invalid("scope 不认识：" + scope);
             }
@@ -198,13 +287,7 @@ public final class AiPassPlanner {
             if (op.set && op.bookScope) return Result.invalid("整本不许 set");
             if (!o.has("value")) return Result.invalid("缺 value");
             op.value = o.optInt("value", 0);
-            if (op.set) {
-                if (op.value < 0 || op.value > 999) return Result.invalid("set 越界：" + op.value);
-            } else {
-                if (op.value == 0 || op.value < -99 || op.value > 999) {
-                    return Result.invalid("delta 越界：" + op.value);
-                }
-            }
+            if (!valueInRange(op)) return Result.invalid("value 越界：" + op.value);
             String ds = o.optString("date", "");
             try {
                 op.date = LocalDate.parse(ds);
@@ -214,31 +297,81 @@ public final class AiPassPlanner {
             if (op.date.isAfter(today) || op.date.isBefore(earliest)) {
                 return Result.invalid("date 超出今日起三天：" + ds);
             }
-            // 现值与预览
-            if (op.bookScope) {
-                int before = 0, after = 0;
-                for (int c = 0; c < op.chapterCount; c++) {
-                    int cur = counts.chapterOn(op.bookId, c, op.date);
-                    before += cur;
-                    after += Math.max(0, cur + op.value);
-                }
-                op.before = before;
-                op.after = after;
-                op.delta = op.value;
-            } else {
-                int cur = counts.chapterOn(op.bookId, op.chapterIndex, op.date);
-                op.before = cur;
-                if (op.set) {
-                    op.delta = op.value - cur;
-                    op.after = op.value;
-                } else {
-                    op.delta = op.value;
-                    op.after = Math.max(0, cur + op.value);
-                }
-            }
+            fillPreview(op, counts);
             r.ops.add(op);
         }
         return r;
+    }
+
+    private static Result planList(JSONObject root, Catalog catalog) {
+        JSONObject proposal = root.optJSONObject("proposal");
+        if (proposal == null) return Result.invalid("show_list 缺 proposal");
+        String kind = proposal.optString("listKind", "");
+        if ("book".equals(kind)) {
+            Result r = new Result();
+            r.kind = Result.Kind.LIST;
+            r.listKind = "book";
+            return r;
+        }
+        if (!"chapter".equals(kind)) return Result.invalid("listKind 不认识：" + kind);
+        if (catalog == null) return Result.invalid("本地目录为空");
+        if (!proposal.has("bookRef") || proposal.isNull("bookRef")) {
+            return Result.invalid("chapter 清单缺 bookRef");
+        }
+        Book book = new RefMap(catalog).bookOfRef(proposal.optInt("bookRef", -1));
+        if (book == null) return Result.invalid("清单 bookRef 不在目录");
+        Result r = new Result();
+        r.kind = Result.Kind.LIST;
+        r.listKind = "chapter";
+        r.listBookId = book.bookId;
+        return r;
+    }
+
+    private static boolean valueInRange(PlannedOp op) {
+        if (op.set) return op.value >= 0 && op.value <= 999;
+        return op.value != 0 && op.value >= -99 && op.value <= 999;
+    }
+
+    /** 现值与落账预览（before/after/delta），record 与改数共用同一口径。 */
+    private static void fillPreview(PlannedOp op, CurrentCounts counts) {
+        if (op.bookScope) {
+            int before = 0, after = 0;
+            for (int c = 0; c < op.chapterCount; c++) {
+                int cur = counts.chapterOn(op.bookId, c, op.date);
+                before += cur;
+                after += Math.max(0, cur + op.value);
+            }
+            op.before = before;
+            op.after = after;
+            op.delta = op.value;
+        } else {
+            int cur = counts.chapterOn(op.bookId, op.chapterIndex, op.date);
+            op.before = cur;
+            if (op.set) {
+                op.delta = op.value - cur;
+                op.after = op.value;
+            } else {
+                op.delta = op.value;
+                op.after = Math.max(0, cur + op.value);
+            }
+        }
+    }
+
+    /**
+     * 确认卡改数：把 op 的值改为 newValue 并按同一口径重算 delta/after。
+     * set 时 newValue 是目标值（0..999）；delta 时是带符号增减（非零 -99..999）。
+     * 不合法返回 false 且不动 op。
+     */
+    public static boolean revalue(PlannedOp op, int newValue, CurrentCounts counts) {
+        if (op == null || counts == null) return false;
+        int old = op.value;
+        op.value = newValue;
+        if (!valueInRange(op)) {
+            op.value = old;
+            return false;
+        }
+        fillPreview(op, counts);
+        return true;
     }
 
     private AiPassPlanner() {

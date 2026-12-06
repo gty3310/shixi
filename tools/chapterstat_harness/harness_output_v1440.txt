@@ -1,0 +1,46 @@
+[1] 八档派生（手算对值）
+  PASS today -> 1
+  PASS yesterday -> 2
+  PASS daybefore -> 1
+  PASS week -> 5
+  PASS lastweek -> 4
+  PASS month -> 11
+  PASS lastmonth -> 4
+  PASS total -> 20
+  PASS unknown-key-fallback=today -> 1
+[2] counts() 与键序对齐
+  PASS counts[today] -> 1
+  PASS counts[yesterday] -> 2
+  PASS counts[week] -> 5
+  PASS counts[lastweek] -> 4
+  PASS counts[month] -> 11
+  PASS counts[total] -> 20
+[3] 手动今日 +4 后随动（本周/本月/总计同增，其余不变）
+  PASS today+4 -> 5
+  PASS week+4 -> 9
+  PASS month+4 -> 15
+  PASS total+4 -> 24
+  PASS yesterday不变 -> 2
+  PASS daybefore不变 -> 1
+  PASS lastweek不变 -> 4
+  PASS lastmonth不变 -> 4
+[4] 同源同值（与逐日直算＝篇目页 chapterToday/chapterTotal 口径）
+  PASS today==直算 -> 5
+  PASS total==直算 -> 24
+[5] 周界（today=周一 2026-11-23）
+  PASS 周一时week只含本周 -> 0
+  PASS 周一时lastweek含11-18 -> 4
+[6] 勾选拼串（v1.37.1 追加：只显勾选项、数值来自分章账派生）
+  PASS 仅勾昨日/本周/总计 -> 昨日 2 遍 · 本周 5 遍 · 总计 20 遍
+  PASS 未勾今日不入行 -> 0
+  PASS 未勾本月不入行 -> 0
+  PASS 仅勾今日 -> 今日 1 遍
+  PASS 全勾八档规范序 -> 今日 1 遍 · 昨日 2 遍 · 前日 1 遍 · 本周 5 遍 · 上周 4 遍 · 本月 11 遍 · 上月 4 遍 · 总计 20 遍
+[7] 整本适配（组头/篇目页整本行：逐日=全书合计、总计=全书累计）
+  PASS 整本today -> 3
+  PASS 整本week -> 7
+  PASS 整本lastweek -> 6
+  PASS 整本total -> 24
+  PASS 标签week -> 本周
+  PASS 标签null兜底 -> 今日
+ChapterStatHarness: 38 passed, 0 failed

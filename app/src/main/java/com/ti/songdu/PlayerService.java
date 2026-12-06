@@ -169,6 +169,88 @@ public class PlayerService extends Service {
     private long[] chLastStarts = new long[0];
     private int chGlobalOffset = 0;
     private String chTrackId = null;
+    // ---------- v1.46.1 章监测可观测性（Bug 乙） ----------
+    // 旧版这条链坏掉时是哑的：匹配不到包、建表异常、章无时间轴，界面上全无
+    // 提示，用户只看到「播完不记」。现把每次建表的结果存成状态（原因码＋
+    // 匹配到的书与章数），播放条/播放页明示一行，细节进 PassDiagLog。
+    private String monBookTitle = "";
+    private int monChapterCount = 0;
+    private String monReason = "NO_TRACK";
+    private String monDetail = "";
+    private boolean monHasUntimed = false;
+
+    /** 章监测是否在工作（表已建、未被识读暂停）。 */
+    public boolean monitorActive() {
+        return chEnds.length > 0 && chapterBookId != null && !chapterSuspended;
+    }
+
+    /** 播放条/播放页上的一行监测状态（大白话口径集中在此一处，两页共用）。
+     *  v1.46.1：今日若有自动事件被去重丢弃（>0），一并明示——正常应为 0，
+     *  出现非 0 就是键碰撞那类问题的现场（Bug 乙主因的可观测面）。 */
+    public String monitorStatusLine() {
+        String line = monitorBaseLine();
+        try {
+            if (passCounter != null) {
+                int drops = passCounter.dedupDropsToday();
+                if (drops > 0) line += " · 今日去重丢弃 " + drops + " 次";
+            }
+        } catch (Exception ignored) {}
+        return line;
+    }
+
+    private String monitorBaseLine() {
+        if (chapterSuspended) return "自动记遍：识读中，已暂停";
+        if (chEnds.length == 0 || chapterBookId == null) {
+            switch (monReason) {
+                case "NO_BOOK": return "自动记遍：未匹配内容包，不会自动记遍";
+                case "ALL_UNTIMED": return "自动记遍：本书无时间轴，不会自动记遍";
+                case "EXCEPTION": return "自动记遍：监测启动失败，不会自动记遍";
+                case "EMPTY_BOOK": return "自动记遍：内容包无章节，不会自动记遍";
+                case "NO_BOOK_ID": return "自动记遍：定位不到书目，不会自动记遍";
+                default: return "自动记遍：未开启";
+            }
+        }
+        String line = "自动记遍：已匹配《" + monBookDisplay() + "》· 共 "
+                + monChapterCount + " 章 · 监测中";
+        if ("TABLE_BEYOND_DURATION".equals(monReason)) line += "（时间轴偏长，靠播完兜底）";
+        if (monHasUntimed) line += "（个别章无时间轴）";
+        return line;
+    }
+
+    private String monBookDisplay() {
+        if ("lunyu".equals(chapterBookId)) return "论语";
+        if ("daxue".equals(chapterBookId)) return "大学";
+        if ("zhongyong".equals(chapterBookId)) return "中庸";
+        return monBookTitle == null || monBookTitle.length() == 0 ? "本书" : monBookTitle;
+    }
+
+    /**
+     * 手动「听完记一遍」的落点书目：监测没在工作、但章能定位时才给得出，
+     * 否则返回 null（界面不显示兜底钮）。落账仍走 PassCounter 唯一入口。
+     */
+    public String manualFinishBookId() {
+        if (current == null || chapterSuspended || monitorActive()) return null;
+        if (chapterPlayback && cpChapterGlobal >= 0 && cpBookId != null) return cpBookId;
+        if (ContentRepo.lunyuChapterIndex(current) >= 0) return "lunyu";
+        if (chapterBookId != null && chStarts.length == 1) return chapterBookId;
+        return null;
+    }
+
+    /** 与 manualFinishBookId 配对的全局章序号；给不出时返回 -1。 */
+    public int manualFinishChapter() {
+        if (current == null || chapterSuspended || monitorActive()) return -1;
+        if (chapterPlayback && cpChapterGlobal >= 0 && cpBookId != null) return cpChapterGlobal;
+        int li = ContentRepo.lunyuChapterIndex(current);
+        if (li >= 0) return li;
+        if (chapterBookId != null && chStarts.length == 1) return chGlobalOffset;
+        return -1;
+    }
+
+    private void logMonitorLoad() {
+        PassDiagLog.log(this, "LOAD track=" + (current == null ? "-" : current.id)
+                + " reason=" + monReason + " chapters=" + monChapterCount
+                + (monDetail == null || monDetail.length() == 0 ? "" : " " + monDetail));
+    }
     /** 章级播放态：正在播的章（全局序号）与章界（音频轴）；chapterPlayback=true 时生效 */
     public boolean chapterPlayback = false;
     private String cpBookId = null;
@@ -209,71 +291,106 @@ public class PlayerService extends Service {
         return loopScopeChapter;
     }
 
-    /** 为当前曲目重建章界表（装载完成/切歌后调用）；无内容包则清空、监测自动不生效 */
+    /** 为当前曲目重建章界表（装载完成/切歌后调用）；无内容包则清空、监测自动不生效。
+     *  v1.46.1：建表走 ChapterTable（纯逻辑、harness 可测）；每次建表结果都记入
+     *  监测状态与诊断流水——旧版在这里把异常静默吞掉、表建不起来也无声无息，
+     *  是 Bug 乙「播完不记还看不出为什么」的结构性原因之一。 */
     private void setupChapterMonitor() {
         chStarts = new long[0]; chEnds = new long[0]; chLastStarts = new long[0];
         chapterBookId = null; chTrackId = null; chGlobalOffset = 0;
+        monBookTitle = ""; monChapterCount = 0; monDetail = ""; monHasUntimed = false;
+        monReason = "NO_TRACK";
         if (current == null) {
             attachPassMonitor();
+            logMonitorLoad();
             return;
         }
         try {
             ContentRepo.Book b = ContentRepo.bookForVoice(this, current, activeVoice);
             if (b == null) b = ContentRepo.bookForTrack(this, current);
-            if (b == null || b.chapters.isEmpty()) {
+            if (b == null) {
+                monReason = "NO_BOOK";
                 chTrackId = current.id;
                 attachPassMonitor();
+                logMonitorLoad();
+                return;
+            }
+            if (b.chapters.isEmpty()) {
+                monReason = "EMPTY_BOOK";
+                chTrackId = current.id;
+                attachPassMonitor();
+                logMonitorLoad();
                 return;
             }
             String bid = PlanBooks.bookIdOfTrackFull(current);
             if (bid == null) bid = b.bookId;
             if (bid == null) {
+                monReason = "NO_BOOK_ID";
                 chTrackId = current.id;
                 attachPassMonitor();
+                logMonitorLoad();
                 return;
             }
             double scale = ContentRepo.scaleFor(current, b);
-            java.util.List<Long> ss = new java.util.ArrayList<>();
-            java.util.List<Long> ee = new java.util.ArrayList<>();
-            java.util.List<Long> ll = new java.util.ArrayList<>();
+            java.util.List<ChapterTable.ChapterIn> ins = new java.util.ArrayList<>();
             for (ContentRepo.Chapter ch : b.chapters) {
-                long st = -1, en = -1, ls = -1;
-                for (ContentRepo.Sentence s : ch.sentences) {
-                    if (s.noAudio || s.startMs < 0) continue;
-                    if (st < 0) st = s.startMs;
-                    if (s.endMs > en) en = s.endMs;
-                    ls = s.startMs; // 句序即读序：最后一个有声句的起点就是末句起点
+                int m = ch.sentences.size();
+                long[] ss = new long[m];
+                long[] ee = new long[m];
+                boolean[] nn = new boolean[m];
+                for (int i = 0; i < m; i++) {
+                    ContentRepo.Sentence s = ch.sentences.get(i);
+                    ss[i] = s.startMs;
+                    ee[i] = s.endMs;
+                    nn[i] = s.noAudio;
                 }
-                if (st < 0 || en <= st) continue;
-                ss.add(Math.round(st * scale));
-                ee.add(Math.round(en * scale));
-                ll.add(ls < 0 ? -1L : Math.round(ls * scale));
+                ins.add(new ChapterTable.ChapterIn(ss, ee, nn));
             }
-            if (ee.isEmpty()) {
+            ChapterTable table = ChapterTable.build(ins, scale);
+            monBookTitle = b.title == null ? "" : b.title;
+            if (table.empty) {
+                monReason = "ALL_UNTIMED";
                 chTrackId = current.id;
                 attachPassMonitor();
+                logMonitorLoad();
                 return;
             }
-            chStarts = new long[ss.size()];
-            chEnds = new long[ee.size()];
-            chLastStarts = new long[ll.size()];
-            for (int i = 0; i < ss.size(); i++) {
-                chStarts[i] = ss.get(i); chEnds[i] = ee.get(i); chLastStarts[i] = ll.get(i);
-            }
+            chStarts = table.starts;
+            chEnds = table.ends;
+            chLastStarts = table.lastStarts;
             chapterBookId = bid;
             chTrackId = current.id;
             int lunyuIdx = ContentRepo.lunyuChapterIndex(current);
             chGlobalOffset = (b.chapters.size() == 1 && lunyuIdx > 0) ? lunyuIdx : 0;
+            monChapterCount = table.starts.length;
+            monHasUntimed = table.untimedChapters.length > 0;
+            if (monHasUntimed) monDetail = "untimed=" + java.util.Arrays.toString(table.untimedChapters);
+            if (table.lsFallbackChapters.length > 0) {
+                monDetail += (monDetail.length() > 0 ? " " : "")
+                        + "lsFallback=" + java.util.Arrays.toString(table.lsFallbackChapters);
+            }
+            monReason = "OK";
+            // 时间轴对真实时长的校验：末章 end 明显超出曲目时长时，采样永远
+            // 越不过去（整轨播完的 onTrackEnded 仍兜底记账），只标警告不关监测。
+            if (current.durationMs > 0 && chEnds.length > 0
+                    && chEnds[chEnds.length - 1] > current.durationMs + 2000) {
+                monReason = "TABLE_BEYOND_DURATION";
+                monDetail += (monDetail.length() > 0 ? " " : "")
+                        + "lastEnd=" + chEnds[chEnds.length - 1] + " dur=" + current.durationMs;
+            }
             if (chapterPlayback && cpBookId != null && cpBookId.equals(bid)) {
                 // 章级播放装载完成：本地章下标按全局序号换算
                 cpChapterLocal = cpChapterGlobal - chGlobalOffset;
             }
-        } catch (Exception ignored) {
+        } catch (Exception e) {
             chStarts = new long[0]; chEnds = new long[0]; chLastStarts = new long[0];
             chapterBookId = null;
+            monReason = "EXCEPTION";
+            monDetail = e.getClass().getSimpleName() + ": " + e.getMessage();
             if (current != null) chTrackId = current.id;
         }
         attachPassMonitor();
+        logMonitorLoad();
     }
 
     /** 章界表装好之后，把「这一遍听到哪」接到唯一判定上。 */
@@ -326,7 +443,15 @@ public class PlayerService extends Service {
             persistPass();
             return;
         }
+        // v1.46.1：事件产生留痕（诊断流水）——以前账没动时无从知道判定层
+        // 到底有没有报过事件，修 Bug 乙只能靠猜。
+        for (PassMonitor.Event e : ev) {
+            PassDiagLog.log(this, e.chapter
+                    ? "EVENT chapter book=" + e.bookId + " idx=" + e.chapterIndex + " key=" + e.dedupKey
+                    : "EVENT track id=" + e.trackId + " key=" + e.dedupKey);
+        }
         int n = passCounter.commitAll(ev);
+        PassDiagLog.log(this, "COMMIT n=" + n + " of " + ev.size());
         persistPass();
         if (n > 0) {
             if (listener != null) listener.onCountChanged();
@@ -2034,8 +2159,24 @@ public class PlayerService extends Service {
      * 用户在念注时暂停、切章或进程被杀，已经记下的这一遍不会被撤掉。
      */
     private void handleTrackCompletion() {
-        if (!chapterSuspended) commitPass(passMonitor.onTrackEnded());
-        else commitPass(trackOnlyEnd());
+        if (!chapterSuspended) {
+            // v1.46.1：章事件被扣的可疑现场留痕——从章身听进来、已进章尾区，
+            // 整轨播完却没产生章事件，只可能是末句门没放行（或判定状态异常）；
+            // 以前这种情况静默消失，现在把门的状态记进诊断流水供定案。
+            PassMonitor.Snapshot before = passMonitor.snapshot();
+            java.util.List<PassMonitor.Event> ev = passMonitor.onTrackEnded();
+            boolean hasChapter = false;
+            for (PassMonitor.Event e : ev) if (e.chapter) hasChapter = true;
+            if (!hasChapter && before.chapter >= 0 && before.armed && before.tail
+                    && !before.chapterEmitted) {
+                PassDiagLog.log(this, "CHAPTER_SUSPECT chapter=" + before.chapter
+                        + " lsKnown=" + before.lsKnown + " lsPlayed=" + before.lsPlayed);
+            }
+            commitPass(ev);
+        } else {
+            PassDiagLog.log(this, "TRACK_END suspended=recite (chapter not counted by design)");
+            commitPass(trackOnlyEnd());
+        }
         if (current != null) {
             current.positionMs = 0;
             store.saveTracks();

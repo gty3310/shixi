@@ -1,7 +1,7 @@
 package com.ti.songdu;
 
 /**
- * 循环三态（UI 简化 v1.42 起；纯逻辑、无 Android 依赖，可桌面单测）。
+ * 循环三态（UI 简化 v1.46.0 起；纯逻辑、无 Android 依赖，可桌面单测）。
  *
  * 底层仍是两份既有偏好：reader_prefs/loop（循环开关）＋reader_prefs/loopScope
  * （book/chapter 范围）。界面上原来分成两颗钮（「循环 开/关」＋「整书/单章循环」），

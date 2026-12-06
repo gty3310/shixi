@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v1.44.0 聊天悬浮框底：白底、大圆角、细边（阴影由布局 elevation 给） -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <corners android:radius="24dp" />
+    <solid android:color="@color/card" />
+    <stroke android:width="1dp" android:color="@color/border" />
+</shape>

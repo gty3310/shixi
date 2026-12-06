@@ -1,0 +1,48 @@
+[1] 多章求和
+  PASS 三章求和 -> 3600000
+  PASS 论语式20篇求和 -> 7200000
+  PASS 单章 -> 3600000
+[2] 倍速换算（经 BookDurationLine.text）
+  PASS 原速整本 -> 全书约 1 小时 0 分
+  PASS 2倍速约减半 -> 全书约 30 分 0 秒
+  PASS 0.5倍速加倍 -> 全书约 2 小时 0 分
+  PASS 论语2倍速约1小时 -> 全书约 1 小时 0 分
+  PASS 论语原速约2小时 -> 全书约 2 小时 0 分
+[3] 与唯一换算实现逐字一致（DurationFmt＝Store 转调目标）
+  PASS 同源 set0 @1.0 -> 全书约 1 小时 0 分
+  PASS 同源 set0 @1.25 -> 全书约 48 分 0 秒
+  PASS 同源 set0 @1.5 -> 全书约 40 分 0 秒
+  PASS 同源 set0 @2.0 -> 全书约 30 分 0 秒
+  PASS 同源 set0 @3.0 -> 全书约 20 分 0 秒
+  PASS 同源 set0 @0.75 -> 全书约 1 小时 20 分
+  PASS 同源 set1 @1.0 -> 全书约 2 分 4 秒
+  PASS 同源 set1 @1.25 -> 全书约 1 分 39 秒
+  PASS 同源 set1 @1.5 -> 全书约 1 分 23 秒
+  PASS 同源 set1 @2.0 -> 全书约 1 分 2 秒
+  PASS 同源 set1 @3.0 -> 全书约 41 秒
+  PASS 同源 set1 @0.75 -> 全书约 2 分 46 秒
+  PASS 同源 set2 @1.0 -> 全书约 12 分 0 秒
+  PASS 同源 set2 @1.25 -> 全书约 9 分 36 秒
+  PASS 同源 set2 @1.5 -> 全书约 8 分 0 秒
+  PASS 同源 set2 @2.0 -> 全书约 6 分 0 秒
+  PASS 同源 set2 @3.0 -> 全书约 4 分 0 秒
+  PASS 同源 set2 @0.75 -> 全书约 16 分 0 秒
+[4] 下沉不变性（DurationFmt 与旧 Store 实现手算对值）
+  PASS fmtDuration 秒级 -> 59 秒
+  PASS fmtDuration 分级 -> 1 分 0 秒
+  PASS fmtDuration 时级 -> 1 小时 1 分
+  PASS fmtTime -> 61:01
+  PASS fmtTimeAt 2倍速 -> 60:00
+  PASS scaledMs 1.0原样 -> 123456
+  PASS scaledMs 速度0兜底 -> 123456
+  PASS scaledMs 2倍速整秒 -> 1800000
+[5] 零/缺时长兜底
+  PASS 混零负求和 -> 1200000
+  PASS 混零负文本 -> 全书约 20 分 0 秒
+  PASS 全缺求和 -> 0
+  PASS 全缺不显示 -> 
+  PASS 空数组求和 -> 0
+  PASS 空数组不显示 -> 
+  PASS null求和 -> 0
+  PASS null不显示 -> 
+BookDurationHarness: 42 passed, 0 failed

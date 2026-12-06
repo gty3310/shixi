@@ -204,7 +204,20 @@
             android:layout_marginRight="16dp"
             android:layout_marginBottom="16dp"
             android:contentDescription="AI 记遍数"
-            android:src="@drawable/quandian_icon"
+            android:src="@drawable/brush_star_icon"
+            android:visibility="gone" />
+
+        <!-- 建议角标（v1.45.0）：位置由 AiChatPanel 按悬浮钮布局动态贴到钮角右上 -->
+        <TextView
+            android:id="@+id/fabAiBadge"
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:background="@drawable/suggest_badge"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:textColor="@android:color/white"
+            android:textSize="10sp"
+            android:textStyle="bold"
             android:visibility="gone" />
 
         <include

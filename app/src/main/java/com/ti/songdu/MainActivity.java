@@ -73,9 +73,11 @@ public class MainActivity extends Activity implements PlayerService.Listener {
     private AiChatPanel aiPanel;
     private ImageView fabAi;
     private TextView nowTitle, nowPos, nowDur, btnBarToggle, nowLoop;
+    /** v1.46.1：播放卡上的章监测状态行与手动记遍兜底钮（Bug 乙可观测性） */
+    private TextView txtMonitorState, btnManualFinish;
     /** v1.11.0 播放器栏「悬浮字幕」钮（状态靠样式，见 refreshOverlayBtn） */
     private TextView btnOverlaySub;
-    /** UI 简化 v1.42：播放器上的倍速数字，点它展开/收起倍速面板（speedRow） */
+    /** UI 简化 v1.46.0：播放器上的倍速数字，点它展开/收起倍速面板（speedRow） */
     private TextView btnSpeed;
     private SeekBar playerSeek;
     /** 用户正在拖播放条时置真，期间 ticker 的进度刷新不许覆盖拖动位置 */
@@ -178,6 +180,20 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         btnBarToggle = findViewById(R.id.btnBarToggle);
         nowLoop = findViewById(R.id.nowLoop);
         playerSeek = findViewById(R.id.playerSeek);
+        txtMonitorState = findViewById(R.id.txtMonitorState);
+        btnManualFinish = findViewById(R.id.btnManualFinish);
+        btnManualFinish.setOnClickListener(v -> {
+            // v1.46.1：监测没在工作时的兜底——落点由服务判定（章能定位才显示
+            // 此钮），落账走 PassCounter 唯一入口，与阅读页「已读到末尾」同口径
+            PlayerService svc = PlayerService.instance;
+            if (svc == null || svc.current == null) return;
+            String bid = svc.manualFinishBookId();
+            int ch = svc.manualFinishChapter();
+            if (bid == null || ch < 0) return;
+            PassCounter.get(this).recordManualFinish(svc.current, bid, ch);
+            Toast.makeText(this, "已记一遍", Toast.LENGTH_SHORT).show();
+            refreshAll();
+        });
         speedRow = findViewById(R.id.speedRow);
         dayList = findViewById(R.id.dayList);
         listContainer = findViewById(R.id.listContainer);
@@ -221,7 +237,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
 
         findViewById(R.id.btnAdd).setOnClickListener(
                 v -> startActivity(new Intent(this, BookstoreActivity.class)));
-        // UI 简化 v1.42：帮助／设置／复制群消息收进「⋯」菜单（入口与去向不变）
+        // UI 简化 v1.46.0：帮助／设置／复制群消息收进「⋯」菜单（入口与去向不变）
         findViewById(R.id.btnMore).setOnClickListener(this::showMoreMenu);
         btnSpeed = findViewById(R.id.btnSpeed);
         btnSpeed.setOnClickListener(v -> toggleSpeedRow());
@@ -318,7 +334,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
             }
         };
         btnBarToggle.setOnClickListener(toggleClick);
-        // v1.20.7 起播放条上的循环钮就是开关本人；UI 简化 v1.42 改三态钮
+        // v1.20.7 起播放条上的循环钮就是开关本人；UI 简化 v1.46.0 改三态钮
         // （关→整书→单章），读写一律经 LoopSettings（与阅读页、篇目页同一入口）
         nowLoop.setOnClickListener(v -> {
             LoopMode m = LoopSettings.cycle(this);
@@ -328,7 +344,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         findViewById(R.id.btnBack15).setOnClickListener(v -> sendSeekRel(-15000));
         findViewById(R.id.btnFwd15).setOnClickListener(v -> sendSeekRel(15000));
 
-        // UI 简化 v1.42：播放卡空白处不再充当播放/暂停（原深色条整条可点，易误触）；
+        // UI 简化 v1.46.0：播放卡空白处不再充当播放/暂停（原深色条整条可点，易误触）；
         // 播放/暂停只认中间的圆钮，篇名行点按/上滑进阅读页。
         navPlay.setOnClickListener(v -> showPage(0));
         navReview.setOnClickListener(v -> showPage(1));
@@ -370,11 +386,11 @@ public class MainActivity extends Activity implements PlayerService.Listener {
     /** 「悬浮字幕」钮呈现：名字固定四字、不用开/关字样——朱砂填充白字＝显示中，
      *  灰描边灰字＝已隐藏（与设置页状态钮同一口径，只是底色在深色播放条上） */
     private void refreshOverlayBtn() {
-        // UI 简化 v1.42：只留图标，亮起＝显示中（ToggleChip 统一口径）
+        // UI 简化 v1.46.0：只留图标，亮起＝显示中（ToggleChip 统一口径）
         ToggleChip.apply(btnOverlaySub, OverlayController.showWanted(this));
     }
 
-    /** UI 简化 v1.42：顶栏「⋯」菜单——帮助／设置／复制群消息（原三颗胶囊，去向不变） */
+    /** UI 简化 v1.46.0：顶栏「⋯」菜单——帮助／设置／复制群消息（原三颗胶囊，去向不变） */
     private void showMoreMenu(View anchor) {
         android.widget.PopupMenu pm = new android.widget.PopupMenu(this, anchor);
         pm.getMenu().add(0, 1, 0, "帮助");
@@ -391,7 +407,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         pm.show();
     }
 
-    /** UI 简化 v1.42：倍速面板默认收起，点播放器上的倍速数字展开/收起 */
+    /** UI 简化 v1.46.0：倍速面板默认收起，点播放器上的倍速数字展开/收起 */
     private void toggleSpeedRow() {
         boolean show = speedRow.getVisibility() != View.VISIBLE;
         if (!show && speedPanel != null) speedPanel.collapse();
@@ -2510,7 +2526,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
     // ---------- 页面切换（v1.21.0 底部三栏：0 听读 / 1 复习 / 2 阅读计划） ----------
     private void showPage(int page) {
         if (speedPanel != null) speedPanel.collapse(); // v1.33.0 切页收起倍速滑杆（状态表 5）
-        if (speedRow != null) speedRow.setVisibility(View.GONE); // v1.42 倍速面板随切页收起
+        if (speedRow != null) speedRow.setVisibility(View.GONE); // v1.46.0 倍速面板随切页收起
         curPage = page;
         showingCalendar = page == 2;
         if (page != 1) reviewForceWeak = false;
@@ -3498,6 +3514,13 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         ToggleChip.apply(nowLoop, loopMode.chipLabel(), loopOn);
         nowLoop.setContentDescription(loopMode.toast());
         btnSpeed.setText(SpeedControl.labelOf(store.speed));
+        // v1.46.1：章监测状态行（服务不在时只留一行「未开启」，兜底钮收起）
+        if (txtMonitorState != null) {
+            txtMonitorState.setText(svc == null ? "自动记遍：未开启" : svc.monitorStatusLine());
+            boolean showManual = svc != null && svc.current != null
+                    && svc.manualFinishBookId() != null && svc.manualFinishChapter() >= 0;
+            btnManualFinish.setVisibility(showManual ? View.VISIBLE : View.GONE);
+        }
         if (svc == null || svc.current == null) {
             nowTitle.setText("未在播放");
             nowPos.setText("0:00");
@@ -3517,7 +3540,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         } else {
             // v1.37.0：标题与钮都读会话态——念注期间正文播放器停着，会话没停，
             // 不许显示「已暂停」、钮不许翻 ▶（跟读 gap 有上方专属分支，不走这里）
-            // UI 简化 v1.42：标题只写篇名——播放/暂停看圆钮、循环看循环钮，
+            // UI 简化 v1.46.0：标题只写篇名——播放/暂停看圆钮、循环看循环钮，
             // 不再在标题里重复「正在循环播放／已暂停」字样
             nowTitle.setText(cur.title);
         }

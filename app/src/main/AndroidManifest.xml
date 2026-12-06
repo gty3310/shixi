@@ -12,6 +12,10 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- v1.14.0 在线书库：从 Gitee 私有仓拉目录与下载书籍文件 -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- v1.46.1：查网络状态（ConnectivityManager）必需。缺它时 getActiveNetworkInfo
+         抛 SecurityException，AiChatClient.isOnline() 恒为假、AI 记遍数在真机上
+         恒报「没网」（v1.39 上线起的实锤 bug，服务端联测绕过此关未暴露） -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- v1.10.0 悬浮播放控件：在其他应用上层显示半圆钮/字幕卡（需用户在系统设置里授权一次） -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- v1.16.0 识读：麦克风采集（端侧识别，不联网上传音频） -->
@@ -31,7 +35,8 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:launchMode="singleTop">
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -67,7 +72,8 @@
         <!-- v1.21.0 阅读计划：章列表页与计划编辑/确认/设置页 -->
         <activity
             android:name=".ChapterListActivity"
-            android:exported="false" />
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".PlanEditActivity"
             android:exported="false" />

@@ -17,7 +17,7 @@ public final class AiChatConfig {
 
     /** shixi-chat Edge Function 地址（knowdo 项目，新加坡） */
     public static final String FUNCTION_URL =
-            "https://xkksqsxdluokehdhisau.supabase.co/functions/v1/shixi-chat";
+            "https://hkylcjpgxaqjefqrpmht.supabase.co/functions/v1/shixi-chat";
 
     /** Supabase publishable key（访客牌）；ai_chat_key.txt 缺失时为空串 */
     public static final String ANON_KEY = AiChatSecrets.SUPABASE_PUBLISHABLE_KEY;

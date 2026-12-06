@@ -3,6 +3,7 @@ package com.ti.songdu;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.UUID;
 
 /**
  * 一遍是否完成的唯一判定（纯逻辑、无 Android 依赖，桌面 harness 直驱本类）。
@@ -29,6 +30,16 @@ import java.util.List;
  * 到达过末句起点或其之前），章事件才放行。三处出事件点（采样越尾、整轨
  * 播完、听进章尾切走）与快照补记走同一道门；没有末句数据的曲目回落旧口径
  * （只看 armed）。曲目事件不加此门（拖到结尾：曲目仍记、章不记，旧口径）。
+ *
+ * v1.46.1 去重键不变式（Bug 乙主因修复）：去重键必须同时满足「同一遍稳定」
+ * 与「不同遍唯一」。旧键由 sessionId（自 v1.35.0 起永久沿用）＋attempt（每次
+ * 装载归 1）／playId（每进程从头数）拼成，而去重集合是永久的——第二天再听、
+ * 同进程切篇回来再听，键与历史完全相同，事件在记账入口被静默丢弃（自
+ * v1.35.0 起的自动遍数大量丢失且无记录可补）。改法：每开一遍新的（装载、
+ * 跨章、回绕、拖回重听——即旧计数器自增的每一处）生成一个新 passId（UUID），
+ * 键只由 passId＋书/曲目标识组成；同一遍内的采样越尾、播完回调、切走补记
+ * 共用同一 passId，幂等不破；崩溃补记用快照里存的现成键，不受影响。
+ * sessionId/attempt/playId 保留在快照里作诊断与兼容，不再承担唯一性。
  */
 public final class PassMonitor {
 
@@ -63,6 +74,8 @@ public final class PassMonitor {
         public int chapter = -1;
         public int attempt = 1;
         public int playId = 1;
+        /** v1.46.1：本遍的 passId（诊断用；补记走 chapterKey/trackKey 现成键） */
+        public String passId = "";
         public boolean armed;
         public boolean tail;
         public boolean chapterEmitted;
@@ -108,6 +121,9 @@ public final class PassMonitor {
     private boolean armed;
     private int attempt = 1;
     private int playId;
+    /** v1.46.1：当前这一遍的唯一标识（UUID）。每开一遍新的就换一个，
+     *  去重键由它拼成——键代表「这一遍」本身，不再由短命计数器拼凑。 */
+    private String passId = "";
     private boolean chapterEmitted;
     private boolean trackEmitted;
     private boolean tail;
@@ -122,6 +138,14 @@ public final class PassMonitor {
 
     public void setSession(String sessionId) {
         if (sessionId != null && sessionId.length() > 0) this.sessionId = sessionId;
+    }
+
+    /** 开一遍新的：换一个新的 passId，去重键随之全新。旧实现里 attempt/playId
+     *  自增的每一处（装载、跨章、回绕、拖回重听）都调它——那些地方正是
+     *  「一遍新的开始」的位置。同一遍之内绝不调用，幂等靠它保住。 */
+    private void newPass() {
+        passId = UUID.randomUUID().toString();
+        touch();
     }
 
     public String sessionId() { return sessionId; }
@@ -174,6 +198,7 @@ public final class PassMonitor {
         armed = false;
         attempt = 1;
         playId++;
+        newPass();
         chapterEmitted = false;
         trackEmitted = false;
         tail = false;
@@ -253,6 +278,7 @@ public final class PassMonitor {
             if (land != cur && pos < ends[land]) {
                 cur = land;
                 attempt++;
+                newPass();
                 chapterEmitted = false;
                 armed = pos <= tailLine(cur);
                 tail = false;
@@ -268,7 +294,15 @@ public final class PassMonitor {
         // 已经记过的章：位置自然走进后面的章，开始听新的一章（整本连播）
         if (chapterEmitted && cur + 1 < ends.length && pos >= ends[cur]) {
             cur = cur + 1;
+            // v1.46.1：零宽空章（整章无时间轴、ChapterTable 的占位）不驻留——
+            // 位置已越过它就继续落后到有内容的章；停在空章上会让后面各章
+            // 再也进不来（空章既不会被武装、也不会被越过）。真实章不受影响。
+            while (ends[cur] <= starts[cur] && cur + 1 < ends.length && pos >= ends[cur]) {
+                cur = cur + 1;
+                attempt++;
+            }
             attempt++;
+            newPass();
             chapterEmitted = false;
             armed = pos <= tailLine(cur);
             tail = false;
@@ -359,6 +393,7 @@ public final class PassMonitor {
         } else if (c != cur) {
             cur = c;
             attempt++;
+            newPass();
             chapterEmitted = false;
             armed = pos <= tailLine(c);
             tail = false;
@@ -376,6 +411,7 @@ public final class PassMonitor {
                 // 已记过的一章拖回章身重听：新的一遍从落点重新认定末句经过——
                 // 落在末句起点或其之前、把末句整句听完，才是新的一遍。
                 attempt++;
+                newPass();
                 chapterEmitted = false;
                 armed = true;
                 tail = false;
@@ -424,6 +460,7 @@ public final class PassMonitor {
         if (ends.length == 0) {
             lastPos = pos;
             playId++;
+            newPass();
             trackEmitted = false;
             live = true;
             touch();
@@ -433,6 +470,7 @@ public final class PassMonitor {
         cur = chapter;
         lastPos = pos;
         attempt++;
+        newPass();
         chapterEmitted = false;
         armed = pos <= tailLine(chapter);
         tail = false;
@@ -507,6 +545,7 @@ public final class PassMonitor {
         s.chapter = cur < 0 ? -1 : globalOffset + cur;
         s.attempt = attempt;
         s.playId = playId;
+        s.passId = passId;
         s.armed = armed;
         s.tail = tail;
         s.lsPlayed = lsPlayed;
@@ -537,12 +576,12 @@ public final class PassMonitor {
 
     private String chapterKey() {
         if (bookId.length() == 0 || cur < 0) return "";
-        return "auto|" + sessionId + "|" + bookId + "|" + (globalOffset + cur) + "|a" + attempt;
+        return "auto|" + passId + "|" + bookId + "|" + (globalOffset + cur);
     }
 
     private String trackKey() {
         if (trackId.length() == 0) return "";
-        return "auto|" + sessionId + "|" + trackId + "|p" + playId;
+        return "auto|" + passId + "|" + trackId;
     }
 
     private void addChapter(List<Event> out) {

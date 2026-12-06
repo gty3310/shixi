@@ -1,0 +1,81 @@
+== P1 逐日递增 ==
+  PASS P1 出 1 条 -> 1
+  PASS P1 预测第四章（idx 3） -> 3
+  PASS P1 置信 0.7（3 天） -> 0.7
+  PASS P1 文案套用户句式（§2A 示例） -> 我读了《论语》第四章 20 遍
+  PASS P1 反例：2 天不出 -> 0
+  PASS P1 反例：遍数不一致不出 -> 0
+  PASS P1 反例：中间断日不出 -> 0
+  PASS P1 反例：读到末篇不再往下推 -> 0
+  PASS P1 休眠：链条不在昨天不出 -> 0
+== P2 交替 ==
+  PASS P2 出 1 条 -> 1
+  PASS P2 置信 0.85（2 周期） -> 0.85
+  PASS P2 文案用轮到那组自己的原句 -> 哎，我今天又读了《论语》的前十章
+  PASS P2 反例：3 天不出 -> 0
+  PASS P2 反例：AAB 序列不出 -> 0
+== P3 固定重复 ==
+  PASS P3 出 1 条 -> 1
+  PASS P3 置信 0.8（连 3 天） -> 0.8
+  PASS P3 文案（§2A 示例） -> 今天《中庸》读了一遍
+  PASS P3 反例：2 天不出 -> 0
+  PASS P3 反例：今日已落账不出 -> 0
+== P4 间隔周期 ==
+  PASS P4 到期日出 1 条 -> 1
+  PASS P4 置信 0.75（3 次） -> 0.75
+  PASS P4 文案走内置兜底（无模板时） -> 《大学》读了 2 遍
+  PASS P4 反例：非到期日不出 -> 0
+  PASS P4 反例：间隔不一致不出 -> 0
+== 去重/排序 ==
+  PASS 同目标去重：只出 1 条 -> 1
+  PASS 去重留最高置信（P2 0.95） -> 0.95
+== miss 结算 ==
+  PASS miss 结算：空账日记 1 次 -> 1
+  PASS miss 1 次仍出 -> 1
+  PASS miss 1 次置信 −0.1 → 0.7 -> 0.7000000000000001
+  PASS miss 结算：记 2 次 -> 2
+  PASS miss 2 次置信减半后不出 -> 0
+  PASS miss 3 次进冷却 -> 2026-12-15
+  PASS 冷却期内不出 -> 0
+  PASS 冷却到期（12-16 结算口径下链条仍止于昨天？此处只验冷却放行） -> 0
+  PASS 冷却到期计数清零 -> 0
+  PASS 落成清零＋异账不记 miss -> 0
+== 模板 ==
+  PASS 中文数字渲染 4 -> 四
+  PASS 中文数字渲染 20 -> 二十
+  PASS 中文数字渲染 21 -> 二十一
+  PASS 中文数字解析 二十 -> 20
+  PASS 中文数字解析 两 -> 2
+  PASS 中文数字解析 108 -> 108
+  PASS 遍数中文风格保真 -> 《论语》子罕读了二十一遍
+  PASS 论语目录对象非空
+  PASS 带昨天模板不用 → 内置句式 -> 《论语》里仁读了 20 遍
+  PASS 内置区间句式 -> 《论语》第 11 到 20 篇，各读了 1 遍
+  PASS front 模板不套 back 区间 -> 《论语》第 11 到 20 篇，各读了 1 遍
+  PASS front 模板套 front 区间 -> 哎，我今天又读了《论语》的前十章
+== 路由 ==
+  PASS 在线＋已配置 → ONLINE -> ONLINE
+  PASS 离线 → LOCAL -> LOCAL
+  PASS 未配置 → LOCAL -> LOCAL
+== 隐私门 ==
+  PASS 开关关：请求体生成
+  PASS 开关关：请求体不含聊天原文
+  PASS 开关关：请求体无 userTexts 字段
+  PASS 开关关：阅读摘要在（陽貨）
+  PASS 开关开：请求体含聊天原文
+  PASS 空日志不组请求（冷启动走本地） -> null
+== 响应解析 ==
+  PASS 合规响应出 2 条 -> 2
+  PASS 第一条原文 -> 我读了《论语》第四章 20 遍
+  PASS ok:false 整单作废 -> 0
+  PASS kind 不对整单作废 -> 0
+  PASS 超长 utterance 整单作废 -> 0
+  PASS 坏 JSON 作废 -> 0
+== 往返对位 ==
+  PASS 往返解析 kind=OK -> OK
+  PASS 往返 ops 条数 -> 1
+  PASS 往返 bookId -> lunyu
+  PASS 往返 chapterIndex -> 3
+  PASS 往返 delta -> 20
+
+AiSuggestionHarness: 68 passed, 0 failed
