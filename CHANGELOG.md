@@ -3,6 +3,18 @@
 本项目按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 维护，
 版本号遵循语义化版本。每版条目记发布提交短 hash 与对比链接。
 
+## [Unreleased]
+
+需求与设计：用户 2026-12-06「别人装了以后，不登录也想知道有多少人在用」，选定匿名心跳方案；设计 `docs/usage-stats/DESIGN.md`。
+
+### 新增
+- 匿名使用人数统计：App 首次打开随机生成安装编号（UUID），每天第一次打开时向云端函数 `shixi-ping` 发一次「编号＋版本号」（`UsagePing` 纯逻辑＋`UsageReporter`，后台线程、失败静默、只有 2xx 才记当日已发）。云端表 `app_pings` 主键（编号, 东八区日子）天然幂等、无计数器字段，日活／近 7 天／近 30 天／累计与版本分布全部由视图现算；不存 IP、表与视图对 App key revoke。设置 → 关于新增开关「匿名统计使用人数」（默认开），帮助页常见问题与 README 写明会发什么
+- 云端已于 2026-12-06 部署并线上实测（建表 SQL＋`shixi-ping`，见设计文档「部署状态」）
+
+### 验收
+- 新增 `UsagePingHarness` 25/25；`shixi-ping` 契约测试 6/6；`tools/check_single_writer.sh` 绿灯（不触及遍数账）
+- 未验（如实）：本机无 Android SDK 未整包构建，`UsageReporter` 仅对桩类编译检查；App 端真机上报待发版后确认
+
 ## [1.47.0] - 2026-12-06
 
 发布提交：69b76a9 · 对比：https://github.com/gty3310/shixi/compare/v1.46.2...v1.47.0 · 需求：今日一句（Claude 的 PR #7，用户 2026-12-06 定最快上线）；父级评审定「改后合入」，用户拍板六本全要＋精选展示按用户实际拥有的书过滤，Claude 按评审收口（`70d3cae`）后经 PR #7 合入 main（`d5e8e93`）。本版只做定版与发版、不改功能代码。原排本号的阅读页三件顺延 v1.48.0、导入阅读器改为排在其后另行定号（见 `docs/ai-chat-bubble/ROADMAP-V2.md` 顺延注记四）。提交：69b76a9（定版）＋本回填提交

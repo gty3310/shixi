@@ -5,7 +5,7 @@
 
 「学而时习之，不亦说乎。」——《论语·学而》
 
-时习是一款为经典诵读而生的 Android 阅读器，帮助你读熟、听熟、背熟经典，先从《大学》《中庸》《论语》等中文经典开始。为书院与自学者而作：离线可用，数据不出手机。
+时习是一款为经典诵读而生的 Android 阅读器，帮助你读熟、听熟、背熟经典，先从《大学》《中庸》《论语》等中文经典开始。为书院与自学者而作：离线可用，阅读数据不出手机（唯一例外是可关闭的匿名使用人数统计：每天只发一个随机编号与版本号，见 `docs/usage-stats/DESIGN.md`）。
 
 Shixi is an AI reader built for mastering classical texts through recitation, starting with the Chinese classics — *The Great Learning*, *The Doctrine of the Mean*, and *The Analects*. Made for academies and self-learners: offline-first, and your data never leaves your phone.
 

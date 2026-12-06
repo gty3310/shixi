@@ -518,6 +518,17 @@ public class SettingsActivity extends Activity {
         rowLog.addView(logGo);
         rowLog.setOnClickListener(v -> WhatsNew.show(this));
         root.addView(rowLog);
+        // 匿名使用人数统计（v1.48.0，用户 2026-12-06 批准）：默认开，关掉即不再发送
+        addSegRow(root, "匿名统计使用人数", new String[]{"开", "关"},
+                UsageReporter.isEnabled(this) ? 0 : 1,
+                idx -> UsageReporter.setEnabled(this, idx == 0));
+        TextView usageHint = new TextView(this);
+        usageHint.setText("每天第一次打开时，向作者的云端发一个随机编号和版本号，"
+                + "只用来知道大概有多少人在用；不含姓名、手机信息、遍数和读了什么");
+        usageHint.setTextSize(13);
+        usageHint.setTextColor(getColor(R.color.muted));
+        usageHint.setPadding(0, dp(2), 0, dp(2));
+        root.addView(usageHint);
         // v1.46.1：播放监测诊断（Bug 乙）——章监测为什么没记上，看本机流水尾部
         LinearLayout rowDiag = rowLine();
         TextView labDiag = rowLabel("播放监测诊断");

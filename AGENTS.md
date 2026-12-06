@@ -2,6 +2,8 @@
 
 写给每一个接手本仓库的 AI 与维护者：动手前先读 `WORKFLOW.md`（构建、书库、令牌、交付的完整工作流都在那里），本文件只放**不许违反的红线**，刻意保持短，条条都要算数。密钥与音频分发红线见 `WORKFLOW.md` 的「红线」节，此处不重复。
 
+**开发者内部须知**（私密资料放在哪里、安全现状与待办）在 Agent Guild 私有仓 `gty3310/agent-guild` 的 `docs/shixi/developer-internal-notes.md`，动手前先读。那份文件的内容一律不许抄进本仓库、PR、issue 或任何公开渠道：本仓库是 public 的。
+
 ## 红线一：遍数与统计——单一事实源（2026-11-26 定，决策全文见 `docs/adr/0001-single-source-of-truth-for-practice-stats.md`）
 
 - 遍数／练习统计的**唯一事实源是练习明细（事件账）**：一次「听完一遍」只往明细里记一条。重构落地前，两本旧账（`records.json`、`chapter_stats.json`）只许经既有入口写，**不得新增第三份计数存储**。
