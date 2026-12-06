@@ -4,6 +4,12 @@
 
 **开发者内部须知**（私密资料放在哪里、安全现状与待办）在 Agent Guild 私有仓 `gty3310/agent-guild` 的 `docs/shixi/developer-internal-notes.md`，动手前先读。那份文件的内容一律不许抄进本仓库、PR、issue 或任何公开渠道：本仓库是 public 的。
 
+## 分工（2026-12-06 Ti 定）
+
+- **Ti 不碰代码、后台和命令行**，只在 Claude 与 Muse 两处下指令、拍板。凡是需要动手的事——改代码、跑测试、查 Supabase 数据、部署云端函数、往 Gitee 推书、核对 Drive 备份——都由开发者（Claude、Muse）自己做完，不要把操作步骤交给 Ti 去点。
+- **PR 由 Muse 审核并合并，发版由 Muse 负责**。其他开发者只开 PR、不合并，即使改动很小。
+- 只有 Ti 本人能做的事（如 Gitee 账号安全设置、给开发者授权新令牌），才请 Ti 动手，并说清楚为什么只能他做。
+
 ## 红线一：遍数与统计——单一事实源（2026-11-26 定，决策全文见 `docs/adr/0001-single-source-of-truth-for-practice-stats.md`）
 
 - 遍数／练习统计的**唯一事实源是练习明细（事件账）**：一次「听完一遍」只往明细里记一条。重构落地前，两本旧账（`records.json`、`chapter_stats.json`）只许经既有入口写，**不得新增第三份计数存储**。
