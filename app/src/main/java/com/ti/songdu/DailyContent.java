@@ -20,7 +20,7 @@ import java.util.Map;
  * 今日一句的精选名句库（简体为准）。
  *
  * 来源两层，按书覆盖：
- *  1. 线上：各书 Gitee 仓的 daily/<bookId>_daily.json，拉下后缓存到 files/daily_online/；
+ *  1. 线上：各书 Gitee 仓（catalog 登记的，或 shixi-<bookId>）的 daily/<bookId>_daily.json，拉下后缓存到 files/daily_online/；
  *  2. 内置：assets/daily/<bookId>_daily.json（离线兜底，随 APK 发）。
  * 同一本书有线上缓存就用线上的，否则用内置的。线上文件与书库 catalog 的 files 清单解耦，
  * 不参与下载书时的 md5 校验。
@@ -140,7 +140,8 @@ public final class DailyContent {
 
     /**
      * 后台线程调用：每 24 小时最多一次，从各书 Gitee 仓拉 daily/<id>_daily.json。
-     * 书仓按 catalog 找；catalog 里没有的书（如内置的大学）去目录仓 shixi-catalog 找。
+     * 书仓按 catalog 找；catalog 里还没登记的书按一书一仓约定用 shixi-<bookId>
+     * （与 tools/daily_lines/push_gitee.py 同一规则）。
      * 任何一本失败都不影响其它本，也不影响内置兜底。
      */
     public static void maybeRefreshOnline(Context ctx) {
@@ -159,7 +160,7 @@ public final class DailyContent {
         dir.mkdirs();
         boolean changed = false;
         for (PlanBooks.BookInfo b : PlanBooks.KNOWN) {
-            String repo = repoOf.containsKey(b.bookId) ? repoOf.get(b.bookId) : StoreConfig.CATALOG_REPO;
+            String repo = repoOf.containsKey(b.bookId) ? repoOf.get(b.bookId) : "shixi-" + b.bookId;
             String path = "daily/" + b.bookId + "_daily.json";
             File tmp = new File(ctx.getCacheDir(), b.bookId + "_daily.dl");
             try {

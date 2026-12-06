@@ -4,10 +4,11 @@
 把 app/src/main/assets/daily/<bookId>_daily.json 推到各书的 Gitee 仓：daily/<bookId>_daily.json。
 
   书仓怎么找：读目录仓 shixi-catalog 的 catalog.json，按 bookId 取 repo；
-  catalog 里没有的书（如内置在 APK 里的《大学》）推到目录仓 shixi-catalog 自己的 daily/ 下。
+  catalog 里还没登记的书按一书一仓的命名约定用 shixi-<bookId>（如 shixi-daxue）。
   App 端 DailyContent.maybeRefreshOnline 用同一规则去拉，两边口径一致。
+  只动 daily/ 这一个文件，不碰 index.json、README 与书包文件。
 
-用法（令牌只从环境变量读，绝不写进仓库或命令历史以外的地方）：
+用法（令牌走 Authorization 请求头，不进 URL；只从环境变量读，绝不写进仓库）：
   GITEE_TOKEN=… python3 tools/daily_lines/push_gitee.py          # 只看计划，不改任何东西
   GITEE_TOKEN=… python3 tools/daily_lines/push_gitee.py --push   # 真推，推完逐个读回比对 md5
 内容未变的文件自动跳过。无第三方依赖。
@@ -22,15 +23,20 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 ASSET_DIR = os.path.join(ROOT, "app/src/main/assets/daily")
 
 
+def repo_for(book_id, repo_of):
+    return repo_of.get(book_id) or "shixi-" + book_id
+
+
 def call(method, repo, path, token, data=None):
     url = API % (OWNER, repo, urllib.parse.quote(path))
     if method == "GET":
-        url += "?" + urllib.parse.urlencode({"access_token": token, "ref": BRANCH})
+        url += "?" + urllib.parse.urlencode({"ref": BRANCH})
         body = None
     else:
-        data = dict(data, access_token=token, branch=BRANCH)
-        body = urllib.parse.urlencode(data).encode()
+        body = urllib.parse.urlencode(dict(data, branch=BRANCH)).encode()
     req = urllib.request.Request(url, data=body, method=method)
+    if token:  # 未设置时交给网络代理注入（云端会话）
+        req.add_header("Authorization", "token " + token)
     try:
         with urllib.request.urlopen(req, timeout=60) as r:
             return json.loads(r.read().decode() or "null")
@@ -50,8 +56,6 @@ def remote(repo, path, token):
 
 def main():
     token = os.environ.get("GITEE_TOKEN", "").strip()
-    if not token:
-        raise SystemExit("请先设置环境变量 GITEE_TOKEN")
     push = "--push" in sys.argv[1:]
     _, cat = remote(CATALOG_REPO, "catalog.json", token)
     repo_of = {b["id"]: b["repo"] for b in json.loads(cat.decode())["books"]} if cat else {}
@@ -59,7 +63,7 @@ def main():
         if not name.endswith("_daily.json"):
             continue
         book_id = name[:-len("_daily.json")]
-        repo = repo_of.get(book_id, CATALOG_REPO)
+        repo = repo_for(book_id, repo_of)
         path = "daily/" + name
         local = open(os.path.join(ASSET_DIR, name), "rb").read()
         sha, cur = remote(repo, path, token)
