@@ -3,6 +3,24 @@
 本项目按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 维护，
 版本号遵循语义化版本。每版条目记发布提交短 hash 与对比链接。
 
+## [1.45.0] - 未发布（开发完成待审；未打 tag）
+
+需求与设计：用户 2026-12-06 拍板本地 TTS 选型（Kokoro int8，调研结论：单模型中英混读、约 140MB 上游整包、Apache-2.0）＋同日提出阅读器需求（路线图顺延：阅读器插为 v1.46.0，原 v1.45.0 笔记/搜句起顺延两位至 v1.47.0–v1.50.0）；路线图：`docs/ai-chat-bubble/ROADMAP-V2.md` v1.45.0 条目；任务清单：`docs/ai-chat-bubble/TASKLIST-V1450.md`
+
+### 新增
+- 本地语音（Kokoro）：AI 回复播放默认走端侧本地模型——`KokoroSpeaker` 实现既有 `ReplySpeaker` 接口（v1.44.0 接缝），OfflineTts（vendored sherpa-onnx，与 ASR 共用同一套 .so、零新增依赖）按句切分（`TtsSentenceChunker`：句末断句、超长按逗号切、再硬切，上限 60 字）逐句流式合成、AudioTrack 边合成边播，第一句出声不等整段；stop 语义与系统实现一致（回调中止合成＋停轨）；语速 1.0、不新增设置项。模型未下载/引擎失败时面板回退 `SystemTtsSpeaker` 并明示（本场首次播放 Toast 提示去设置下载），绝不静默失败或假装在播
+- 模型分发：新增 `TtsModelStore`，照 `AsrModelStore` 同一套机制（同仓 shixi-models、同 git trees 索引＋blobs 通道、2MiB 分片落盘续传、逐片验 md5、拼合验整件 size＋md5、清单与内置校验值逐项核对、前置阶段 90 秒上限）；模型包十件（model.int8.onnx／voices.bin／双 lexicon／tokens／三份 zh 规则 fst／espeak-ng-data.zip／dict.zip）不进 APK；zip 两件落盘后解压到子目录、验标记后删 zip 省空间，就绪判定对 zip 件看解压标记。计划构建抽纯逻辑 `TtsModelPlans`、配置组装抽纯逻辑 `KokoroConfigPlan`，与 App 共用一份实现
+- 设置「本地语音」：设置页 AI 组新增一行（状态：未下载（约 190 MB）／下载中 · N%／已下载 · 当前音色），点行进 `TtsModelUi` 单对话框（确认→进度→失败重试/完成；已下载为管理面：选音色、删除模型二次确认）；音色选择列中文音色 100 个（`KokoroVoices` 官方 sid 表：女声 zf_* sid 3–57 共 55、男声 zm_* sid 58–102 共 45，名号不连续照官方表逐个对位），点一行即保存并用 `KokoroSpeaker` 试听中英混读样例句；默认 sid 57（zf_099，调研终选候选之一），待用户真机试听后定。普通设置行不出现模型真名（守识读组既有界面口径）
+- 建议角标补做（设计稿欠账）：两宿主页覆盖层加 `fabAiBadge`（18dp 朱砂圆＋白边、内标本地建议条数），`AiChatPanel` 随悬浮钮布局变化把角标圆心贴到钮角右上（避开图标右下星星）；显隐口径抽纯逻辑 `SuggestBadgePolicy`——开关开＋今日缓存有本地建议＋今日未看过才显；建议产生沿用 v1.43 惰性口径：宿主 onResume 经 refreshFab 触发，缓存过期/标脏时只跑本地结算＋计算并存缓存（`computeLocalCache` 与 refreshSuggestions 共用同一条本地路径），不联网、不新增后台任务——设计稿触发点①「每天首次打开 App 时重算」的本地部分就此真落地（v1.43 条目记的「等效覆盖」改为真做）；打开聊天层即记已看（`AiSuggestStore` 角标已看日期，随「清空 AI 记录」一并清）、角标清除
+
+### 验收
+- 新增 `TtsHarness` 65/65（tools/tts_harness，输出 `harness_output_v1450.txt`）：KokoroVoices 官方 sid 表（计数 55/45/100、边界 sid、sid85＝zm_061 对官方表、默认 sid 合法）；TtsSentenceChunker（句末断句、超长逗号切不丢字、无标点硬切 60/60/10、空白丢弃）；TtsModelPlans 合成清单正反例（size/md5/extract_to 不符整单拒、缺分片点名、片和不符拒、已就绪跳过）＋staging 真实 kokoro 清单计划构建（10 计划、6 分片件共 94 片）；KokoroConfigPlan 稀疏 fixture（精确大小＋双解压标记正反、lexicon/ruleFsts 串组装）；SuggestBadgePolicy 六态矩阵
+- 全量回归：AiPassPlannerHarness 77/77；AiSuggestionHarness 68/68；BookCardHarness 60/60；BookCountHarness 11/11；BookDurationHarness 42/42；ChapterStatHarness 38/38；CompletionHarness 13/13；HandleHarness 8/8；ModelPlanHarness 14/14（run.sh 联网取真实仓数据通过）；NoteCueHarness 49/49；NoteCueSliceHarness 108/108；NotesHarness 6/6；PassHarness 33/33；PassEndHarness 19/19；PlanHarness 43/43；ResumeHarness 19/19；SpeedHarness 14/14；SpeedControlHarness 34/34；UpdateHarness 62/62；V1370Harness 24/24；reader_note（node）20/20；函数契约测试 19/19（本版未动函数，顺带跑）；输出存各 harness 目录 `harness_output_v1450.txt`（NoteCueSlice 为 `harness_output_v1450_slice.txt`）；`tools/check_single_writer.sh` 绿灯（本版不触记账写路径；角标已看日期是建议侧 UI 状态、随既有建议存储同卷同清，非计数存储，红线一自查通过）
+- 构建与包身份：`bash build-manual.sh` 全量通过，aapt badging 实测 versionCode 70 / versionName 1.45.0；APK size 43141187、md5 b98be4bb93afa7653a62d7fb28932539、sha256 bcd64dcfd616b8d0ecb3a3d425d4744c093b3f5ec0f08576d81ddcc39c93f730
+- 模型包与上传：上游官方包 kokoro-int8-multi-lang-v1_1（tar.bz2 147,031,220 B）已按 AsrModelStore 现行布局备好并上传 Gitee shixi-models 仓——98 件全部新建成功（94 分片＋4 整件，812 秒）、清单 kokoro 段最后合入（HTTP 200）；末尾以 App 只读令牌回读验证：仓内 kokoro blobs 98 个、清单 kokoro 文件 10 件、抽查 model.int8.onnx.part000 与 voices.bin.part025 的 bytes＋md5 与备包值逐字一致
+- 未验（如实）：本机无 KVM、安卓模拟器起不来，未做模拟器/真机验证——Kokoro JNI 真机发声与停止、默认音色听感与 100 音色试听、模型下载全程真机实测（桌面 harness 只验到计划构建与文件口径）、角标视觉位置、设置行状态流转均待真机验；配置组装的纯 JVM 自检只到路径与文件口径层，OfflineTts 原生创建未在本机跑通（无安卓运行时）
+- 与任务书不一致处：①实际下载量 190,611,733 B（约 190.6MB）而非约 140MB——140MB 是上游 tar.bz2 的 bzip2 压缩量，分片通道按原文件逐件传（onnx/voices 近乎不可压）且 espeak-ng-data 为保真未裁全语种数据；设置与文案一律按 190 MB 实数写，不拿压缩包大小冒充。②lexicon-gb-en.txt 未打包（配置只加载 us-en＋zh 两份，省约 6.4MB）。③调研脚本标注的 zm_060(sid85) 与官方 sid 表不符，音色表按官方表取 zm_061
+
 ## [1.44.0] - 未发布（开发完成待审；未打 tag）
 
 需求与设计：用户 2026-12-05 定版（聊天层改底部悬浮小框＋悬浮钮换「斜笔三星」）、2026-12-06 晨纠正（每条 AI 回复带 ChatGPT 式操作排——播放/复制/点赞/点踩，用户原话本意即「这些都很重要」；纠正到达时面板代码尚未动，无返工）；路线图：`docs/ai-chat-bubble/ROADMAP-V2.md` v1.44.0 条目（本版为插入版，原 v1.44.0 笔记/搜句起整体顺延一位至 v1.45.0–v1.48.0）；任务清单：`docs/ai-chat-bubble/TASKLIST-V1440.md`
