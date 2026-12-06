@@ -5,16 +5,17 @@
 
 ## [1.46.2] - 2026-12-06
 
-发布提交：待回填 · 对比：https://github.com/gty3310/shixi/compare/v1.46.1...v1.46.2 · 需求：用户 2026-12-06 晚装 v1.46.1 实测，AI 记遍数回「服务暂时不可用」；父级三路实测证定为钥匙错配（见修复条），本版为紧急修补版——只换钥匙，不动任何功能代码。提交：待回填
+发布提交：811016e · 对比：https://github.com/gty3310/shixi/compare/v1.46.1...v1.46.2 · 需求：用户 2026-12-06 晚装 v1.46.1 实测，AI 记遍数回「服务暂时不可用」；父级三路实测证定为钥匙错配（见修复条），本版为紧急修补版——只换钥匙，不动任何功能代码。提交：811016e
 
 ### 修复
 - AI 记遍数／建议消息恒报「服务暂时不可用」（项目拆分钥匙错配）：2026-12-06 把时习的云端函数拆到独立 Supabase 项目（shixi）时，只改了函数 URL（AiChatConfig 自 v1.45.0 起指向新项目），构建钥匙文件 `ai_chat_key.txt` 仍是旧 knowdo 项目的 publishable key。新项目网关按钥匙归属校验：请求未达函数即被 401 拒绝，App 按 v1.46.1 的失败分档显示「服务暂时不可用」（「没网」误报已在上一版修好，请求能发出、死在这道门上）。**受影响范围**：自 v1.45.0（2026-12-06 中午发布）起每个版本都带着错钥匙，全部走云端的 AI 通道受影响——记遍数解析、建议消息线上路（建议消息本地规律引擎不受影响）；本地功能（播完自动记遍、手动记账、离线朗读等）一律不受影响。此前服务端联测一直用 service_role 钥匙冒烟，测不出 App 实际携带的 publishable key 错配——与 v1.46.1 的 Bug 甲同属「最后一公里没验到」的盲区。本版换上 shixi 项目自己的 publishable key（钥匙值不入仓：`ai_chat_key.txt` 为 gitignored 构建文件、只存构建机），并把「用 App 实际钥匙冒烟」立为发版门（见验收），防同类复发
 
 ### 验收
-- 发版门（本版新增，此后每版必过）：①从构建产物 APK 解包内容核对打入的钥匙为新钥匙前缀（只比对前缀、不记录全值）；②用这把 publishable key（绝不用 service_role）向生产端点发真实冒烟两条——「论语阳货篇加一遍」与「把《论语》的全部章节各加一遍」，目录载荷按 App 真实形状给全《论语》20 篇（繁体篇名与 Bookstore 一致），结果见发布回填
+- 发版门（本版新增，此后每版必过）：①从构建产物 APK 解包内容核对打入的钥匙为新钥匙前缀（只比对前缀、不记录全值）——最终包实测：dex 中只检出新钥匙前缀、共 2 处引用，旧钥匙无踪迹；②用这把 publishable key（绝不用 service_role）向生产端点发真实冒烟两条——「论语阳货篇加一遍」与「把《论语》的全部章节各加一遍」，目录载荷按 App 真实形状给全《论语》20 篇（繁体篇名与 Bookstore 一致）——两条均 HTTP 200 且 ok：第一条回 record 提案（陽貨第十七、chapter、delta +1），第二条回整本 record 提案（book、delta +1）
 - 回归抽查（紧急版口径）：`tools/check_single_writer.sh` 绿灯（本版不触记账）；AiPassPlannerHarness 77/77、AiSuggestionHarness 68/68、NetStateHarness 19/19（均与 v1.46.1 基线一致，输出存档 `harness_output_v1462*.txt`）；其余 harness 未跑（本版零功能代码改动，v1.46.1 全量回归在本日早些时候刚跑完）
-- 构建与包身份：`bash build-manual.sh` 全量通过，aapt badging 实测 versionCode 73 / versionName 1.46.2（aapt 与 BuildInfo 两处对齐，吸取 v1.46.1 定版漏改教训）；最终包身份见发布回填
+- 构建与包身份：`bash build-manual.sh` 在定版提交 811016e 处全量通过，aapt badging 实测 versionCode 73 / versionName 1.46.2（aapt 与 BuildInfo 两处对齐，吸取 v1.46.1 定版漏改教训）；APK size 43153986、md5 cf4918ce0340edcebaf5ea7ee324f28b、sha256 b4d8657e79517bc6458e0465e6e4f9ed7d1bc15a6c1e38e9ba1b55d200024efe
 - 未验（如实）：本机无 KVM、安卓模拟器起不来，未做模拟器/真机验证——真机待验：装上后在 4G 与 Wi-Fi 下各发一句 AI 记遍数（如「论语阳货篇加一遍」），均应正常解析出确认卡、不再报「服务暂时不可用」
+- 发布记录（2026-12-06）：本版已发布（tag v1.46.2＝提交 811016e）。GitHub Release 已挂 APK＋update.json，匿名回读 update.json 字段核对无误（1.46.2/73/size/sha256 一致）；Drive「_软件 / 时习 APP / 安装文件」已换为本版（shixi-v1462.apk，file id 1bMroeckSaBHWnl2mvVui2Fj3jliJOFk6，size/md5Checksum 回读与本地一致），夹内只留本版、旧 v1.46.1 已移入回收站。**Gitee 通道留一处欠账（如实）**：发行仓 Release（id 1415891）已建、update.json（1407 B）已挂，但 APK 附件首轮上传在约 288 秒处被连接切断（SSLEOFError，与 v1.46.1 同因：晚间本机出口到 Gitee 上行慢、43 MB 需时超过连接存活上限）；幂等重试脚本 `~/workspace/release-train-1462/gitee_retry_loop.sh` 已在后台循环重跑，网络窗口一好即自动补齐并回读校验。补齐前 App 内更新走 update.json 的 GitHub 源，不受影响；Gitee 直装链接暂不可用
 
 ## [1.46.1] - 2026-12-06
 
