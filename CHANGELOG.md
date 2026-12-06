@@ -9,7 +9,7 @@
 
 ## [1.48.0] - 2026-12-06
 
-发布提交：（定版提交，短 hash 见本条回填）· 对比：https://github.com/gty3310/shixi/compare/v1.47.0...v1.48.0 · 需求：用户 2026-12-06「别人装了以后，不登录也想知道有多少人在用」，选定匿名心跳方案，功能由 Claude 的 PR #6 实现并合入 main（`950ec0f`）；用户 2026-12-06 晚拍板本功能单独发 v1.48.0，原排本号的阅读页三件顺延 v1.49.0（见 `docs/ai-chat-bubble/ROADMAP-V2.md` 顺延注记五）。本版只做定版与发版，功能代码零改动。设计 `docs/usage-stats/DESIGN.md`。
+发布提交：ea03001 · 对比：https://github.com/gty3310/shixi/compare/v1.47.0...v1.48.0 · 需求：用户 2026-12-06「别人装了以后，不登录也想知道有多少人在用」，选定匿名心跳方案，功能由 Claude 的 PR #6 实现并合入 main（`950ec0f`）；用户 2026-12-06 晚拍板本功能单独发 v1.48.0，原排本号的阅读页三件顺延 v1.49.0（见 `docs/ai-chat-bubble/ROADMAP-V2.md` 顺延注记五）。本版只做定版与发版，功能代码零改动。设计 `docs/usage-stats/DESIGN.md`。提交：ea03001（定版）＋本回填提交
 
 ### 新增
 - 匿名使用人数统计：App 首次打开随机生成安装编号（UUID），每天第一次打开时向云端函数 `shixi-ping` 发一次「编号＋版本号」（`UsagePing` 纯逻辑＋`UsageReporter`，后台线程、失败静默、只有 2xx 才记当日已发）。云端表 `app_pings` 主键（编号, 东八区日子）天然幂等、无计数器字段，日活／近 7 天／近 30 天／累计与版本分布全部由视图现算；不存 IP、表与视图对 App key revoke。设置 → 关于新增开关「匿名统计使用人数」（默认开），帮助页常见问题与 README 写明会发什么
@@ -17,7 +17,9 @@
 
 ### 验收
 - 主树重跑（合并后 main 上亲自重跑，输出存档各 harness 目录 `harness_output_v1480.txt`）：`UsagePingHarness` 25/25；`shixi-ping` 契约测试 6/6；`DailyHarness` 26/26；抽查不倒退——AiPassPlanner 77/77、AiSuggestion 68/68、NetState 19/19、PassIntegration 346/346；`tools/check_single_writer.sh` 绿灯（不触及遍数账）
-- 构建、发版门与发布记录见本条回填
+- 构建与包身份：`bash build-manual.sh`（加固版：钥匙预检＋签名后证书指纹自检均通过）在定版提交 ea03001 处全量通过，aapt badging 实测 versionCode 75 / versionName 1.48.0（aapt 与 BuildInfo 两处对齐），`aapt dump permissions` 实测 `ACCESS_NETWORK_STATE` 在位；APK size 43191311、md5 6636b36f9ced3ba19893e38a19aaeadf、sha256 30a76214b012f6da5815374e42ce779e7d191cf56b9d717dd97f6e7212df5e78
+- 发版门（v1.46.2 立，此后每版必过）：①从构建产物 APK 解包内容核对打入的钥匙为 shixi 项目新钥匙前缀——最终包实测：dex 中只检出新钥匙前缀、共 2 处引用，旧钥匙无踪迹；②用这把 publishable key（绝不用 service_role）向两个生产端点冒烟——`shixi-chat` 发「论语阳货篇加一遍」HTTP 200 且 ok、回 record 提案（陽貨、chapter、delta +1）；`shixi-ping` 用文档自测 UUID 上报一次 HTTP 200 落行，随后经 service_role 删除该行并回查 `app_pings` 已恢复为空
+- 发布记录（2026-12-06）：本版已发布（tag v1.48.0＝提交 ea03001）。GitHub Release 已挂 APK＋update.json，匿名回读 update.json 字段核对无误（1.48.0/75/size/sha256 一致）；Drive「_软件 / 时习 APP / 安装文件」已换为本版（shixi-v1480.apk，file id 1r5G3dmOr8Sc__zgjY2QAIiLZ_QHQLF9J，size/md5Checksum 回读与本地一致），夹内只留本版、旧 v1.47.0 已移入回收站。**Gitee 通道本版跳过**：用户 2026-12-06 晚决定将发行仓改名，发行仓已迁至 `gty3310/shixi-releases` 并改公开，新地址随 v1.48.1 启用；本版 App 内更新走 update.json 的 GitHub 源，不受影响
 - 未验（如实）：本版为功能版、无 bug 修复，未做模拟器／真机验证（本机无 KVM）；App 端真机上报待 Ti 装后打开一次 App、我方再查 `app_usage_summary` 的 today 是否 +1，发版后跟进
 
 ## [1.47.0] - 2026-12-06
