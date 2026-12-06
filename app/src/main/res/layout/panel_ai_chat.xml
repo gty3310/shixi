@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- v1.39.0 AI 记遍数对话层：底部升起面板（首页/篇目页共用，AiChatPanel 控制）。
-     骨架与知行 BottomChatBar/ChatPanel 同族：标题行＋对话流＋输入行。
-     输入框上方一行是 v1.40.0 建议 chip 区的预留容器，本版恒空、整行 GONE。 -->
+<!-- AI 记遍数对话层（首页/篇目页共用，AiChatPanel 控制）。
+     v1.44.0 起改悬浮小框（用户 2026-12-05 定版）：底部浮起的圆角长方形框，
+     左右各留 16dp、底部留 16dp，四边露出原页面；scrim 透明（点框外收起，
+     点击逻辑不变）；框高由 AiChatPanel.show() 按屏高六成设定。
+     框内学 Facebook Messenger：气泡对话＋底部输入栏＋圆形发送钮。
+     输入框上方一行是建议 chip 区（v1.43.0），无建议时整行 GONE。 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/aiChatRoot"
     android:layout_width="match_parent"
@@ -12,14 +15,18 @@
         android:id="@+id/aiChatScrim"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="#59000000" />
+        android:background="@android:color/transparent" />
 
     <LinearLayout
         android:id="@+id/aiChatSheet"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
-        android:background="@color/card"
+        android:layout_marginLeft="16dp"
+        android:layout_marginRight="16dp"
+        android:layout_marginBottom="16dp"
+        android:background="@drawable/chat_sheet_bg"
+        android:elevation="12dp"
         android:orientation="vertical"
         android:paddingLeft="16dp"
         android:paddingRight="16dp"
@@ -54,7 +61,7 @@
                 android:textSize="16sp" />
         </LinearLayout>
 
-        <!-- v1.40.0 建议 chip 区（预留）：无建议时整行不占位 -->
+        <!-- 建议 chip 区：无建议时整行不占位 -->
         <HorizontalScrollView
             android:id="@+id/aiChatChipScroll"
             android:layout_width="match_parent"
@@ -96,31 +103,29 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:background="@drawable/edit_bg"
+                android:background="@drawable/chat_input_bg"
                 android:hint="说一句读了什么，如：陽貨加两遍"
                 android:inputType="text"
                 android:maxLines="3"
-                android:paddingLeft="12dp"
+                android:paddingLeft="14dp"
                 android:paddingTop="9dp"
-                android:paddingRight="12dp"
+                android:paddingRight="14dp"
                 android:paddingBottom="9dp"
                 android:textColor="@color/ink"
                 android:textSize="15sp" />
 
             <Button
                 android:id="@+id/aiChatSend"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
                 android:layout_marginLeft="10dp"
-                android:background="@drawable/pill_ink"
+                android:background="@drawable/circle_ink"
                 android:minWidth="0dp"
-                android:paddingLeft="18dp"
-                android:paddingTop="9dp"
-                android:paddingRight="18dp"
-                android:paddingBottom="9dp"
-                android:text="发送"
+                android:minHeight="0dp"
+                android:padding="0dp"
+                android:text="↑"
                 android:textColor="#FFFFFF"
-                android:textSize="14.5sp" />
+                android:textSize="20sp" />
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>

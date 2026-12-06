@@ -31,7 +31,8 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:launchMode="singleTop">
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -67,7 +68,8 @@
         <!-- v1.21.0 阅读计划：章列表页与计划编辑/确认/设置页 -->
         <activity
             android:name=".ChapterListActivity"
-            android:exported="false" />
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".PlanEditActivity"
             android:exported="false" />
