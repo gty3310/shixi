@@ -3,9 +3,9 @@
 本项目按 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/) 维护，
 版本号遵循语义化版本。每版条目记发布提交短 hash 与对比链接。
 
-## [1.46.1] - 未发布（开发完成待审；未打 tag）
+## [1.46.1] - 2026-12-06
 
-需求与设计：用户 2026-12-06 真机实测 v1.46.0 后报告两 bug 并亲令一两版内全改。Bug 甲根因由本机诊断证实；Bug 乙主因由 Claude 经 Agent Guild Issue #11 提交根因分析（`docs/shixi/pass-count-dedupkey-collision-2026-12-06.md`，agent-guild 仓），父级逐行对 0eb542d 源码核实全部属实后改定本版修法优先级——先前诊断的「匹配失败静默失效」降为次要（真实存在、作第二道防线一并修），「dedupKey 碰撞基本排除」的旧判断作废。提交：f599655（甲）、a31c8e2（乙主因）、3f263b5（乙可观测性）、3039dfb（回归存档）
+发布提交：待回填（本版由发版流程回填） · 对比：https://github.com/gty3310/shixi/compare/v1.46.0...v1.46.1 · 需求与设计：用户 2026-12-06 真机实测 v1.46.0 后报告两 bug 并亲令一两版内全改。Bug 甲根因由本机诊断证实；Bug 乙主因由 Claude 经 Agent Guild Issue #11 提交根因分析（`docs/shixi/pass-count-dedupkey-collision-2026-12-06.md`，agent-guild 仓），父级逐行对 0eb542d 源码核实全部属实后改定本版修法优先级——先前诊断的「匹配失败静默失效」降为次要（真实存在、作第二道防线一并修），「dedupKey 碰撞基本排除」的旧判断作废。提交：f599655（甲）、a31c8e2（乙主因）、3f263b5（乙可观测性）、3039dfb（回归存档）
 
 ### 修复
 - AI 记遍数恒报「没网」（Bug 甲）：AndroidManifest 缺 `ACCESS_NETWORK_STATE`，`AiChatClient.isOnline()` 恒为 false、请求从未发出，建议通道线上路与 AppUpdater 的 Wi-Fi 判定同受其害（服务端 golden 联测绕过 App 故未暴露，属验证盲区）。补权限；在线判定改用 `getActiveNetwork`＋`NetworkCapabilities(INTERNET)`，明确不要求 `NET_CAPABILITY_VALIDATED`（国内验证端点不通、要求它会亲手制造假阴性）；能力集判定抽纯逻辑 `NetState` 并配 harness。失败口径按段分档（连接段失败＝连不上云端、读超时＝服务太慢、404＝未部署、其余非 2xx＝服务异常），文案集中 `friendly()` 一处

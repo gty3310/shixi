@@ -37,7 +37,7 @@ package com.ti.songdu;
 // 构建时由 build-manual.sh 生成；源文件在 build 目录内，永不提交。
 public final class BuildInfo {
     public static final String VERSION_NAME = "1.46.1";
-    public static final int VERSION_CODE = 71;
+    public static final int VERSION_CODE = 72;
     public static final String GIT_SHORT = "$GIT_SHORT";
     private BuildInfo() {}
 }
