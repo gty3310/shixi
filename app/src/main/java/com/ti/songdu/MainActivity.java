@@ -3379,7 +3379,8 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         if (sv == null) return;
         sv.post(() -> {
             View row = listContainer.findViewWithTag(tid);
-            if (row != null) sv.scrollTo(0, Math.max(0, row.getTop() - dp(8)));
+            // 书单外层还有「今日一句」卡片：行的 top 相对 listContainer，需加上 listContainer 自身偏移
+            if (row != null) sv.scrollTo(0, Math.max(0, listContainer.getTop() + row.getTop() - dp(8)));
         });
     }
 
@@ -3411,34 +3412,35 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         }
     }
 
-    /** 复习页点条目跳回原句：找到该书的曲目打开阅读页并定位到句 */
+    /** 首页「今日一句」卡片：挑句可能要读内容包，放后台；顺带按 24 小时节流拉线上精选 */
+    private void refreshDailyCard() {
+        final View cardV = findViewById(R.id.dailyCard);
+        if (cardV == null) return;
+        final android.content.Context app = getApplicationContext();
+        new Thread(() -> {
+            DailyContent.maybeRefreshOnline(app);
+            final DailyToday.Card c = DailyToday.today(app);
+            runOnUiThread(() -> {
+                if (isFinishing()) return;
+                if (c == null) { cardV.setVisibility(View.GONE); return; }
+                boolean done = java.time.LocalDate.now().toString().equals(
+                        getSharedPreferences("daily_prefs", MODE_PRIVATE).getString("doneDate", ""));
+                String label = "今日一句";
+                if (DailyPicker.NOTE.equals(c.kind)) label += " · 来自我的笔记";
+                if (done) label += " · 已默想";
+                ((TextView) findViewById(R.id.tvDailyLabel)).setText(label);
+                ((TextView) findViewById(R.id.tvDailyText)).setText(c.textS);
+                String src = c.source == null || c.source.isEmpty() ? "" : "·" + c.source;
+                ((TextView) findViewById(R.id.tvDailySrc)).setText("《" + c.bookTitle + src + "》");
+                cardV.setOnClickListener(v -> startActivity(new Intent(this, DailyActivity.class)));
+                cardV.setVisibility(View.VISIBLE);
+            });
+        }, "daily-card").start();
+    }
+
+    /** 复习页点条目跳回原句（找曲目、开阅读页统一走 SentenceLocator） */
     private void jumpToSentence(String bookId, String sentId) {
-        Track target = null;
-        for (Track t : store.tracks) {
-            if (!bookId.equals(ContentRepo.bookIdFor(t))) continue;
-            if (!"lunyu".equals(bookId)) {
-                target = t;
-                break;
-            }
-            // 论语按篇：找含该句的那一篇
-            ContentRepo.Book b = ContentRepo.bookForTrack(this, t);
-            if (b == null) continue;
-            for (ContentRepo.Sentence s : b.flat) {
-                if (sentId.equals(s.id)) {
-                    target = t;
-                    break;
-                }
-            }
-            if (target != null) break;
-        }
-        if (target == null) {
-            Toast.makeText(this, "这本书的音频不在列表里，无法跳回", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        Intent i = new Intent(this, ReaderActivity.class);
-        i.putExtra(ReaderActivity.EXTRA_TRACK_ID, target.id);
-        i.putExtra(ReaderActivity.EXTRA_SCROLL_SENT_ID, sentId);
-        startActivity(i);
+        SentenceLocator.open(this, bookId, sentId);
     }
 
     public class ReviewBridge {
@@ -3757,6 +3759,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         }
         PlayerService.listener = this;
         refreshAll();
+        refreshDailyCard();
         if (aiPanel != null) aiPanel.refreshFab(fabAi); // 设置页可能刚关掉 AI 记遍数开关
         placeAiFab();
         refreshOverlayBtn(); // 设置页可能刚改过显示意愿，回来同步钮的样式

@@ -103,10 +103,60 @@
                     android:layout_height="match_parent">
 
                     <LinearLayout
-                        android:id="@+id/listContainer"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:orientation="vertical" />
+                        android:orientation="vertical">
+
+                        <!-- 今日一句：随书单一起滚动；点开进四屏默想（DailyActivity） -->
+                        <LinearLayout
+                            android:id="@+id/dailyCard"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="12dp"
+                            android:background="@drawable/card_bg"
+                            android:orientation="vertical"
+                            android:paddingLeft="18dp"
+                            android:paddingTop="14dp"
+                            android:paddingRight="18dp"
+                            android:paddingBottom="14dp"
+                            android:visibility="gone">
+
+                            <TextView
+                                android:id="@+id/tvDailyLabel"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="今日一句"
+                                android:textColor="@color/accent"
+                                android:textSize="12sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/tvDailyText"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:ellipsize="end"
+                                android:fontFamily="serif"
+                                android:lineSpacingExtra="4dp"
+                                android:maxLines="3"
+                                android:textColor="@color/ink"
+                                android:textSize="18sp" />
+
+                            <TextView
+                                android:id="@+id/tvDailySrc"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="6dp"
+                                android:textColor="@color/muted"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/listContainer"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical" />
+                    </LinearLayout>
                 </ScrollView>
 
                 <TextView
