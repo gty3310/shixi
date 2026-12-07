@@ -23,7 +23,9 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
 
+import android.widget.Toast;
 import java.time.LocalDate;
+import java.util.List;
 
 /**
  * 前台播放服务（关屏续播的实现核心）：
@@ -88,6 +90,10 @@ public class PlayerService extends Service {
     /** v1.10.0：仅要求服务把悬浮播放控件拉起来（MainActivity 打开/授权回来时发），不带播放语义 */
     public static final String ACTION_REFRESH_OVERLAY = "com.ti.songdu.REFRESH_OVERLAY";
     public static final String ACTION_HIDE_OVERLAY = "com.ti.songdu.HIDE_OVERLAY";
+    /** 导入阅读器第 4 步：朗读源起读一份导入文档（EXTRA_DOC_ID＋EXTRA_DOC_FLAT 局部句号） */
+    public static final String ACTION_PLAY_DOC = "com.ti.songdu.PLAY_DOC";
+    public static final String EXTRA_DOC_ID = "doc_id";
+    public static final String EXTRA_DOC_FLAT = "doc_flat";
     public static final String EXTRA_TRACK_ID = "track_id";
     public static final String EXTRA_SEEK_POS = "seek_pos";
     public static final String EXTRA_SEEK_DELTA = "seek_delta";
@@ -874,7 +880,7 @@ public class PlayerService extends Service {
         switch (focusChange) {
             case AudioManager.AUDIOFOCUS_LOSS:
             case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT:
-                if (playing) {
+                if (playing || readAloudPlaying()) {
                     pausedByFocusLoss = true;
                     pause();
                 }
@@ -1889,7 +1895,7 @@ public class PlayerService extends Service {
         session.setCallback(new MediaSession.Callback() {
             @Override
             public void onPlay() {
-                if (current != null) resume();
+                if (current != null || readAloudActive()) resume();
                 else if (!store.tracks.isEmpty()) playTrack(store.tracks.get(0));
             }
 
@@ -2002,6 +2008,11 @@ public class PlayerService extends Service {
 
     /** 上一首/下一首：按列表顺序切歌（单曲循环仍是默认，切歌只来自用户手动操作） */
     public void skip(int delta) {
+        // 朗读中：上一首/下一首按章走（ReadAloudCursor.jumpChapter）
+        if (readAloudActive()) {
+            readAloudJumpChapter(delta);
+            return;
+        }
         if (store.tracks.isEmpty()) return;
         int idx = 0;
         if (current != null) {
@@ -2018,7 +2029,15 @@ public class PlayerService extends Service {
 
     private void syncSession() {
         if (session == null) return;
-        if (current != null) {
+        if (readAloudActive()) {
+            String line = readAloudLine();
+            session.setMetadata(new MediaMetadata.Builder()
+                    .putString(MediaMetadata.METADATA_KEY_TITLE, readAloudTrack.title)
+                    .putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, readAloudTrack.title)
+                    .putString(MediaMetadata.METADATA_KEY_ARTIST, line)
+                    .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, line)
+                    .build());
+        } else if (current != null) {
             // 统计串写进 ARTIST / DISPLAY_SUBTITLE：快捷设置媒体面板与锁屏展示
             // 的正是标题+这两位文本，数字因此与首页卡片同步可见
             String stats = store.statsLine(current);
@@ -2036,7 +2055,8 @@ public class PlayerService extends Service {
                 | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS
                 | PlaybackState.ACTION_SEEK_TO;
         int state = isSessionPlaying() ? PlaybackState.STATE_PLAYING
-                : (current != null ? PlaybackState.STATE_PAUSED : PlaybackState.STATE_STOPPED);
+                : (current != null || readAloudActive()
+                        ? PlaybackState.STATE_PAUSED : PlaybackState.STATE_STOPPED);
         session.setPlaybackState(new PlaybackState.Builder()
                 .setActions(actions)
                 .setState(state, currentPosition(), store.speed)
@@ -2408,6 +2428,7 @@ public class PlayerService extends Service {
 
     public void playTrack(Track t) {
         if (t == null) return;
+        stopReadAloud(); // 导入阅读器第 4 步：装载音频即卸下朗读源（一次一个源）
         clearPendingAdvance(); // v1.37.0：手动切曲作废待裁决的推进门
         // 全局上次位置改记本次装载的实际起点（与 LoadStartPolicy 同口径）：
         // 显式指定用其值、冷启恢复用存量、同曲续播用现值，其余一律 0——
@@ -2586,6 +2607,14 @@ public class PlayerService extends Service {
     }
 
     public void pause() {
+        if (readAloudActive()) {
+            readAloud.pause();
+            feedReadAloud(readAloudFeed.onProgress(readAloud.currentFlat(),
+                    readAloud.currentFrac(), false));
+            updateNotification();
+            notifyState();
+            return;
+        }
         if (pendingAdvanceKind != ADV_NONE) {
             // v1.37.0：推进门待裁决时点暂停＝「暂停于此」
             holdChapterAdvance();
@@ -2625,6 +2654,13 @@ public class PlayerService extends Service {
     }
 
     public void resume() {
+        if (readAloudActive()) {
+            requestFocus();
+            readAloud.resume();
+            updateNotification();
+            notifyState();
+            return;
+        }
         if (current == null) return;
         if (pendingAdvanceKind != ADV_NONE) {
             // v1.37.0：推进门待裁决时点播放＝确认跳转
@@ -2673,7 +2709,7 @@ public class PlayerService extends Service {
      * 照常翻暂停态，pausedByFocusLoss 口径不变。
      */
     public boolean isSessionPlaying() {
-        if (playing) return true;
+        if (playing || readAloudPlaying()) return true;
         if (noteState != NOTE_IDLE && noteWasPlaying) return true;
         return followPhase == FOLLOW_GAP && !followGapPaused;
     }
@@ -2684,11 +2720,24 @@ public class PlayerService extends Service {
     }
 
     public void stopAll() {
+        stopReadAloud(); // 导入阅读器第 4 步：朗读源一并停（切走补记口径同音频）
+        releaseAudioSource();
+        abandonFocus();
+        stopForeground(true);
+        stopSelf();
+        notifyState();
+    }
+
+    /**
+     * 卸下音频源（停止、或切到朗读源时共用；一次只有一个源在出声）：
+     * 先问 PassMonitor 切走补记、摘念注、落盘位置，再释放播放器、清当前曲目。
+     * 焦点、前台与服务存续由调用方决定。
+     */
+    private void releaseAudioSource() {
         clearPendingAdvance(); // v1.37.0
         commitPass(passMonitor.onLeave());
         cancelNoteCue(); // v1.31.0：停止时先把念注播放器摘掉，别留孤儿声音
         saveCurrentPosition();
-        abandonFocus();
         playing = false;
         prepared = false;
         preparing = false;
@@ -2706,9 +2755,6 @@ public class PlayerService extends Service {
             mp = null;
         }
         current = null;
-        stopForeground(true);
-        stopSelf();
-        notifyState();
     }
 
     /** 拖动进度条 seek 到绝对位置：clamp 到 [0, 时长-1]，拖到末尾不触发计遍（只有自然播完才计） */
@@ -2756,6 +2802,7 @@ public class PlayerService extends Service {
     public void setSpeed(float s) {
         store.speed = s;
         store.saveSettings();
+        if (readAloudActive()) readAloud.setSpeed(s); // 朗读源：下一句起按新速合成
         // v1.20.2：播放中改速走内部重启（暂停→定速→回原位→重播），治中途改
         // PlaybackParams 的毛刺（用户真机定位：暂停后以同样速度重播则干净，
         // 素材高频丰富只是让毛刺更明显）。暂停/未就绪时 SpeedRestarter 只放行
@@ -2784,6 +2831,7 @@ public class PlayerService extends Service {
      *  拖动中自然跟随，无需额外同步 */
     public void applySpeedLive(float s) {
         store.speed = s;
+        if (readAloudActive()) readAloud.setSpeed(s);
         applySpeed();
     }
 
@@ -2884,6 +2932,174 @@ public class PlayerService extends Service {
         return current != null ? current.positionMs : 0;
     }
 
+    // ---------- 导入阅读器第 4 步：朗读源（DESIGN §3.4 播放源抽象） ----------
+    //
+    // 服务里两种播放源：音频源（MediaPlayer，坐标毫秒，即上面的全部既有路径）与
+    // 朗读源（ReadAloudSource，Kokoro 逐句合成，坐标句序号）。一次只有一个源在出声：
+    // 起读文档先卸下音频源（releaseAudioSource，切走补记照旧），装载音频先卸下朗读源。
+    // 播停、停止、上一首/下一首、倍速、音频焦点、通知与 MediaSession 都按「当前源」分派。
+    // 朗读源的位置写同一个 BookPosition（单写组件），判定喂同一套 PassMonitor 逻辑
+    // （ReadAloudPassFeed 只换坐标）。本步只到「判定」：事件落 PassDiagLog，不入账——
+    // 章末自动记遍走 PassCounter 是第 5 步。
+
+    private ReadAloudSource readAloud;
+    private ReadAloudPassFeed readAloudFeed;
+    /** 朗读中的文档伪曲目（只在内存，contentId＝ud_ id） */
+    private Track readAloudTrack;
+    private int readAloudChapter = -1;
+
+    private final Runnable readAloudTicker = new Runnable() {
+        @Override
+        public void run() {
+            if (!readAloudActive()) return;
+            feedReadAloud(readAloudFeed.onProgress(readAloud.currentFlat(),
+                    readAloud.currentFrac(), readAloud.isPlaying()));
+            handler.postDelayed(this, 250);
+        }
+    };
+
+    private final ReadAloudSource.Listener readAloudListener = new ReadAloudSource.Listener() {
+        @Override
+        public void onSentenceStart(int flat) {
+            if (!readAloudActive()) return;
+            feedReadAloud(readAloudFeed.onProgress(flat, 0, readAloud.isPlaying()));
+            ContentRepo.Book b = readAloud.book();
+            int ch = readAloud.coord().chapterOf(flat);
+            // 位置单写组件：朗读到哪一句就记到哪一句（DESIGN §3.6：朗读源只有句，正好统一）
+            BookPosition.updateReader(PlayerService.this, readAloudTrack, b, ch, flat);
+            if (ch != readAloudChapter) {
+                readAloudChapter = ch;
+                updateNotification(); // 副文本显示当前章
+            }
+            notifyState();
+        }
+
+        @Override
+        public void onSentenceDone(int flat, int next) {
+            if (readAloudFeed == null) return;
+            feedReadAloud(readAloudFeed.onSentenceDone(flat, next));
+            if (next < 0) {
+                // 书末读完（循环关）：卸下朗读源；「整本读完回开头」是第 5 步随记遍一起做
+                stopReadAloudQuiet();
+                abandonFocus();
+                updateNotification();
+                notifyState();
+            }
+        }
+
+        @Override
+        public void onError(String message) {
+            Toast.makeText(PlayerService.this, message, Toast.LENGTH_LONG).show();
+            stopReadAloud();
+            abandonFocus();
+            updateNotification();
+            notifyState();
+        }
+    };
+
+    /** 起读一份导入文档：startFlat 为局部句号；同一份正在读则跳到该句 */
+    public void playDoc(String bookId, int startFlat) {
+        Track pt = bookId == null ? null : DocStore.get(this).pseudoTrack(bookId);
+        if (pt == null) {
+            Toast.makeText(this, "这份文档已删除", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (!TtsModelStore.isReady(this)) {
+            Toast.makeText(this, "朗读要用本地语音模型：请先在「设置」里下载", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (readAloudActive() && bookId.equals(readAloudFeed.bookId())) {
+            readAloudJump(startFlat);
+            if (!readAloud.isPlaying()) resume();
+            return;
+        }
+        ContentRepo.Book b = ContentRepo.bookForTrack(this, pt);
+        if (b == null || b.flat.isEmpty()) {
+            Toast.makeText(this, "这份文档打不开了", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        stopReadAloud();
+        if (current != null) releaseAudioSource(); // 一次一个源：音频切走补记照旧
+        requestFocus();
+        readAloudTrack = pt;
+        readAloudChapter = -1;
+        readAloudFeed = new ReadAloudPassFeed();
+        readAloudFeed.setSession(passMonitor.sessionId());
+        readAloud = new ReadAloudSource(this, b, readAloudListener);
+        readAloudFeed.load(bookId, readAloud.coord());
+        readAloud.start(startFlat, store.speed);
+        handler.removeCallbacks(readAloudTicker);
+        handler.postDelayed(readAloudTicker, 250);
+        updateNotification();
+        notifyState();
+    }
+
+    /** 朗读中跳到某句（阅读页点句） */
+    public void readAloudJump(int flat) {
+        if (!readAloudActive()) return;
+        readAloudFeed.onJump(flat);
+        readAloud.jumpTo(flat);
+    }
+
+    private void readAloudJumpChapter(int dir) {
+        int target = ReadAloudCursor.jumpChapter(readAloud.coord(), readAloud.currentFlat(), dir);
+        if (target >= 0) readAloudJump(target);
+    }
+
+    public boolean readAloudActive() {
+        return readAloud != null && readAloud.isActive() && readAloudFeed != null
+                && readAloudTrack != null;
+    }
+
+    public boolean readAloudPlaying() {
+        return readAloudActive() && readAloud.isPlaying();
+    }
+
+    /** 正在朗读的文档 bookId；没有返回 null（阅读页据此决定跟随高亮） */
+    public String readAloudBookId() {
+        return readAloudActive() ? readAloudFeed.bookId() : null;
+    }
+
+    /** 正在读的句（局部句号）；没有返回 -1 */
+    public int readAloudFlat() {
+        return readAloudActive() ? readAloud.currentFlat() : -1;
+    }
+
+    private String readAloudLine() {
+        if (!readAloudActive()) return "";
+        ContentRepo.Book b = readAloud.book();
+        int ch = readAloud.coord().chapterOf(readAloud.currentFlat());
+        String t = ch >= 0 && ch < b.chapters.size() ? b.chapters.get(ch).title : "";
+        return "朗读 · " + (t == null ? "" : t);
+    }
+
+    /** 停朗读源：切走补记口径同音频（已读进章尾区的那一章补记）——事件本步只落诊断日志 */
+    private void stopReadAloud() {
+        if (readAloudFeed != null) feedReadAloud(readAloudFeed.onLeave());
+        stopReadAloudQuiet();
+    }
+
+    private void stopReadAloudQuiet() {
+        handler.removeCallbacks(readAloudTicker);
+        if (readAloud != null) readAloud.stop();
+        readAloud = null;
+        readAloudFeed = null;
+        readAloudTrack = null;
+        readAloudChapter = -1;
+    }
+
+    /**
+     * 朗读源的判定事件出口。第 4 步只到判定：写诊断日志、不入账（不碰 PassCounter、
+     * records.json、chapter_stats）——第 5 步在此一处改接 PassCounter 的章分支。
+     */
+    private void feedReadAloud(List<PassMonitor.Event> events) {
+        if (events == null || events.isEmpty()) return;
+        for (PassMonitor.Event e : events) {
+            PassDiagLog.log(this, "READALOUD_DUE book=" + e.bookId + " ch=" + e.chapterIndex
+                    + " key=" + e.dedupKey + " (step4: not booked)");
+        }
+    }
+
     // ---------- 通知 ----------
     private Notification buildNotification() {
         String title = current != null ? current.title : "弦歌";
@@ -2891,6 +3107,12 @@ public class PlayerService extends Service {
         // 每次计数变化、切歌、播放/暂停都会重建通知刷新这串数字
         String text = current == null ? "打开应用选择音频开始播放"
                 : store.statsLine(current);
+        if (readAloudActive()) {
+            // 朗读源：标题是文档名，副文本是「朗读 · 当前章」
+            title = readAloudTrack.title;
+            text = readAloudLine();
+        }
+        boolean playing = isSessionPlaying(); // 通知的播停态按会话（含朗读源）
         Intent open = new Intent(this, MainActivity.class);
         open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent contentIntent = PendingIntent.getActivity(
@@ -2900,7 +3122,7 @@ public class PlayerService extends Service {
                 .setSmallIcon(playing ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play)
                 .setContentTitle(title)
                 .setContentText(text)
-                .setSubText(current != null ? text : null)
+                .setSubText(current != null || readAloudActive() ? text : null)
                 .setContentIntent(contentIntent)
                 .setOngoing(true)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
@@ -2960,6 +3182,10 @@ public class PlayerService extends Service {
                     if (t != null) playFromUser(t);
                     break;
                 }
+                case ACTION_PLAY_DOC:
+                    playDoc(intent.getStringExtra(EXTRA_DOC_ID),
+                            intent.getIntExtra(EXTRA_DOC_FLAT, 0));
+                    break;
                 case ACTION_PLAY_CHAPTER: {
                     String id = intent.getStringExtra(EXTRA_TRACK_ID);
                     Track t = store.findTrack(id);
@@ -3024,6 +3250,7 @@ public class PlayerService extends Service {
             overlay = null;
         }
         handler.removeCallbacks(ticker);
+        stopReadAloud();
         persistPass();
         stopFollowLoop();
         stopChapterLoop();
