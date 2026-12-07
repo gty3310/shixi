@@ -154,6 +154,22 @@ public class BookstoreActivity extends Activity {
             finish();
         });
         page.addView(btnUpload);
+
+        // —— 导入文档（导入阅读器第 3 步）——
+        TextView sec3 = sectionTitle("导入文字");
+        LinearLayout.LayoutParams sec3Lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sec3Lp.topMargin = dp(28);
+        sec3.setLayoutParams(sec3Lp);
+        page.addView(sec3);
+        page.addView(smallText("没有音频的书也能读：把 TXT、Markdown 文件或一段文字导进来，自动分章阅读。"));
+        Button btnDocs = pillButton("我的文档", false);
+        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(46));
+        dLp.topMargin = dp(12);
+        btnDocs.setLayoutParams(dLp);
+        btnDocs.setOnClickListener(v -> startActivity(new Intent(this, DocListActivity.class)));
+        page.addView(btnDocs);
         return root;
     }
 

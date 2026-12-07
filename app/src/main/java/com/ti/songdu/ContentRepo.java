@@ -107,6 +107,10 @@ public class ContentRepo {
     /** 曲目对应论语第几篇（0 基）；不是论语曲目或定位不到篇目时返回 -1 */
     public static int lunyuChapterIndex(Track t) {
         if (t == null) return -1;
+        // 导入阅读器第 3 步：导入文档的身份只由 ud_ 命名空间决定，不参与任何按名猜书
+        // （DESIGN §3.3 防误绑）——标题含「论语·学而」的文档不得被当成论语第一篇，
+        // 否则手动记遍/章监测会把遍数记到论语名下
+        if (DocRegistry.isUserDoc(t.id) || DocRegistry.isUserDoc(t.contentId)) return -1;
         if (t.id != null && t.id.startsWith("preset-lunyu-")) {
             try {
                 int n = Integer.parseInt(t.id.substring("preset-lunyu-".length()));

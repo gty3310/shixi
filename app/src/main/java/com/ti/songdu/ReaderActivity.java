@@ -201,6 +201,12 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
 
         String trackId = getIntent().getStringExtra(EXTRA_TRACK_ID);
         track = store.findTrack(trackId);
+        // 导入阅读器第 3 步：导入文档没有音频曲目，经伪曲目（contentId＝ud_ id、
+        // 不入书库）进同一个阅读页，不另开渲染分叉（DESIGN §3.3）
+        if (track == null && DocRegistry.isUserDoc(trackId)) {
+            track = DocStore.get(this).pseudoTrack(trackId);
+            docMode = track != null;
+        }
         if (track == null) {
             finish();
             return;
@@ -255,6 +261,7 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
         btnFollow = findViewById(R.id.btnFollow);
         TextView title = findViewById(R.id.readerTitle);
         title.setText(track.title);
+        if (docMode) applyDocMode();
 
         web = findViewById(R.id.readerWeb);
         WebSettings ws = web.getSettings();
@@ -358,11 +365,13 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
             // v1.40.0 进度优先：flat（句）只由阅读页维护，在家听不打开阅读页时
             // posMs 已前进、flat 停在旧值——以 posMs 经时间轴推得的句为准，
             // 两处恢复从此同源；flat 只作 posMs 缺失/无时间轴时的兜底。
-            // 导入阅读器第 2 步：存量是整本坐标，按本 Book 的 flatBase 换回局部句号
-            BookPositionTable.Rec lp = BookPosition.recent(this);
-            if (lp != null && track.id.equals(lp.trackId)) {
+            // 导入阅读器第 3 步：查本书的位置（读 B 书不丢 A 书）。posMs 只对产生它的
+            // 那条音频有效；句是整本坐标，换回本 Book 的局部句号（论语换篇自然落空）
+            BookPositionTable.Rec lp = BookPosition.forKey(this, BookPosition.keyFor(track));
+            if (lp != null) {
                 int flat = -1;
-                if (lp.posMs > 0 && tStart != null && tStart.length > 0) {
+                if (track.id.equals(lp.trackId) && lp.posMs > 0
+                        && tStart != null && tStart.length > 0) {
                     int ti = findTimedIndex(lp.posMs);
                     if (ti >= 0) flat = tFlat[ti];
                 }
@@ -940,6 +949,7 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
             return tpl.replace("__CLASSES__", cls.toString())
                     .replace("__TRAD__", String.valueOf(useTrad))
                     .replace("__NOTES_VER__", notesVer)
+                    .replace("__DOC_MODE__", String.valueOf(docMode))
                     .replace("__BOOK_JSON__", book.rawJson);
         } catch (Exception e) {
             return "<html><body>原文加载失败</body></html>";
@@ -996,7 +1006,28 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
     }
 
     // ---------- 轮询：当前句高亮/跟随 + 播放栏状态 ----------
+    /** 导入文档模式：伪曲目、无音频 */
+    private boolean docMode = false;
+    /** 导入文档已落盘的读到哪（局部句号），去重用 */
+    private int docReadFlat = -1;
+
+    /**
+     * 导入文档模式的界面：播放行（倍速/±15 秒/播放/循环）与听读工具行（注释/念注/
+     * 跟读/识读）整行藏起，章监测状态行也藏——这些都以音频曲目为前提，听读与
+     * 识读接入分别在第 5、6 步。保留「Aa」显示设置与竖排页码。
+     */
+    private void applyDocMode() {
+        View playRow = (View) btnRToggle.getParent();
+        if (playRow != null) playRow.setVisibility(View.GONE);
+        View toolRow = (View) btnRNotes.getParent();
+        if (toolRow != null) toolRow.setVisibility(View.GONE);
+        if (txtReaderMonitorState != null) txtReaderMonitorState.setVisibility(View.GONE);
+        btnFollow.setVisibility(View.GONE);
+    }
+
     private void pollOnce() {
+        // 导入文档没有音频：不武装推进门、不跟播放句，读到哪由 JS 按滚动回报（docPos）
+        if (docMode) return;
         PlayerService svc = PlayerService.instance;
         boolean mine = svc != null && svc.current != null && svc.current.id.equals(track.id);
         // v1.37.0 推进门：本页在前台且显示的就是当前曲才武装；pending 出现即弹框
@@ -1313,7 +1344,9 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
             web.evaluateJavascript("!!document.getElementById('si" + jumpFlat + "')",
                     v -> {
                         if ("true".equals(v)) {
-                            web.evaluateJavascript("setCur(" + jumpFlat + ",true)", null);
+                            // 导入文档只滚到那一句、不标当前句（没有在播的句）
+                            web.evaluateJavascript((docMode ? "scrollToSent(" : "setCur(")
+                                    + jumpFlat + (docMode ? ")" : ",true)"), null);
                         } else {
                             handler.postDelayed(jumpAttempt, 400);
                         }
@@ -1779,10 +1812,24 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
             });
         }
 
+        /** 导入文档读到哪：JS 在滚动停下后回报视口起始句（局部句号），按书落盘 */
+        @JavascriptInterface
+        public void docPos(final int flatIdx) {
+            runOnUiThread(() -> {
+                if (!docMode || book == null || flatIdx < 0 || flatIdx >= book.flat.size()) return;
+                if (flatIdx == docReadFlat) return;
+                docReadFlat = flatIdx;
+                BookPosition.updateReader(ReaderActivity.this, track, book,
+                        chapterIndexOfFlat(flatIdx), flatIdx);
+            });
+        }
+
         /** 纯读计数：按钮在文档最末端，滚到结尾才点得到（防误触）；点击才落账 */
         @JavascriptInterface
         public void finishRead() {
             runOnUiThread(() -> {
+                // 导入文档不走曲目记遍（不进 records.json，拍板 A）；无曲目版入口在第 5 步
+                if (docMode) return;
                 if (finishDialogShowing) return;
                 int lunyuChapter = ContentRepo.lunyuChapterIndex(track);
                 PassCounter.get(ReaderActivity.this).recordManualFinish(track,
@@ -1903,7 +1950,8 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
     protected void onPause() {
         handler.removeCallbacks(poll);
         // v1.37.0：退出/切走时落盘上次位置并撤下推进门武装与弹框
-        if (curSentence >= 0 && book != null) {
+        // （导入文档的位置在 docPos 回报时已落盘，这里不拿恢复句覆盖它）
+        if (!docMode && curSentence >= 0 && book != null) {
             BookPosition.updateReader(this, track, book,
                     chapterIndexOfFlat(curSentence), curSentence);
         }

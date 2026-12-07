@@ -82,6 +82,11 @@
             android:name=".HelpActivity"
             android:exported="false" />
 
+        <!-- 导入阅读器第 3 步：我的文档（导入入口／确认页／文档列表） -->
+        <activity
+            android:name=".DocListActivity"
+            android:exported="false" />
+
         <!-- 今日一句：四屏默想（这一句 / 注解 / 默想 / 完成） -->
         <activity
             android:name=".DailyActivity"

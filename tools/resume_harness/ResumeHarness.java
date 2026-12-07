@@ -10,8 +10,8 @@ import com.ti.songdu.PositionCheckpoint;
  *  ② LastPosition.Data 编解码（往返、坏串兜底、负进度钳制）——恢复入口
  *     （服务冷启装载、首页定位、阅读页定位）共用同一份数据，编解码坏了
  *     三处一起坏，故在此守住（2026-12-07 起只剩迁移读旧串这一用途）；
- *  ④ BookPositionTable 按书位置表（导入阅读器第 2 步）：编解码、1:1 换曲重置、
- *     按书留存、旧串迁移换整本坐标、坏串兜底、容量淘汰。
+ *  ④ BookPositionTable 按书位置表（导入阅读器第 2/3 步）：编解码、换曲重置、
+ *     读 B 书不丢 A 书、续播装载留句/从头装载弃句、旧串迁移换整本坐标、坏串兜底、容量淘汰。
  *
  * 运行（org.json 用 tools/model_harness/lib 下的 json jar，与 DocHarness 同）：
  *   javac --release 8 -encoding UTF-8 -cp tools/model_harness/lib/json-20231013.jar \
@@ -151,13 +151,42 @@ public class ResumeHarness {
             check("bookpos: previous book record is kept per book",
                     ly != null && "preset-lunyu-6".equals(ly.trackId) && t.size() == 2);
 
-            // 回到旧书的同一曲：不是最近一本的延续 → 1:1 新起（不拿旧句冒充）
-            t.touchTrack("lunyu", "lunyu", "preset-lunyu-6", 0, 6000);
+            // 第 3 步：读 B 书不丢 A 书——回到 A 的同一曲，阅读页写句是延续
+            t.updateReader("lunyu", "lunyu", "preset-lunyu-6", 5, 210, 5500);
+            t.touchTrack("lunyu", "lunyu", "preset-lunyu-6", 42000, 5600);
+            t.updateReader("daxue", "daxue", "preset-daxue-full", 0, 20, 5700);
+            r = t.forTrack("lunyu", "preset-lunyu-6");
+            check("bookpos: reading book B keeps book A's sentence and progress",
+                    r != null && r.flat == 210 && r.posMs == 42000
+                            && "daxue".equals(t.recent().key));
+            check("bookpos: forTrack misses another track of the same book",
+                    t.forTrack("lunyu", "preset-lunyu-5") == null
+                            && t.forTrack("nobook", "x") == null);
+
+            // 续播装载（按书续播/冷启恢复）保留句；从头/点句/章级装载起新记录
+            t.startTrack("lunyu", "lunyu", "preset-lunyu-6", 42000, true, 6000);
             r = t.recent();
-            check("bookpos: returning to an older book is not a continuation",
-                    "lunyu".equals(r.key) && r.flat == -1 && r.posMs == 0);
+            check("bookpos: resumed load keeps sentence",
+                    "lunyu".equals(r.key) && r.flat == 210 && r.posMs == 42000);
+            t.startTrack("lunyu", "lunyu", "preset-lunyu-6", 0, false, 6100);
+            r = t.recent();
+            check("bookpos: fresh load drops stale sentence",
+                    r.flat == -1 && r.chapter == -1 && r.posMs == 0);
+            t.startTrack("daxue", "daxue", "preset-daxue-full", 0, true, 6200);
+            check("bookpos: resumed load of the same track keeps its sentence",
+                    t.recent().flat == 20);
+            t.startTrack("daxue", "daxue", "user-daxue-3x", 0, true, 6300);
+            check("bookpos: resumed flag with another audio of the book starts fresh",
+                    t.recent().flat == -1 && "user-daxue-3x".equals(t.recent().trackId));
+
+            // byRecency 从新到旧
+            java.util.List<BookPositionTable.Rec> order = t.byRecency();
+            check("bookpos: byRecency newest first",
+                    order.size() == 2 && "daxue".equals(order.get(0).key)
+                            && "lunyu".equals(order.get(1).key));
 
             // 返回的是副本，改它不影响表
+            r = t.recent();
             r.flat = 999;
             check("bookpos: recent() returns a copy", t.recent().flat == -1);
 
@@ -165,8 +194,8 @@ public class ResumeHarness {
             BookPositionTable back = BookPositionTable.decode(t.encode());
             check("bookpos: encode/decode roundtrip",
                     back.encode().equals(t.encode()) && back.size() == 2
-                            && "lunyu".equals(back.recent().key)
-                            && back.get("daxue").flat == 12);
+                            && "daxue".equals(back.recent().key)
+                            && back.get("lunyu").flat == -1);
 
             // 无原文曲目走 track: 键
             t.touchTrack(BookPositionTable.keyFor(null, "u-1"), null, "u-1", 5000, 7000);

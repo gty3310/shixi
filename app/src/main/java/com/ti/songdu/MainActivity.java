@@ -397,11 +397,13 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         pm.getMenu().add(0, 1, 0, "帮助");
         pm.getMenu().add(0, 2, 1, "设置");
         pm.getMenu().add(0, 3, 2, "复制群消息");
+        pm.getMenu().add(0, 4, 3, "我的文档"); // 导入阅读器第 3 步
         pm.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
                 case 1: startActivity(new Intent(this, HelpActivity.class)); return true;
                 case 2: startActivity(new Intent(this, SettingsActivity.class)); return true;
                 case 3: showCopyDialog(); return true;
+                case 4: startActivity(new Intent(this, DocListActivity.class)); return true;
                 default: return false;
             }
         });
@@ -1402,7 +1404,9 @@ public class MainActivity extends Activity implements PlayerService.Listener {
                     }
                 }
                 if (inGroup) sendService(PlayerService.ACTION_TOGGLE, null);
-                else sendService(PlayerService.ACTION_PLAY_TRACK, firstTrack.id);
+                // 第 3 步按书续播：整组播放从本书上次那一篇续（论语一书一条位置）
+                else sendService(PlayerService.ACTION_PLAY_TRACK,
+                        BookPosition.bookResumeTrack(this, store, firstTrack).id);
             });
             btnRow.addView(btnPlay);
             col.addView(btnRow);
@@ -2487,9 +2491,9 @@ public class MainActivity extends Activity implements PlayerService.Listener {
     private void updateCardProgress(View card, Track t) {
         ProgressBar progress = card.findViewById(R.id.progress);
         TextView lastPos = card.findViewById(R.id.tvLastPos);
-        // 位置口径修正（2026-12-05）：进度只认全局一份——正在装载的曲目用
-        // 其实时镜像，全局上次曲目用 BookPosition 最近一本的存量，其余曲目没有
-        // 「上次听到」（每章位置已不记），进度归零、不显该行。
+        // 位置口径（导入阅读器第 3 步，按书一份）：正在装载的曲目用其实时镜像；
+        // 其余曲目查本书位置——正是这条音频产生的才显「上次听到」（论语一书一条，
+        // 只有上次听的那一篇显示），点它会从这里续播（PlayerService.playFromUser）。
         long pos = 0;
         boolean hasPos = false;
         PlayerService svc = PlayerService.instance;
@@ -2497,8 +2501,8 @@ public class MainActivity extends Activity implements PlayerService.Listener {
             pos = t.positionMs;
             hasPos = true;
         } else {
-            BookPositionTable.Rec lp = BookPosition.recent(this);
-            if (lp != null && t.id.equals(lp.trackId)) {
+            BookPositionTable.Rec lp = BookPosition.forTrack(this, t);
+            if (lp != null) {
                 pos = lp.posMs;
                 hasPos = true;
             }
@@ -3353,7 +3357,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
 
     /** v1.40.0：上次位置指向的曲目已不在书库时，冷启明示一次，不再静默回落 */
     private void notifyIfLastPositionStale() {
-        BookPositionTable.Rec d = BookPosition.recent(this);
+        BookPositionTable.Rec d = BookPosition.recentAudio(this);
         if (d == null || d.trackId == null || d.trackId.isEmpty()) return;
         for (Track t : store.tracks) {
             if (t.id.equals(d.trackId)) return;
@@ -3364,7 +3368,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
 
     /** v1.37.0 冷启动恢复：展开上次所在书组、滚到上次那一篇/曲（只定位、不出声） */
     private void restoreLastPositionScroll() {
-        BookPositionTable.Rec d = BookPosition.recent(this);
+        BookPositionTable.Rec d = BookPosition.recentAudio(this);
         if (d == null || listContainer == null) return;
         Track target = null;
         for (Track t : store.tracks) {

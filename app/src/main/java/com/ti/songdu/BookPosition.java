@@ -13,7 +13,10 @@ import android.content.SharedPreferences;
  * 单串建表（局部句号换成整本坐标），写入并读回核对。旧键自此只读不写
  * （留作回退依据），全库没有第二个写入口。
  *
- * 第 2 步行为与旧 LastPosition 1:1：读方只取 {@link #recent}。
+ * 读方（第 3 步按书恢复）：
+ *  - 某本书停在哪：{@link #forTrack}（首页每行「上次听到」、阅读页恢复、点播续播）；
+ *  - 冷启装回哪条音频：{@link #recentAudio}（最近一条非导入文档的记录——
+ *    导入文档没有音频，最近读的是文档时，冷启仍装回最近听的那条音频）。
  */
 public final class BookPosition {
 
@@ -32,6 +35,32 @@ public final class BookPosition {
     /** 某本书的位置（第 3 步按书续读用）；没有时返回 null */
     public static synchronized BookPositionTable.Rec forKey(Context ctx, String key) {
         return table(ctx).get(key);
+    }
+
+    /** 本曲目所属书的位置，且正是这条音频产生的；否则 null */
+    public static synchronized BookPositionTable.Rec forTrack(Context ctx, Track t) {
+        if (t == null) return null;
+        return table(ctx).forTrack(keyFor(t), t.id);
+    }
+
+    /** 最近一条音频位置（跳过导入文档）；没有时返回 null */
+    public static synchronized BookPositionTable.Rec recentAudio(Context ctx) {
+        for (BookPositionTable.Rec r : table(ctx).byRecency()) {
+            if (!DocRegistry.isUserDoc(r.trackId)) return r;
+        }
+        return null;
+    }
+
+    /**
+     * 整本点播的起播曲目：本书记录所属的那条音频仍在书库、且同属这本书时返回它
+     * （论语「上次听到第五篇」→ 整本播放从第五篇续），否则返回 first。
+     */
+    public static Track bookResumeTrack(Context ctx, Store store, Track first) {
+        if (first == null || store == null) return first;
+        BookPositionTable.Rec r = forKey(ctx, keyFor(first));
+        if (r == null || r.trackId.equals(first.id)) return first;
+        Track t = store.findTrack(r.trackId);
+        return t != null && keyFor(first).equals(keyFor(t)) ? t : first;
     }
 
     /** 曲目的位置键：有内容包用 bookId，否则 track:<id> */
@@ -54,7 +83,17 @@ public final class BookPosition {
         save(ctx, tb);
     }
 
-    /** 播放服务落盘：只更新曲目与进度 */
+    /** 播放服务装载起播：resumed＝续播（保留本书记录里的句），否则起新记录 */
+    public static synchronized void startTrack(Context ctx, Track t, long posMs, boolean resumed) {
+        if (t == null || t.id == null || t.id.isEmpty()) return;
+        String bookId = ContentRepo.bookIdFor(t);
+        BookPositionTable tb = table(ctx);
+        tb.startTrack(BookPositionTable.keyFor(bookId, t.id), bookId, t.id, posMs, resumed,
+                System.currentTimeMillis());
+        save(ctx, tb);
+    }
+
+    /** 播放服务进度落盘：只更新曲目与进度 */
     public static synchronized void touchTrack(Context ctx, Track t, long posMs) {
         if (t == null || t.id == null || t.id.isEmpty()) return;
         String bookId = ContentRepo.bookIdFor(t);
