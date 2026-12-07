@@ -2422,7 +2422,11 @@ public class PlayerService extends Service {
         } else {
             startPos = 0;
         }
-        BookPosition.touchTrack(this, t, startPos); // v1.37.0 上次位置（按书存量）
+        // v1.37.0 上次位置（第 3 步按书存量）：续播（按书续播/冷启恢复/同曲重装）
+        // 保留本书记录里的句；从头、点句、章级、连播起新记录
+        boolean resumed = (resumeSavedOnLoad && t.id.equals(resumeSavedTrackId))
+                || (current != null && current.id.equals(t.id) && prepared);
+        BookPosition.startTrack(this, t, startPos, resumed);
         if (!cpSetupArmed) chapterPlayback = false; // v1.21.0：普通播放退出章级播放态
         replayRetryUsed = false; // v1.20.7：新装载起，播完重播的兜底次数重新计
         // v1.17.0 首播选声门：双声音书尚未选过 → 任何入口都先拉选声页，
@@ -2513,11 +2517,37 @@ public class PlayerService extends Service {
      */
     private void restoreLastTrackOnColdStart() {
         if (current != null) return;
-        BookPositionTable.Rec d = BookPosition.recent(this);
+        BookPositionTable.Rec d = BookPosition.recentAudio(this);
         if (d == null || d.trackId == null || d.trackId.length() == 0) return;
         Track t = store.findTrack(d.trackId);
         if (t == null) return;
         restoreLoad(t, d.posMs);
+    }
+
+    /**
+     * 导入阅读器第 3 步「每部书一个读到哪了」（DESIGN §2.5/§3.6）：用户点播一条音频
+     * （首页行、整组/整本播放、阅读页播放钮、选声后起播）时，若本书位置正是这条
+     * 音频产生的，就从那里续播——复用冷启恢复的同一条路（resumeSavedOnLoad →
+     * LoadStartPolicy 恢复路：切声对账、近结尾回落从头都照旧）。
+     * 连播进下一曲、skip、章级/点句播放不走这里，仍按 LoadStartPolicy 从头或按显式位置。
+     */
+    public void playFromUser(Track t) {
+        if (t == null) return;
+        boolean already = current != null && current.id.equals(t.id) && prepared;
+        BookPositionTable.Rec r = already ? null : BookPosition.forTrack(this, t);
+        if (r == null || r.posMs <= 0) {
+            playTrack(t);
+            return;
+        }
+        t.positionMs = r.posMs;
+        resumeSavedOnLoad = true;
+        resumeSavedTrackId = t.id;
+        playTrack(t);
+        if (current != t) {
+            // 未真正装载（如先去选声）：撤掉续播标记，不留给之后的装载误用
+            resumeSavedOnLoad = false;
+            resumeSavedTrackId = null;
+        }
     }
 
     /**
@@ -2927,7 +2957,7 @@ public class PlayerService extends Service {
                 case ACTION_PLAY_TRACK: {
                     String id = intent.getStringExtra(EXTRA_TRACK_ID);
                     Track t = store.findTrack(id);
-                    if (t != null) playTrack(t);
+                    if (t != null) playFromUser(t);
                     break;
                 }
                 case ACTION_PLAY_CHAPTER: {

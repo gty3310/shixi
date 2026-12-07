@@ -158,7 +158,9 @@ public class ChapterListActivity extends Activity {
         if ("lunyu".equals(bookId)) {
             startService(new android.content.Intent(this, PlayerService.class)
                     .setAction(PlayerService.ACTION_PLAY_TRACK)
-                    .putExtra(PlayerService.EXTRA_TRACK_ID, first.id));
+                    // 第 3 步按书续播：从本书上次那一篇续（服务端再按位置续到那一句）
+                    .putExtra(PlayerService.EXTRA_TRACK_ID,
+                            BookPosition.bookResumeTrack(this, store, first).id));
         } else {
             long start = -1, end = -1;
             double scale = ContentRepo.scaleFor(first, book);

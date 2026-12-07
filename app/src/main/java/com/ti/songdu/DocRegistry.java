@@ -38,6 +38,14 @@ public final class DocRegistry {
     }
 
     /** 新 bookId：ud_＋32 位十六进制 uuid（不含冒号与竖线：作文件名与账键都安全） */
+    /** 伪曲目（纯逻辑，DocStore.pseudoTrack 的实现）：contentId 必设为 ud_ id；墓碑/空返回 null */
+    public static Track pseudoTrack(Entry e) {
+        if (e == null || e.deleted() || !isUserDoc(e.bookId)) return null;
+        Track t = new Track(e.bookId, "", e.title, e.title, 0, 0, 0, Track.KIND_DOC);
+        t.contentId = e.bookId;
+        return t;
+    }
+
     public static String newBookId() {
         return PREFIX + java.util.UUID.randomUUID().toString().replace("-", "");
     }

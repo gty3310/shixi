@@ -21,9 +21,12 @@ import java.util.Map;
  *  - chapter 为整本篇章号（论语加上篇号），
  *  - posMs 为该记录曲目内的播放进度。
  *
- * 第 2 步行为与旧 LastPosition 1:1：只有「最近一本」被读取；写入时若不是
- * 「最近一本的同一曲」的延续，就起一条新记录（旧口径换曲即重置）。
- * 别的书的记录保留在表里，供第 3 步的按书续读使用。
+ * 第 3 步（按书恢复）口径：
+ *  - 同一本书、同一条音频（trackId）的写入是延续：阅读页写句、播放写进度，互不覆盖；
+ *  - 换了音频（论语换篇、换一条绑同书的音频）就起一条新记录——一书一条，旧的作废；
+ *  - 装载起播（{@link #startTrack}）不是续播时也起新记录：从头/点句/章级起播的
+ *    那一刻，旧句已不代表「停在哪」，留着会把阅读页带回旧句；
+ *  - 读 B 书只动 B 的记录，A 的记录原样保留（「读 B 书不丢 A 书位置」）。
  */
 public final class BookPositionTable {
 
@@ -79,13 +82,27 @@ public final class BookPositionTable {
         return r == null ? null : r.copy();
     }
 
+    /** 某本书、且正是这条音频产生的记录；书没记录或记录属于别的音频时返回 null */
+    public Rec forTrack(String key, String trackId) {
+        Rec r = get(key);
+        return r != null && trackId != null && trackId.equals(r.trackId) ? r : null;
+    }
+
+    /** 按 updatedAt 从新到旧的全部记录副本（冷启选「最近一条可播的」用） */
+    public List<Rec> byRecency() {
+        List<Rec> all = new ArrayList<>();
+        for (Rec r : books.values()) all.add(r.copy());
+        Collections.sort(all, (a, b) -> Long.compare(b.updatedAt, a.updatedAt));
+        return all;
+    }
+
     public int size() {
         return books.size();
     }
 
     /**
      * 阅读页落盘：曲目＋书＋篇＋句；进度保留既有值。
-     * 不是「最近一本同一曲」的延续时，新起一条（进度归 0）。
+     * 本书记录属于别的音频时新起一条（进度归 0）。
      */
     public void updateReader(String key, String bookId, String trackId,
                              int chapter, int flat, long now) {
@@ -98,13 +115,27 @@ public final class BookPositionTable {
     }
 
     /**
-     * 播放服务落盘：只更新曲目与进度。
-     * 不是「最近一本同一曲」的延续时，新起一条（篇/句作废，等阅读页重写）。
+     * 播放服务进度落盘（暂停/切走/周期落盘）：只更新曲目与进度。
+     * 本书记录属于别的音频时新起一条（篇/句作废，等阅读页重写）。
      */
     public void touchTrack(String key, String bookId, String trackId, long posMs, long now) {
+        write(key, bookId, trackId, posMs, true, now);
+    }
+
+    /**
+     * 播放服务装载起播：{@code resumed}＝本次是续播（按书续播、冷启恢复、同曲重装），
+     * 是则与 touchTrack 同；否则（从头、点句、章级、连播进下一曲）起新记录，旧句作废。
+     */
+    public void startTrack(String key, String bookId, String trackId, long posMs,
+                           boolean resumed, long now) {
+        write(key, bookId, trackId, posMs, resumed, now);
+    }
+
+    private void write(String key, String bookId, String trackId, long posMs,
+                       boolean keepSentence, long now) {
         if (key == null || trackId == null || trackId.isEmpty()) return;
         Rec r;
-        if (continuing(key, trackId)) {
+        if (keepSentence && continuing(key, trackId)) {
             r = books.get(key);
         } else {
             r = fresh(key, trackId);
@@ -116,7 +147,7 @@ public final class BookPositionTable {
 
     private boolean continuing(String key, String trackId) {
         Rec r = books.get(key);
-        return r != null && key.equals(recent) && trackId.equals(r.trackId);
+        return r != null && trackId.equals(r.trackId);
     }
 
     private static Rec fresh(String key, String trackId) {

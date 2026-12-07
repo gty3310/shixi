@@ -81,11 +81,15 @@ public final class SentenceLocator {
             String id = ContentRepo.bookIdFor(t);
             if (id != null) out.add(id);
         }
+        // 导入阅读器第 3 步：在册的导入文档也能打开阅读页（伪曲目），同一判据算「有」
+        for (DocRegistry.Entry e : DocStore.get(ctx).live()) out.add(e.bookId);
         return out;
     }
 
     /** 找含该句的曲目（论语按篇，找含该句的那一篇）；没有返回 null */
     public static Track trackFor(Context ctx, String bookId, String sentId) {
+        // 导入文档不在书库曲目里：在册的给伪曲目（已删的给 null，提示无法跳回）
+        if (DocRegistry.isUserDoc(bookId)) return DocStore.get(ctx).pseudoTrack(bookId);
         Store store = Store.get(ctx);
         for (Track t : store.tracks) {
             if (!bookId.equals(ContentRepo.bookIdFor(t))) continue;
@@ -103,7 +107,8 @@ public final class SentenceLocator {
     public static boolean open(Activity act, String bookId, String sentId) {
         Track target = bookId == null || sentId == null ? null : trackFor(act, bookId, sentId);
         if (target == null) {
-            Toast.makeText(act, "这本书的音频不在列表里，无法跳回", Toast.LENGTH_SHORT).show();
+            Toast.makeText(act, DocRegistry.isUserDoc(bookId) ? "这份文档已删除，无法跳回"
+                    : "这本书的音频不在列表里，无法跳回", Toast.LENGTH_SHORT).show();
             return false;
         }
         Intent i = new Intent(act, ReaderActivity.class);

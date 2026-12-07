@@ -5,6 +5,9 @@ public class Track {
     public static final String KIND_CONTENT = "content";
     /** file＝App 内部存储里的本地文件（v1.3 起的预置完整版音频，uri 字段存绝对路径） */
     public static final String KIND_FILE = "file";
+    /** doc＝导入文档的伪曲目（导入阅读器第 3 步）：无音频、只在内存、从不进 tracks.json，
+     *  contentId 恒为 ud_ id（见 DocStore.pseudoTrack） */
+    public static final String KIND_DOC = "doc";
 
     public String id;
     /** content 类型存 content:// URI 字符串；file 类型存内部存储绝对路径 */

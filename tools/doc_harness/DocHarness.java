@@ -6,7 +6,9 @@ import com.ti.songdu.DocRegistry;
 import com.ti.songdu.DocParser;
 import com.ti.songdu.DocSegmenter;
 import com.ti.songdu.DocSentenceSplitter;
+import com.ti.songdu.DocSummary;
 import com.ti.songdu.DocText;
+import com.ti.songdu.Track;
 import com.ti.songdu.TtsSentenceChunker;
 
 import org.json.JSONArray;
@@ -18,7 +20,8 @@ import java.util.List;
 
 /**
  * 导入阅读器第 2 步（数据层）桌面 harness：分句、编码识别、TXT/Markdown 切章、
- * 长章自动分段、内容包输出、两道闸。全是纯逻辑本体直驱，样本为合成文本。
+ * 长章自动分段、内容包输出、两道闸；第 3 步加导入确认页文案与伪曲目。
+ * 全是纯逻辑本体直驱，样本为合成文本。
  *
  * 跑法（仓根目录；org.json 用 tools/model_harness/lib 下的 json-20231013.jar，同 TtsHarness）：
  *   javac -encoding UTF-8 -cp tools/model_harness/lib/json-20231013.jar -d /tmp/doc_harness \
@@ -63,6 +66,8 @@ public class DocHarness {
         pack();
         importer();
         registry();
+        summary();
+        pseudo();
         System.out.println("DocHarness: " + pass + "/" + (pass + fail));
         if (fail > 0) System.exit(1);
     }
@@ -283,6 +288,56 @@ public class DocHarness {
         check("没有任何遍数/进度字段", !r.encode().contains("pass") && !r.encode().contains("position") && !r.encode().contains("count"));
         eq("坏文件→空表", 0, DocRegistry.decode("{坏").entries.size());
         eq("非 ud_ 条目丢弃", 0, DocRegistry.decode("{\"docs\":[{\"bookId\":\"daxue\"}]}").entries.size());
+    }
+
+    static void summary() throws Exception {
+        System.out.println("[summary 确认页/列表文案]");
+        eq("不足一万照写", "9999", DocSummary.chars(9999));
+        eq("万字一位小数", "8.6 万", DocSummary.chars(86000));
+        eq("整万去 .0", "3 万", DocSummary.chars(30000));
+        eq("百万级不带小数", "300 万", DocSummary.chars(3_000_000));
+
+        DocModel m = new DocModel("长书");
+        DocModel.Chapter c1 = new DocModel.Chapter("第一章 开端");
+        c1.paragraphs.add(repeat("天地玄黄宇宙洪荒。", 500));
+        m.chapters.add(c1);
+        DocModel.Chapter big = new DocModel.Chapter("第二章 长河");
+        for (int i = 0; i < 80; i++) big.paragraphs.add(repeat("日月盈昃辰宿列张。", 50));
+        m.chapters.add(big);
+        DocModel seg = com.ti.songdu.DocSegmenter.apply(m);
+        String head = DocSummary.header(seg);
+        check("抬头含章数与字数", head.startsWith("共 " + seg.chapters.size() + " 章 · "));
+        check("有分段时说明来由", head.contains("自动分成的「部分」"));
+        List<String> lines = DocSummary.chapterLines(seg);
+        eq("逐章一行", seg.chapters.size(), lines.size());
+        check("首行序号标题字数", lines.get(0).startsWith("1. 第一章 开端（4,500 字"));
+        boolean noted = false;
+        for (String l : lines) if (l.contains("自动分段 1/")) noted = true;
+        check("分段章注明自动分段 k/n", noted);
+        DocModel plain = new DocModel("短");
+        plain.chapters.add(c1);
+        check("无分段不加说明", !DocSummary.header(plain).contains("部分"));
+
+        eq("列表行·未读", "12 章 · 8.6 万字 · 还没读", DocSummary.rowLine(12, 86000, -1, 0));
+        eq("列表行·读到与遍数", "12 章 · 8.6 万字 · 读到第 3 章 · 累计 2 遍", DocSummary.rowLine(12, 86000, 2, 2));
+        eq("列表行·越界章当没读", "2 章 · 100字 · 还没读", DocSummary.rowLine(2, 100, 5, 0));
+    }
+
+    static void pseudo() {
+        System.out.println("[pseudo 伪曲目]");
+        DocRegistry.Entry e = new DocRegistry.Entry();
+        e.bookId = DocRegistry.newBookId();
+        e.title = "大学章句讲记";
+        Track t = DocRegistry.pseudoTrack(e);
+        check("伪曲目 id 与 contentId 都是 ud_ id", t != null && e.bookId.equals(t.id) && e.bookId.equals(t.contentId));
+        eq("伪曲目类型", Track.KIND_DOC, t.kind);
+        eq("伪曲目无时长", 0L, t.durationMs);
+        e.deletedAt = 5;
+        check("墓碑不给伪曲目", DocRegistry.pseudoTrack(e) == null);
+        check("空条目不给伪曲目", DocRegistry.pseudoTrack(null) == null);
+        DocRegistry.Entry bad = new DocRegistry.Entry();
+        bad.bookId = "daxue"; bad.title = "x";
+        check("非 ud_ id 不给伪曲目", DocRegistry.pseudoTrack(bad) == null);
     }
 
     interface Thrower { void run() throws Exception; }

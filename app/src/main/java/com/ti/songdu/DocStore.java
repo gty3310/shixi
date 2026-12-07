@@ -44,6 +44,16 @@ public final class DocStore {
     /** 含墓碑 */
     public synchronized DocRegistry.Entry get(String bookId) { return reg.get(bookId); }
 
+    /**
+     * 导入文档的伪曲目（DESIGN §3.3）：只在内存里构造、从不进 tracks.json 与书库，
+     * 因而不进曲目账（records.json）、不上首页书单。{@code contentId} 必设为 ud_ id——
+     * {@link ContentRepo#bookIdFor} 先看 contentId，标题含「大学」的文档才不会被按名猜成《大学》。
+     * 已删（墓碑）或不在册返回 null。
+     */
+    public synchronized Track pseudoTrack(String bookId) {
+        return DocRegistry.pseudoTrack(reg.get(bookId));
+    }
+
     /** 同一份文字已在册时返回那一条（导入确认页提示「已导入过」用） */
     public synchronized DocRegistry.Entry findDuplicate(DocModel m) {
         return reg.findLiveByFingerprint(DocPack.fingerprint(m));

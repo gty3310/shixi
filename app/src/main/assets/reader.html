@@ -87,6 +87,9 @@ body.vert.vtxt .txt{overflow-x:auto;overflow-y:hidden;touch-action:none;width:10
 <script>
 var BOOK = __BOOK_JSON__;
 var stateTrad = __TRAD__;
+/* 导入阅读器第 3 步：导入文档（无音频）的纯阅读模式——句子不标「未诵读」、
+   章末不出记遍钮（无曲目版记遍入口在第 5 步）、读到哪按滚动位置回报原生侧 */
+var DOC = __DOC_MODE__;
 var notesVer = '__NOTES_VER__';
 var cur = -1;
 var gapOn = false;
@@ -118,7 +121,7 @@ function sentHTML(s){
       out += esc(c);
     }
   }
-  return '<span class="s' + (s.noAudio ? ' na' : '') + '" id="si' + s._i +
+  return '<span class="s' + (s.noAudio && !DOC ? ' na' : '') + '" id="si' + s._i +
          '" data-i="' + s._i + '">' + out + '</span>';
 }
 /* ===== 注释（v1.9.0；v1.20.5 起三家；v1.29.0 起四家；v1.30.0 起注块模型）=====
@@ -742,7 +745,7 @@ function render(){
     parts.push(h);
   });
   var finH = '<div id="fin"><div class="finline">—— 全文完 ——</div>' +
-       '<button id="finBtn" type="button">已读到末尾 · 点此记一遍</button></div>';
+       (DOC ? '' : '<button id="finBtn" type="button">已读到末尾 · 点此记一遍</button>') + '</div>';
   var el = document.getElementById('txt');
   var i = Math.min(2, parts.length);
   el.innerHTML = parts.slice(0, i).join('');
@@ -754,7 +757,8 @@ function render(){
       return;
     }
     el.insertAdjacentHTML('beforeend', finH);
-    document.getElementById('finBtn').addEventListener('click', function(e){
+    var fb = document.getElementById('finBtn');
+    if (fb) fb.addEventListener('click', function(e){
       e.stopPropagation();
       Bridge.finishRead();
     });
@@ -829,6 +833,41 @@ document.addEventListener('touchmove', function(e){
 document.addEventListener('wheel', function(){ if (!isVert()) Bridge.userScrolled(); }, {passive:true});
 /* 竖排 pgCur 同步：窗口与 .txt（后备主体）任一滚动都把实际页号同步回来 */
 window.addEventListener('scroll', onScrollAny, {passive:true});
+/* 导入文档：读到哪＝视口起始处的那一句（横排取顶部、竖排取右缘——竖排从右往左读），
+   滚动停下 400ms 后回报一次；只在 DOC 模式下工作 */
+var docPosTimer = null, docPosLast = -1;
+function docTopSentence(){
+  var W = window.innerWidth, H = window.innerHeight, pts = [];
+  if (isVert()){
+    for (var x = W - 40; x > W * 0.5; x -= 24) pts.push([x, H * 0.3], [x, H * 0.6]);
+  } else {
+    for (var y = 24; y < H * 0.5; y += 18) pts.push([W * 0.5, y], [W * 0.25, y]);
+  }
+  for (var k = 0; k < pts.length; k++){
+    var e = document.elementFromPoint(pts[k][0], pts[k][1]);
+    var s = e && e.closest ? e.closest('.s') : null;
+    if (s) return parseInt(s.getAttribute('data-i'), 10);
+  }
+  return -1;
+}
+function docReportPos(){
+  if (!DOC) return;
+  if (docPosTimer) clearTimeout(docPosTimer);
+  docPosTimer = setTimeout(function(){
+    docPosTimer = null;
+    var i = docTopSentence();
+    if (i >= 0 && i !== docPosLast){ docPosLast = i; Bridge.docPos(i); }
+  }, 400);
+}
+window.addEventListener('scroll', docReportPos, {passive:true});
+txtEl().addEventListener('scroll', docReportPos, {passive:true});
+/* 恢复定位：只滚到该句、不加当前句高亮（导入文档没有「正在播的那一句」） */
+function scrollToSent(i){
+  var el = document.getElementById('si' + i);
+  if (!el) return;
+  if (isVert()) vertFollow(el); else el.scrollIntoView({block:'start', inline:'nearest'});
+  docPosLast = i;
+}
 txtEl().addEventListener('scroll', onScrollAny, {passive:true});
 /* 竖版：左右滑翻页（内容跟随手指方向：右滑露出下一页、左滑回上一页）；
    滑动后 350ms 内的合成 click 不再当作点按处理 */
