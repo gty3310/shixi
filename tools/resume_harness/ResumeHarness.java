@@ -1,3 +1,4 @@
+import com.ti.songdu.BookPositionTable;
 import com.ti.songdu.LastPosition;
 import com.ti.songdu.LoadStartPolicy;
 import com.ti.songdu.PositionCheckpoint;
@@ -8,13 +9,15 @@ import com.ti.songdu.PositionCheckpoint;
  *     换曲清零）；
  *  ② LastPosition.Data 编解码（往返、坏串兜底、负进度钳制）——恢复入口
  *     （服务冷启装载、首页定位、阅读页定位）共用同一份数据，编解码坏了
- *     三处一起坏，故在此守住。
+ *     三处一起坏，故在此守住（2026-12-07 起只剩迁移读旧串这一用途）；
+ *  ④ BookPositionTable 按书位置表（导入阅读器第 2 步）：编解码、1:1 换曲重置、
+ *     按书留存、旧串迁移换整本坐标、坏串兜底、容量淘汰。
  *
- * 运行：javac --release 8 -encoding UTF-8 -cp <android.jar> -d /tmp/resume-harness \
- *   -sourcepath app/src/main/java tools/resume_harness/ResumeHarness.java \
- *   && java -cp /tmp/resume-harness ResumeHarness
- * （LastPosition 引用 android.content.Context，故编译期需要 android.jar；
- *  本 harness 只驱动其纯逻辑内部类 Data，不实例化 Context。）
+ * 运行（org.json 用 tools/model_harness/lib 下的 json jar，与 DocHarness 同）：
+ *   javac --release 8 -encoding UTF-8 -cp tools/model_harness/lib/json-20231013.jar \
+ *     -d /tmp/resume-harness -sourcepath app/src/main/java \
+ *     tools/resume_harness/ResumeHarness.java \
+ *   && java -cp /tmp/resume-harness:tools/model_harness/lib/json-20231013.jar ResumeHarness
  */
 public class ResumeHarness {
 
@@ -108,6 +111,117 @@ public class ResumeHarness {
                     LoadStartPolicy.decide(true, 5_000, false, 0, 0) == 5_000
                             && LoadStartPolicy.decide(false, 0, true, 5_000, 0) == 5_000
                             && LoadStartPolicy.decide(true, -10, false, 0, dur) == 0);
+        }
+
+        // ---------- 4. BookPositionTable 按书位置（导入阅读器第 2 步） ----------
+        {
+            BookPositionTable t = new BookPositionTable();
+            check("bookpos: empty table has no recent", t.recent() == null && t.isEmpty());
+            check("bookpos: key falls back to track:<id>",
+                    "daxue".equals(BookPositionTable.keyFor("daxue", "x"))
+                            && "track:abc".equals(BookPositionTable.keyFor("", "abc"))
+                            && "track:abc".equals(BookPositionTable.keyFor(null, "abc"))
+                            && BookPositionTable.keyFor(null, "") == null);
+
+            // 播放先落进度，阅读页再落句：同一本同一曲是延续，两边字段并存
+            t.touchTrack("lunyu", "lunyu", "preset-lunyu-5", 125000, 1000);
+            t.updateReader("lunyu", "lunyu", "preset-lunyu-5", 4, 300, 2000);
+            BookPositionTable.Rec r = t.recent();
+            check("bookpos: reader + player merge on the same track",
+                    r != null && "lunyu".equals(r.key) && r.chapter == 4 && r.flat == 300
+                            && r.posMs == 125000 && r.updatedAt == 2000);
+            t.touchTrack("lunyu", "lunyu", "preset-lunyu-5", 130000, 3000);
+            r = t.recent();
+            check("bookpos: progress update keeps sentence",
+                    r.flat == 300 && r.posMs == 130000);
+
+            // 同一本换篇（论语换曲）：旧口径换曲即重置
+            t.touchTrack("lunyu", "lunyu", "preset-lunyu-6", 0, 4000);
+            r = t.recent();
+            check("bookpos: other track in same book starts fresh",
+                    "preset-lunyu-6".equals(r.trackId) && r.flat == -1 && r.chapter == -1
+                            && r.posMs == 0 && t.size() == 1);
+
+            // 换书：最近指针跟走，前一本的记录按书留存
+            t.updateReader("daxue", "daxue", "preset-daxue-full", 0, 12, 5000);
+            r = t.recent();
+            check("bookpos: switching book moves recent and resets progress",
+                    "daxue".equals(r.key) && r.posMs == 0 && r.flat == 12);
+            BookPositionTable.Rec ly = t.get("lunyu");
+            check("bookpos: previous book record is kept per book",
+                    ly != null && "preset-lunyu-6".equals(ly.trackId) && t.size() == 2);
+
+            // 回到旧书的同一曲：不是最近一本的延续 → 1:1 新起（不拿旧句冒充）
+            t.touchTrack("lunyu", "lunyu", "preset-lunyu-6", 0, 6000);
+            r = t.recent();
+            check("bookpos: returning to an older book is not a continuation",
+                    "lunyu".equals(r.key) && r.flat == -1 && r.posMs == 0);
+
+            // 返回的是副本，改它不影响表
+            r.flat = 999;
+            check("bookpos: recent() returns a copy", t.recent().flat == -1);
+
+            // 编解码往返
+            BookPositionTable back = BookPositionTable.decode(t.encode());
+            check("bookpos: encode/decode roundtrip",
+                    back.encode().equals(t.encode()) && back.size() == 2
+                            && "lunyu".equals(back.recent().key)
+                            && back.get("daxue").flat == 12);
+
+            // 无原文曲目走 track: 键
+            t.touchTrack(BookPositionTable.keyFor(null, "u-1"), null, "u-1", 5000, 7000);
+            r = t.recent();
+            check("bookpos: track without book uses track: key",
+                    "track:u-1".equals(r.key) && "".equals(r.bookId) && r.posMs == 5000);
+
+            // 非法写入被忽略
+            int n = t.size();
+            t.touchTrack(null, "x", "x", 1, 8000);
+            t.updateReader("k", "k", "", 0, 0, 8000);
+            check("bookpos: null key / empty track ignored", t.size() == n);
+            t.touchTrack("track:u-1", null, "u-1", -40, 9000);
+            check("bookpos: negative progress clamps to 0", t.recent().posMs == 0);
+        }
+        {
+            check("bookpos: garbage decodes to empty",
+                    BookPositionTable.decode(null).isEmpty()
+                            && BookPositionTable.decode("").isEmpty()
+                            && BookPositionTable.decode("not json").isEmpty()
+                            && BookPositionTable.decode("[]").isEmpty());
+            BookPositionTable d = BookPositionTable.decode(
+                    "{\"recent\":\"gone\",\"books\":{\"a\":{\"t\":\"ta\",\"f\":3,\"p\":-5},"
+                            + "\"b\":{\"f\":1},\"c\":\"bad\"}}");
+            check("bookpos: bad records skipped, dangling recent cleared",
+                    d.size() == 1 && d.recent() == null && d.get("a").flat == 3
+                            && d.get("a").posMs == 0 && d.get("a").chapter == -1);
+        }
+        {
+            // 旧串迁移：论语第 5 篇的单篇局部句号 37 → 整本 = 37 + flatBase
+            LastPosition.Data old = LastPosition.Data.parse("preset-lunyu-5|lunyu|0|37|125000");
+            BookPositionTable m = BookPositionTable.fromLegacy(old, "lunyu", 4, 120, 1);
+            BookPositionTable.Rec r = m.recent();
+            check("bookpos: legacy migrates to global coordinates",
+                    r != null && "lunyu".equals(r.key) && "preset-lunyu-5".equals(r.trackId)
+                            && r.chapter == 4 && r.flat == 157 && r.posMs == 125000);
+            LastPosition.Data noSent = LastPosition.Data.parse("u-9||-1|-1|800");
+            BookPositionTable.Rec r2 = BookPositionTable.fromLegacy(noSent, "track:u-9", 0, 0, 1).recent();
+            check("bookpos: legacy without sentence keeps -1, not the base",
+                    r2 != null && r2.flat == -1 && r2.chapter == -1 && r2.posMs == 800
+                            && "track:u-9".equals(r2.key));
+            check("bookpos: absent/invalid legacy migrates to empty table",
+                    BookPositionTable.fromLegacy(null, "x", 0, 0, 1).isEmpty()
+                            && BookPositionTable.fromLegacy(old, null, 0, 0, 1).isEmpty());
+        }
+        {
+            // 容量淘汰：最旧的先走，最近一本永不淘汰
+            BookPositionTable c = new BookPositionTable();
+            c.touchTrack("first", "first", "t0", 1, 0);
+            for (int i = 1; i <= BookPositionTable.MAX_BOOKS; i++) {
+                c.touchTrack("b" + i, "b" + i, "t" + i, 1, i);
+            }
+            check("bookpos: table capped, oldest evicted, recent kept",
+                    c.size() == BookPositionTable.MAX_BOOKS && c.get("first") == null
+                            && ("b" + BookPositionTable.MAX_BOOKS).equals(c.recent().key));
         }
 
         System.out.println(passed + " passed, " + failed + " failed");

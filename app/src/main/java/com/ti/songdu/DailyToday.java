@@ -49,7 +49,7 @@ public final class DailyToday {
         List<String> noteKeys = new ArrayList<>();
         for (NotesStore.Item it : items) noteKeys.add(it.key());
 
-        LastPosition.Data lp = LastPosition.load(ctx);
+        BookPositionTable.Rec lp = BookPosition.recent(ctx);
         String poolId = lp != null && lp.bookId != null && !lp.bookId.isEmpty() ? lp.bookId : "all";
 
         SharedPreferences sp = ctx.getSharedPreferences("daily_prefs", Context.MODE_PRIVATE);

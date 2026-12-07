@@ -6,11 +6,9 @@ import android.content.SharedPreferences;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -176,14 +174,6 @@ public final class DailyContent {
     }
 
     private static String readAll(InputStream in) throws Exception {
-        try {
-            ByteArrayOutputStream bo = new ByteArrayOutputStream();
-            byte[] buf = new byte[8192];
-            int n;
-            while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
-            return new String(bo.toByteArray(), StandardCharsets.UTF_8);
-        } finally {
-            in.close();
-        }
+        return IoUtil.readUtf8(in);
     }
 }

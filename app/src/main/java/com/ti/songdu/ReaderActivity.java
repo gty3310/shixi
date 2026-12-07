@@ -358,16 +358,15 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
             // v1.40.0 进度优先：flat（句）只由阅读页维护，在家听不打开阅读页时
             // posMs 已前进、flat 停在旧值——以 posMs 经时间轴推得的句为准，
             // 两处恢复从此同源；flat 只作 posMs 缺失/无时间轴时的兜底。
-            LastPosition.Data lp = LastPosition.load(this);
+            // 导入阅读器第 2 步：存量是整本坐标，按本 Book 的 flatBase 换回局部句号
+            BookPositionTable.Rec lp = BookPosition.recent(this);
             if (lp != null && track.id.equals(lp.trackId)) {
                 int flat = -1;
                 if (lp.posMs > 0 && tStart != null && tStart.length > 0) {
                     int ti = findTimedIndex(lp.posMs);
                     if (ti >= 0) flat = tFlat[ti];
                 }
-                if (flat < 0 && lp.flat >= 0 && lp.flat < book.flat.size()) {
-                    flat = lp.flat;
-                }
+                if (flat < 0) flat = BookPosition.localFlat(lp, book);
                 if (flat >= 0) {
                     jumpFlat = flat;
                     curSentence = flat;
@@ -932,10 +931,7 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
     private String buildHtml() {
         try {
             InputStream in = getAssets().open("reader.html");
-            byte[] buf = new byte[in.available()];
-            int n = in.read(buf);
-            in.close();
-            String tpl = new String(buf, 0, n, StandardCharsets.UTF_8);
+            String tpl = IoUtil.readUtf8(in);
             StringBuilder cls = new StringBuilder("fs").append(fontIdx);
             if (!pinyinOn) cls.append(" nopy");
             if (gdRedOn) cls.append(" gdon");
@@ -1117,7 +1113,7 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
             sentChanged = true;
             // v1.37.0 上次位置：当前句变化即落盘（书/篇/句全量口径）
             if (flatIdx >= 0 && book != null) {
-                LastPosition.updateReader(this, track.id, book.bookId,
+                BookPosition.updateReader(this, track, book,
                         chapterIndexOfFlat(flatIdx), flatIdx);
             }
             // v1.19.0：普通播放滚不滚只看跟随状态机；跟读模式沿用旧闩锁口径
@@ -1908,7 +1904,7 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
         handler.removeCallbacks(poll);
         // v1.37.0：退出/切走时落盘上次位置并撤下推进门武装与弹框
         if (curSentence >= 0 && book != null) {
-            LastPosition.updateReader(this, track.id, book.bookId,
+            BookPosition.updateReader(this, track, book,
                     chapterIndexOfFlat(curSentence), curSentence);
         }
         if (PlayerService.instance != null) PlayerService.instance.chapterGateArmed = false;

@@ -704,27 +704,14 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         if (addBookDialog != null) addBookDialog.dismiss();
     }
 
+    /** 读用户选的文本文件（字幕等）：编码识别统一走 DocText（与导入文档同一套口径） */
     private String readTextUri(Uri uri) {
         try {
             java.io.InputStream in = getContentResolver().openInputStream(uri);
             if (in == null) return null;
-            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
-            byte[] buf = new byte[8192];
-            int n;
-            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
-            in.close();
-            byte[] bytes = bos.toByteArray();
-            String utf8 = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
-            int bad = utf8.length() - utf8.replace("�", "").length();
-            if (bad > 0) {
-                try {
-                    String gbk = new String(bytes, "GBK");
-                    int bad2 = gbk.length() - gbk.replace("�", "").length();
-                    if (bad2 < bad) return gbk;
-                } catch (Exception ignored) {
-                }
-            }
-            return utf8;
+            byte[] bytes = IoUtil.readAll(in);
+            DocText.Decoded d = DocText.decode(bytes);
+            return d != null ? d.text : new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
         } catch (Exception e) {
             return null;
         }
@@ -2501,7 +2488,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         ProgressBar progress = card.findViewById(R.id.progress);
         TextView lastPos = card.findViewById(R.id.tvLastPos);
         // 位置口径修正（2026-12-05）：进度只认全局一份——正在装载的曲目用
-        // 其实时镜像，全局上次曲目用 LastPosition 的存量，其余曲目没有
+        // 其实时镜像，全局上次曲目用 BookPosition 最近一本的存量，其余曲目没有
         // 「上次听到」（每章位置已不记），进度归零、不显该行。
         long pos = 0;
         boolean hasPos = false;
@@ -2510,7 +2497,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
             pos = t.positionMs;
             hasPos = true;
         } else {
-            LastPosition.Data lp = LastPosition.load(this);
+            BookPositionTable.Rec lp = BookPosition.recent(this);
             if (lp != null && t.id.equals(lp.trackId)) {
                 pos = lp.posMs;
                 hasPos = true;
@@ -3366,7 +3353,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
 
     /** v1.40.0：上次位置指向的曲目已不在书库时，冷启明示一次，不再静默回落 */
     private void notifyIfLastPositionStale() {
-        LastPosition.Data d = LastPosition.load(this);
+        BookPositionTable.Rec d = BookPosition.recent(this);
         if (d == null || d.trackId == null || d.trackId.isEmpty()) return;
         for (Track t : store.tracks) {
             if (t.id.equals(d.trackId)) return;
@@ -3377,7 +3364,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
 
     /** v1.37.0 冷启动恢复：展开上次所在书组、滚到上次那一篇/曲（只定位、不出声） */
     private void restoreLastPositionScroll() {
-        LastPosition.Data d = LastPosition.load(this);
+        BookPositionTable.Rec d = BookPosition.recent(this);
         if (d == null || listContainer == null) return;
         Track target = null;
         for (Track t : store.tracks) {
@@ -3411,16 +3398,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
     private void loadReviewPage() {
         try {
             if (reviewTemplate == null) {
-                InputStream in = getAssets().open("review.html");
-                byte[] buf = new byte[in.available()];
-                int off = 0;
-                while (off < buf.length) {
-                    int n = in.read(buf, off, buf.length - off);
-                    if (n < 0) break;
-                    off += n;
-                }
-                in.close();
-                reviewTemplate = new String(buf, 0, off, java.nio.charset.StandardCharsets.UTF_8);
+                reviewTemplate = IoUtil.readUtf8(getAssets().open("review.html"));
             }
             String html = reviewTemplate.replace("__REVIEW_JSON__",
                     buildReviewJson().toString());
