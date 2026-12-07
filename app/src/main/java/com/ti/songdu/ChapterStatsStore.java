@@ -186,6 +186,23 @@ public final class ChapterStatsStore {
         return sum;
     }
 
+    /** 某书有遍数记录的全部日期（a＋m＞0）：历史列表并入导入文档日期用（只读） */
+    public synchronized java.util.Set<LocalDate> bookActiveDates(String bookId) {
+        java.util.Set<LocalDate> out = new java.util.TreeSet<>();
+        String prefix = bookId + "|";
+        Iterator<String> it = root.keys();
+        while (it.hasNext()) {
+            String k = it.next();
+            if (!k.startsWith(prefix)) continue;
+            if (entryVal(k, "a") + entryVal(k, "m") <= 0) continue;
+            try {
+                out.add(LocalDate.parse(k.substring(k.lastIndexOf('|') + 1)));
+            } catch (Exception ignored) {
+            }
+        }
+        return out;
+    }
+
     /** 某章最近一次有记录的日期；无记录返回 null */
     public synchronized LocalDate chapterLastDate(String bookId, int chapterIndex) {
         String prefix = bookId + "|" + chapterIndex + "|";
