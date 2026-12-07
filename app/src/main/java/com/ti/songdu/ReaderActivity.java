@@ -975,6 +975,10 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
     }
 
     private void onToggleThisTrack() {
+        if (docMode) {
+            onToggleDoc();
+            return;
+        }
         PlayerService svc = PlayerService.instance;
         if (svc != null && svc.current != null && svc.current.id.equals(track.id)) {
             sendService(PlayerService.ACTION_TOGGLE, null, 0);
@@ -1012,22 +1016,80 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
     private int docReadFlat = -1;
 
     /**
-     * 导入文档模式的界面：播放行（倍速/±15 秒/播放/循环）与听读工具行（注释/念注/
-     * 跟读/识读）整行藏起，章监测状态行也藏——这些都以音频曲目为前提，听读与
-     * 识读接入分别在第 5、6 步。保留「Aa」显示设置与竖排页码。
+     * 导入文档模式的界面：播放行只留「倍速 / 朗读 ▶ / 循环」（第 4 步：Kokoro 朗读源，
+     * 倍速与循环和音频共用全局设置）；±15 秒以毫秒为前提，朗读源按句走，藏起。
+     * 听读工具行（注释/念注/跟读/识读）整行藏起，章监测状态行也藏——这些都以音频
+     * 曲目为前提，听读与识读接入分别在第 5、6 步。保留「Aa」显示设置与竖排页码。
      */
     private void applyDocMode() {
-        View playRow = (View) btnRToggle.getParent();
-        if (playRow != null) playRow.setVisibility(View.GONE);
+        View back15 = findViewById(R.id.btnRBack15);
+        if (back15 != null) back15.setVisibility(View.GONE);
+        View fwd15 = findViewById(R.id.btnRFwd15);
+        if (fwd15 != null) fwd15.setVisibility(View.GONE);
         View toolRow = (View) btnRNotes.getParent();
         if (toolRow != null) toolRow.setVisibility(View.GONE);
         if (txtReaderMonitorState != null) txtReaderMonitorState.setVisibility(View.GONE);
         btnFollow.setVisibility(View.GONE);
     }
 
+    /** 本页文档正在被朗读源读（读到哪由服务落盘、本页跟句高亮） */
+    private boolean docReadAloudHere(PlayerService svc) {
+        return docMode && svc != null && track.contentId != null
+                && track.contentId.equals(svc.readAloudBookId());
+    }
+
+    /** 文档模式的朗读钮：本书在读就播停切换，否则从读到哪起读 */
+    private void onToggleDoc() {
+        PlayerService svc = PlayerService.instance;
+        if (docReadAloudHere(svc)) {
+            sendService(PlayerService.ACTION_TOGGLE, null, 0);
+            return;
+        }
+        int start = docReadFlat >= 0 ? docReadFlat : (jumpFlat >= 0 ? jumpFlat : 0);
+        Intent i = new Intent(this, PlayerService.class)
+                .setAction(PlayerService.ACTION_PLAY_DOC)
+                .putExtra(PlayerService.EXTRA_DOC_ID, track.contentId)
+                .putExtra(PlayerService.EXTRA_DOC_FLAT, start);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(i);
+        else startService(i);
+    }
+
+    /** 文档模式轮询：朗读中跟句高亮，朗读钮与倍速标签同步 */
+    private int lastDocAloudFlat = -1;
+
+    private void pollDoc() {
+        PlayerService svc = PlayerService.instance;
+        boolean here = docReadAloudHere(svc);
+        if (here) {
+            int f = svc.readAloudFlat();
+            if (f >= 0 && f != lastDocAloudFlat && book != null && f < book.flat.size()) {
+                lastDocAloudFlat = f;
+                curSentence = f;
+                docReadFlat = f; // 服务已按句落盘；本页去重键跟上，免得滚动回报重复写
+                web.evaluateJavascript("setCur(" + f + ",true)", null);
+            }
+        } else {
+            lastDocAloudFlat = -1;
+        }
+        String toggleLabel = (here && svc.isSessionPlaying()) ? "❚❚" : "▶";
+        if (!toggleLabel.equals(lastToggleLabel)) {
+            lastToggleLabel = toggleLabel;
+            btnRToggle.setText(toggleLabel);
+        }
+        String speedLabel = speedLabelOf(store.speed);
+        if (!speedLabel.equals(lastSpeedLabel)) {
+            lastSpeedLabel = speedLabel;
+            btnRSpeed.setText(speedLabel);
+        }
+    }
+
     private void pollOnce() {
-        // 导入文档没有音频：不武装推进门、不跟播放句，读到哪由 JS 按滚动回报（docPos）
-        if (docMode) return;
+        // 导入文档没有音频：不武装推进门；朗读源在读时跟句高亮（第 4 步），
+        // 不读时读到哪由 JS 按滚动回报（docPos）
+        if (docMode) {
+            pollDoc();
+            return;
+        }
         PlayerService svc = PlayerService.instance;
         boolean mine = svc != null && svc.current != null && svc.current.id.equals(track.id);
         // v1.37.0 推进门：本页在前台且显示的就是当前曲才武装；pending 出现即弹框
@@ -1729,6 +1791,13 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
         public void sentence(int flatIdx) {
             runOnUiThread(() -> {
                 if (flatIdx < 0 || flatIdx >= book.flat.size()) return;
+                if (docMode) {
+                    // 导入文档：朗读中点句＝从该句读起；不读时只开点句面板
+                    PlayerService svc = PlayerService.instance;
+                    if (docReadAloudHere(svc)) svc.playDoc(track.contentId, flatIdx);
+                    showSentPanel(flatIdx);
+                    return;
+                }
                 // v1.16.0 点句：识读中点句＝把识读起点挪到该句；否则照旧从该句起读。
                 // 两种情况都打开点句面板（写笔记/打标记）。
                 if (reciteOn && reciteSession != null) {
@@ -1818,6 +1887,8 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
             runOnUiThread(() -> {
                 if (!docMode || book == null || flatIdx < 0 || flatIdx >= book.flat.size()) return;
                 if (flatIdx == docReadFlat) return;
+                // 朗读源在读本书时，位置由服务按句落盘（单写），滚动不抢写
+                if (docReadAloudHere(PlayerService.instance)) return;
                 docReadFlat = flatIdx;
                 BookPosition.updateReader(ReaderActivity.this, track, book,
                         chapterIndexOfFlat(flatIdx), flatIdx);
