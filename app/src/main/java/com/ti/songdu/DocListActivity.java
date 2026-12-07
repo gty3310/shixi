@@ -249,6 +249,10 @@ public class DocListActivity extends Activity {
                 .setTitle("删除《" + e.title + "》？")
                 .setMessage("删掉的是这份文档的文字；读过的遍数和写过的笔记都还在。")
                 .setPositiveButton("删除", (d, w) -> {
+                    // 删的正是朗读中的那本时，先停朗读源（切走补记照常入账）再删正文
+                    if (PlayerService.instance != null) {
+                        PlayerService.instance.stopReadAloudIfBook(e.bookId);
+                    }
                     DocStore.get(this).delete(e.bookId);
                     renderList();
                 })

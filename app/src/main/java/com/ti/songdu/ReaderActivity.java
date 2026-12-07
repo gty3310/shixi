@@ -1554,6 +1554,16 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
 
+    /** 篇序 → 该章首句的 flat（0 起）；越界钳到全文末尾 */
+    private int flatOfChapterStart(int chapterIndex) {
+        if (book == null) return 0;
+        int acc = 0;
+        for (int i = 0; i < chapterIndex && i < book.chapters.size(); i++) {
+            acc += book.chapters.get(i).sentences.size();
+        }
+        return acc;
+    }
+
     /** flat → 篇序（0 起）；找不到返回 -1 */
     private int chapterIndexOfFlat(int flat) {
         if (book == null) return -1;
@@ -1895,11 +1905,61 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
             });
         }
 
+        /**
+         * 导入文档纯读完一章（第 5 步）：章末钮点按才落账，走 PassCounter 无曲目版
+         * 入口按 bookId＋章记章账，不进 records.json（拍板 A、DESIGN §3.5 触发口径）。
+         */
+        @JavascriptInterface
+        public void finishReadChapter(final int chapterIndex) {
+            runOnUiThread(() -> {
+                if (!docMode || book == null || track == null) return;
+                if (chapterIndex < 0 || chapterIndex >= book.chapters.size()) return;
+                if (finishDialogShowing) return;
+                String bookId = track.contentId;
+                if (bookId == null) return;
+                PassCounter.get(ReaderActivity.this).recordManualFinish(bookId, chapterIndex);
+                if (PlayerService.instance != null) PlayerService.instance.refreshStats();
+                finishDialogShowing = true;
+                int today = ChapterStatsStore.get(ReaderActivity.this)
+                        .chapterToday(bookId, chapterIndex, LocalDate.now());
+                String chTitle = book.chapters.get(chapterIndex).title;
+                LinearLayout titleBox = new LinearLayout(ReaderActivity.this);
+                titleBox.setOrientation(LinearLayout.VERTICAL);
+                float density = getResources().getDisplayMetrics().density;
+                titleBox.setPadding((int) (24 * density), (int) (20 * density),
+                        (int) (24 * density), (int) (4 * density));
+                TextView titleMain = new TextView(ReaderActivity.this);
+                titleMain.setText("已读完一遍");
+                titleMain.setTextSize(20);
+                titleMain.setTextColor(0xFF212121);
+                TextView titleSub = new TextView(ReaderActivity.this);
+                titleSub.setText(track.title + (chTitle == null || chTitle.isEmpty()
+                        ? "" : " · " + chTitle)
+                        + " 今日 +1 遍（今日共 " + today + " 遍）");
+                titleSub.setTextSize(14);
+                titleSub.setTextColor(0xFF757575);
+                titleBox.addView(titleMain);
+                titleBox.addView(titleSub);
+                new AlertDialog.Builder(ReaderActivity.this)
+                        .setCustomTitle(titleBox)
+                        .setItems(new String[]{"回到本章开头", "留在本页"}, (d, w) -> {
+                            finishDialogShowing = false;
+                            if (w == 0) {
+                                web.evaluateJavascript(
+                                        "scrollToSent(" + flatOfChapterStart(chapterIndex) + ")",
+                                        null);
+                            }
+                        })
+                        .setOnCancelListener(d -> finishDialogShowing = false)
+                        .show();
+            });
+        }
+
         /** 纯读计数：按钮在文档最末端，滚到结尾才点得到（防误触）；点击才落账 */
         @JavascriptInterface
         public void finishRead() {
             runOnUiThread(() -> {
-                // 导入文档不走曲目记遍（不进 records.json，拍板 A）；无曲目版入口在第 5 步
+                // 导入文档不走这条：整本末尾钮在 DOC 模式不渲染，章末钮走 finishReadChapter
                 if (docMode) return;
                 if (finishDialogShowing) return;
                 int lunyuChapter = ContentRepo.lunyuChapterIndex(track);

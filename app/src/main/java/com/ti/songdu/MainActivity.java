@@ -2723,7 +2723,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         int cellW = (getResources().getDisplayMetrics().widthPixels - dp(32) - dp(26)) / 14;
         for (int back = 97; back >= 0; back--) {
             LocalDate d = today.minusDays(back);
-            int total = store.totalCountOn(d) + manualUnitsOn(ps, d);
+            int total = store.totalCountOn(d) + manualUnitsOn(ps, d) + docUnitsOn(d);
             TextView cell = new TextView(this);
             GridLayout.LayoutParams clp = new GridLayout.LayoutParams();
             clp.width = cellW - dp(2);
@@ -2749,6 +2749,21 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         if (m == null) return 0;
         int sum = 0;
         for (int v : m.values()) sum += v;
+        return sum;
+    }
+
+    /**
+     * 导入文档某日的遍数（计划页热力格的第三个加数，第 5 步，拍板 A）：文档遍数只落
+     * chapter_stats 章账、不进 records 曲目账，热力格的曲目合计天然漏掉它们，这里按
+     * 登记表（含墓碑——删书不删账）逐本补上。只补 ud_ 文档，不动内置书口径：
+     * 内置书的章账与曲目账是同一遍的两面，掺进来会重复计。
+     */
+    private int docUnitsOn(LocalDate date) {
+        ChapterStatsStore stats = ChapterStatsStore.get(this);
+        int sum = 0;
+        for (DocRegistry.Entry e : DocStore.get(this).all()) {
+            sum += stats.bookTotalOn(e.bookId, date);
+        }
         return sum;
     }
 
@@ -3503,6 +3518,16 @@ public class MainActivity extends Activity implements PlayerService.Listener {
             boolean showManual = svc != null && svc.current != null
                     && svc.manualFinishBookId() != null && svc.manualFinishChapter() >= 0;
             btnManualFinish.setVisibility(showManual ? View.VISIBLE : View.GONE);
+        }
+        if (svc != null && svc.current == null && svc.readAloudActive()) {
+            // 朗读源在读导入文档：没有音频曲目（current 为空），播放栏显示文档名与
+            // 当前章，播停钮读会话态（第 5 步补齐；第 4 步时这里只会显示「未在播放」）
+            nowTitle.setText(svc.readAloudTitle());
+            nowPos.setText(svc.readAloudStatusLine());
+            nowDur.setText("");
+            btnBarToggle.setText(svc.isSessionPlaying() ? "❚❚" : "▶");
+            if (!userSeeking) playerSeek.setProgress(0);
+            return;
         }
         if (svc == null || svc.current == null) {
             nowTitle.setText("未在播放");
