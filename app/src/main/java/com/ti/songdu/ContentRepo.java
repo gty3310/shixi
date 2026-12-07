@@ -208,14 +208,23 @@ public class ContentRepo {
         return new java.io.File(dir, bookId + ".json");
     }
 
-    /** v1.8.2 保存用户导入内容包（结构与 assets/content 相同）；成功返回 true */
+    /** v1.8.2 保存用户导入内容包（结构与 assets/content 相同；导入文档也走这里）；成功返回 true */
     public static boolean saveUserBook(Context ctx, String bookId, String json) {
         try {
             java.io.File f = userContentFile(ctx, bookId);
             if (f.getParentFile() != null) f.getParentFile().mkdirs();
-            java.io.FileOutputStream out = new java.io.FileOutputStream(f);
+            // 先写临时文件再改名：导入文档改名时会重写内容包，中途断电不至于留下半截书
+            java.io.File tmp = new java.io.File(f.getParentFile(), f.getName() + ".tmp");
+            java.io.FileOutputStream out = new java.io.FileOutputStream(tmp);
             out.write(json.getBytes(StandardCharsets.UTF_8));
             out.close();
+            if (!tmp.renameTo(f)) {
+                java.io.FileOutputStream out2 = new java.io.FileOutputStream(f);
+                out2.write(json.getBytes(StandardCharsets.UTF_8));
+                out2.close();
+                //noinspection ResultOfMethodCallIgnored
+                tmp.delete();
+            }
             synchronized (ContentRepo.class) {
                 CACHE.remove(bookId);
             }
@@ -253,11 +262,10 @@ public class ContentRepo {
             String raw;
             try {
                 InputStream in = ctx.getAssets().open("content/" + bookId + ".json");
-                byte[] buf = new byte[in.available()];
-                int n = in.read(buf);
-                in.close();
+                String txt = IoUtil.readUtf8(in);
+                int n = txt.length();
                 if (n <= 0) return null;
-                raw = new String(buf, 0, n, StandardCharsets.UTF_8);
+                raw = txt;
             } catch (Exception assetMiss) {
                 // v1.14.0：assets 没有时先回退到在线书库下载包（files/books/<id>/content/），
                 // 再回退到 v1.8.2 的用户导入内容包（内部存储 usercontent）
@@ -265,11 +273,10 @@ public class ContentRepo {
                 if (!f.exists()) f = userContentFile(ctx, bookId);
                 if (!f.exists()) return null;
                 java.io.FileInputStream in = new java.io.FileInputStream(f);
-                byte[] buf = new byte[in.available()];
-                int n = in.read(buf);
-                in.close();
+                String txt = IoUtil.readUtf8(in);
+                int n = txt.length();
                 if (n <= 0) return null;
-                raw = new String(buf, 0, n, StandardCharsets.UTF_8);
+                raw = txt;
             }
             if ("lunyu".equals(bookId)) {
                 try {
@@ -450,10 +457,9 @@ public class ContentRepo {
         JSONObject data = null;
         try {
             InputStream in = ctx.getAssets().open("content/gd/" + bookId + ".json");
-            byte[] buf = new byte[in.available()];
-            int n = in.read(buf);
-            in.close();
-            if (n > 0) data = new JSONObject(new String(buf, 0, n, StandardCharsets.UTF_8));
+            String txt = IoUtil.readUtf8(in);
+            int n = txt.length();
+            if (n > 0) data = new JSONObject(txt);
         } catch (Exception ignored) {
         }
         GD_CACHE.put(bookId, data);
@@ -531,10 +537,9 @@ public class ContentRepo {
         JSONObject data = null;
         try {
             InputStream in = ctx.getAssets().open("notes/lunyu_notes.json");
-            byte[] buf = new byte[in.available()];
-            int n = in.read(buf);
-            in.close();
-            if (n > 0) data = new JSONObject(new String(buf, 0, n, StandardCharsets.UTF_8));
+            String txt = IoUtil.readUtf8(in);
+            int n = txt.length();
+            if (n > 0) data = new JSONObject(txt);
         } catch (Exception ignored) {
         }
         lunyuNotesCache = data;
@@ -599,22 +604,20 @@ public class ContentRepo {
         String raw;
         try {
             InputStream in = ctx.getAssets().open("notes/" + b.bookId + "_notes.json");
-            byte[] buf = new byte[in.available()];
-            int n = in.read(buf);
-            in.close();
+            String txt = IoUtil.readUtf8(in);
+            int n = txt.length();
             if (n <= 0) return false;
-            raw = new String(buf, 0, n, StandardCharsets.UTF_8);
+            raw = txt;
         } catch (Exception noAsset) {
             // v1.14.0：注文件也可来自在线书库下载包（如《中庸》两家注随书下载）
             try {
                 java.io.File f = Bookstore.notesFile(ctx, b.bookId);
                 if (!f.exists()) return false;
                 java.io.FileInputStream in = new java.io.FileInputStream(f);
-                byte[] buf = new byte[in.available()];
-                int n = in.read(buf);
-                in.close();
+                String txt = IoUtil.readUtf8(in);
+                int n = txt.length();
                 if (n <= 0) return false;
-                raw = new String(buf, 0, n, StandardCharsets.UTF_8);
+                raw = txt;
             } catch (Exception noNotes) {
                 return false;
             }

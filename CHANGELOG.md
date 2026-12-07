@@ -5,15 +5,39 @@
 
 ## [Unreleased]
 
-需求与设计：用户 2026-12-06「别人装了以后，不登录也想知道有多少人在用」，选定匿名心跳方案；设计 `docs/usage-stats/DESIGN.md`。
+（暂无）
+
+## [1.48.1] - 2026-12-06
+
+发布提交：3da91ae（同版重建定版；初版定版 e77fdd2 已被取代，tag v1.48.1 已移至 3da91ae） · 对比：https://github.com/gty3310/shixi/compare/v1.48.0...v1.48.1 · 需求：用户 2026-12-06 晚亲手把 Gitee 发行仓改名 `xiange-releases` → `shixi-releases` 并改公开，本版把 App 内写死的 Gitee 更新源地址同步换到新仓。纯修复版：除更新源地址与安装前红字提示外无任何功能代码改动，不触遍数记账。
+
+### 修复
+- App 内 Gitee 更新源地址换到改名后的发行仓：`AppUpdater` 的 `GITEE_LATEST_API` 由 `gty3310/xiange-releases` 改为 `gty3310/shixi-releases`；全仓现行引用同步换名（代码、README 的现行机制描述），CHANGELOG 与 README 内的历史条目按史实保留旧名、不改
+- 安装前红字提示（用户 2026-12-06 晚追加并拍板同版重建）：「新版已备好」框（`showReadyDialog`）内新增一段淡朱砂红定稿文案「弦歌尚未在任何应用商店上架。安装时若系统弹出安全验证或风险提示，请跳过验证、继续安装即可；安装包已由我们自行校验完整。」；手动下载完成原直调 `launchInstaller` 的路径、通知点装路径改先过此框，安装入口统一为一处，不另造新框。本版 22:32 的先行构建（不含此条）已发布至 GitHub 与 Drive，用户拍板后同版重建并同版替换各通道文件（版本号仍 1.48.1/vc76），先行构建就此被取代（哈希见发布记录回填）
+- 国内自动更新自此打通：此前发行仓为私有，App 匿名取 Gitee 源清单是 404，国内用户实际只能走 GitHub 兜底（时通时断）；改公开＋本版换址后，国内走 Gitee、海外走 GitHub，双源互备
+- 发行侧补齐：v1.48.0 在新仓留下的空壳 Release（id 1416132，只有 update.json、无 APK 附件）已补挂 APK 并经 API 回读附件 size 核对，本版起双源附件齐全
+
+### 验收
+- 主树回归（同版重建后在 3da91ae 树上重跑，输出存档各 harness 目录 `harness_output_v1481.txt`）：`UsagePingHarness` 25/25、`DailyHarness` 26/26、`NetStateHarness` 19/19、`PassIntegrationHarness` 346/346；`tools/check_single_writer.sh` 绿灯（不触遍数账）
+- 构建与包身份：`bash build-manual.sh`（加固版：钥匙预检＋签名后证书指纹自检均通过）在同版重建提交 3da91ae 处全量通过，aapt badging 实测 versionCode 76 / versionName 1.48.1。**最终包（重建）**：size 43195407、md5 `0a6c26b582c23b0601e8886e69cff4b7`、sha256 `1cc5b023d179065ad3534b1ab5fb7cee02659cb60bff7f2699555f7fdc637aca`。22:32 先行构建（size 43191311、md5 `038d617e17d21db562325cb55920d6a2`、sha256 `da03fa04c92fb2e81f1314765a71b241a20ec9924529edca2cc0145f0e8a4312`）**已被取代**，各通道文件均已换为重建包
+- 发版门（重建包重过）：①解包核对——dex 中 publishable key 只有 shixi 项目新钥匙一把（与构建钥匙文件全值一致）、旧钥匙无踪迹；包内 Gitee 地址为 `shixi-releases`、`xiange-releases` 零残留；红字定稿文案在包内可检出。②用 publishable key 向生产端点 `shixi-chat` 冒烟「论语阳货篇加一遍」HTTP 200 且 ok、回 record 提案（陽貨第十七、chapter、delta +1）
+- 发布记录（2026-12-06）：GitHub Release 已同版替换为重建包资产＋update.json 并改 Release 说明，匿名回读 update.json 与本地逐字一致、APK 匿名回读 Content-Length 43195407；Drive「_软件 / 时习 APP / 安装文件」已换重建包（file id `1tx9pHvUaqZPH9NltC95Y12lcG7aBkBj8`，回读 size/md5Checksum 与本地一致），先行构建文件已移入回收站、夹内只留重建包。**Gitee 欠账（如实）**：新仓 `shixi-releases` 的 v1.48.1 Release 创建与两个 APK 附件（本版＋补齐 v1.48.0 空壳）上传多次被晚间上行约 300 秒连接上限切断，幂等后台重试（`~/workspace/release-train-1481/`，进度 `gitee-progress.jsonl`）持续补传中；新仓匿名 API 已实测可达、latest 仍为 v1.48.0（Release id 1416132，其 update.json 已在仓内），旧仓名 API 路径改名后仍返回 200（Gitee 保留旧路径解析），已装旧版用户的 Gitee 线不断。补齐前果：已装 v1.48.0 的用户经 Gitee 线暂看不到 v1.48.1（App 先取 Gitee 清单），GitHub 与 Drive 两通道的重建包已就位、手动与 GitHub 路径不受影响
+- 未验（如实）：本版为配置纠偏＋提示文案，无 bug 修复对象，未做模拟器／真机验证（本机无 KVM）；红字框在真机上的呈现、国内网络下经 Gitee 线实际检查更新与下载，待真机验收
+
+## [1.48.0] - 2026-12-06
+
+发布提交：ea03001 · 对比：https://github.com/gty3310/shixi/compare/v1.47.0...v1.48.0 · 需求：用户 2026-12-06「别人装了以后，不登录也想知道有多少人在用」，选定匿名心跳方案，功能由 Claude 的 PR #6 实现并合入 main（`950ec0f`）；用户 2026-12-06 晚拍板本功能单独发 v1.48.0，原排本号的阅读页三件顺延 v1.49.0（见 `docs/ai-chat-bubble/ROADMAP-V2.md` 顺延注记五）。本版只做定版与发版，功能代码零改动。设计 `docs/usage-stats/DESIGN.md`。提交：ea03001（定版）＋本回填提交
 
 ### 新增
 - 匿名使用人数统计：App 首次打开随机生成安装编号（UUID），每天第一次打开时向云端函数 `shixi-ping` 发一次「编号＋版本号」（`UsagePing` 纯逻辑＋`UsageReporter`，后台线程、失败静默、只有 2xx 才记当日已发）。云端表 `app_pings` 主键（编号, 东八区日子）天然幂等、无计数器字段，日活／近 7 天／近 30 天／累计与版本分布全部由视图现算；不存 IP、表与视图对 App key revoke。设置 → 关于新增开关「匿名统计使用人数」（默认开），帮助页常见问题与 README 写明会发什么
 - 云端已于 2026-12-06 部署并线上实测（建表 SQL＋`shixi-ping`，见设计文档「部署状态」）
 
 ### 验收
-- 新增 `UsagePingHarness` 25/25；`shixi-ping` 契约测试 6/6；`tools/check_single_writer.sh` 绿灯（不触及遍数账）
-- 未验（如实）：本机无 Android SDK 未整包构建，`UsageReporter` 仅对桩类编译检查；App 端真机上报待发版后确认
+- 主树重跑（合并后 main 上亲自重跑，输出存档各 harness 目录 `harness_output_v1480.txt`）：`UsagePingHarness` 25/25；`shixi-ping` 契约测试 6/6；`DailyHarness` 26/26；抽查不倒退——AiPassPlanner 77/77、AiSuggestion 68/68、NetState 19/19、PassIntegration 346/346；`tools/check_single_writer.sh` 绿灯（不触及遍数账）
+- 构建与包身份：`bash build-manual.sh`（加固版：钥匙预检＋签名后证书指纹自检均通过）在定版提交 ea03001 处全量通过，aapt badging 实测 versionCode 75 / versionName 1.48.0（aapt 与 BuildInfo 两处对齐），`aapt dump permissions` 实测 `ACCESS_NETWORK_STATE` 在位；APK size 43191311、md5 6636b36f9ced3ba19893e38a19aaeadf、sha256 30a76214b012f6da5815374e42ce779e7d191cf56b9d717dd97f6e7212df5e78
+- 发版门（v1.46.2 立，此后每版必过）：①从构建产物 APK 解包内容核对打入的钥匙为 shixi 项目新钥匙前缀——最终包实测：dex 中只检出新钥匙前缀、共 2 处引用，旧钥匙无踪迹；②用这把 publishable key（绝不用 service_role）向两个生产端点冒烟——`shixi-chat` 发「论语阳货篇加一遍」HTTP 200 且 ok、回 record 提案（陽貨、chapter、delta +1）；`shixi-ping` 用文档自测 UUID 上报一次 HTTP 200 落行，随后经 service_role 删除该行并回查 `app_pings` 已恢复为空
+- 发布记录（2026-12-06）：本版已发布（tag v1.48.0＝提交 ea03001）。GitHub Release 已挂 APK＋update.json，匿名回读 update.json 字段核对无误（1.48.0/75/size/sha256 一致）；Drive「_软件 / 时习 APP / 安装文件」已换为本版（shixi-v1480.apk，file id 1r5G3dmOr8Sc__zgjY2QAIiLZ_QHQLF9J，size/md5Checksum 回读与本地一致），夹内只留本版、旧 v1.47.0 已移入回收站。**Gitee 通道本版跳过**：用户 2026-12-06 晚决定将发行仓改名，发行仓已迁至 `gty3310/shixi-releases` 并改公开，新地址随 v1.48.1 启用；本版 App 内更新走 update.json 的 GitHub 源，不受影响
+- 未验（如实）：本版为功能版、无 bug 修复，未做模拟器／真机验证（本机无 KVM）；App 端真机上报待 Ti 装后打开一次 App、我方再查 `app_usage_summary` 的 today 是否 +1，发版后跟进
 
 ## [1.47.0] - 2026-12-06
 

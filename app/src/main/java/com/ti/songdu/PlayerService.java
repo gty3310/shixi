@@ -2089,7 +2089,7 @@ public class PlayerService extends Service {
             if (current != null && !wasRestart) {
                 // 起播位置唯一裁决（LoadStartPolicy）：显式指定（点句/章级/
                 // 切声的 pendingSeek）＞冷启恢复存量＞从头。普通装载不再回到
-                // 每曲存量位置——每章位置记忆已整套摘除，全局只剩 LastPosition
+                // 每曲存量位置——每章位置记忆已整套摘除，全局只剩 BookPosition
                 // 一份；重播（restarting）不走裁决，位置已清零、从头播。
                 boolean hasSeek = pendingSeekMs >= 0
                         && current.id.equals(pendingSeekTrackId);
@@ -2422,7 +2422,7 @@ public class PlayerService extends Service {
         } else {
             startPos = 0;
         }
-        LastPosition.touchTrack(this, t.id, startPos); // v1.37.0 上次位置
+        BookPosition.touchTrack(this, t, startPos); // v1.37.0 上次位置（按书存量）
         if (!cpSetupArmed) chapterPlayback = false; // v1.21.0：普通播放退出章级播放态
         replayRetryUsed = false; // v1.20.7：新装载起，播完重播的兜底次数重新计
         // v1.17.0 首播选声门：双声音书尚未选过 → 任何入口都先拉选声页，
@@ -2490,7 +2490,7 @@ public class PlayerService extends Service {
     public boolean restoreLoad(Track t, long posMs) {
         if (t == null || current != null) return false;
         if (VoicePref.needsChoice(this, t)) return false;
-        // 恢复位置由 LastPosition 显式传入并预置：onPrepared 的切声对账映射
+        // 恢复位置由 BookPosition 显式传入并预置：onPrepared 的切声对账映射
         // 与 LoadStartPolicy 的恢复路读的都是这一份（全局唯一存量）
         t.positionMs = Math.max(0, posMs);
         resumeSavedOnLoad = true;
@@ -2507,13 +2507,13 @@ public class PlayerService extends Service {
     }
 
     /**
-     * v1.40.0：服务冷启走与首页/阅读页同一份上次位置（LastPosition）恢复——
+     * v1.40.0：服务冷启走与首页/阅读页同一份上次位置（BookPosition 最近一本）恢复——
      * 把上次曲目装回待播，播放条与通知不再是「未在播放」的空白。
      * 曲目已不在书库时不装载（首页恢复定位会明示并回落书架）。
      */
     private void restoreLastTrackOnColdStart() {
         if (current != null) return;
-        LastPosition.Data d = LastPosition.load(this);
+        BookPositionTable.Rec d = BookPosition.recent(this);
         if (d == null || d.trackId == null || d.trackId.length() == 0) return;
         Track t = store.findTrack(d.trackId);
         if (t == null) return;
@@ -2836,7 +2836,7 @@ public class PlayerService extends Service {
                 store.saveTracks();
                 // v1.37.0 上次位置：进度随暂停/切曲落盘（只更新曲目+进度，
                 // 书/篇/句由阅读页维护）
-                LastPosition.touchTrack(this, current.id, current.positionMs);
+                BookPosition.touchTrack(this, current, current.positionMs);
                 // v1.40.0：一切落盘都经此处，顺手对齐周期落盘的节流基线
                 positionCheckpoint.markSaved(current.positionMs, System.currentTimeMillis());
             } catch (Exception ignored) {

@@ -17,6 +17,9 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Build;
 import android.provider.Settings;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -85,7 +88,7 @@ public final class AppUpdater {
     private static final int NOTIF_READY_ID = 4202;
 
     private static final String GITEE_LATEST_API =
-            "https://gitee.com/api/v5/repos/gty3310/xiange-releases/releases/latest";
+            "https://gitee.com/api/v5/repos/gty3310/shixi-releases/releases/latest";
     private static final String GITHUB_LATEST_API =
             "https://api.github.com/repos/gty3310/shixi/releases/latest";
     private static final String MANIFEST_ASSET = "update.json";
@@ -356,20 +359,33 @@ public final class AppUpdater {
 
     // ---------- 就绪呈现与安装 ----------
 
-    /** 「新版已备好」框（前台）：版本号＋说明＋安装/稍后；稍后不清除就绪 */
-    private static void showReadyDialog(final Activity act, final ReadyInfo ready) {
-        if (ready == null) return;
+    /** 安装前提示定稿文案（用户 2026-12-06 亲定，一字不改）：未上架任何商店，
+     *  系统若弹安全验证请跳过；在就绪框里以淡朱砂红单独成段呈现。 */
+    private static final String INSTALL_HINT =
+            "弦歌尚未在任何应用商店上架。安装时若系统弹出安全验证或风险提示，请跳过验证、继续安装即可；安装包已由我们自行校验完整。";
+
+    /** 「新版已备好」框（前台）：版本号＋说明＋安装前红字提示＋安装/稍后；稍后不清除就绪。
+     *  一切安装路径的统一入口：手动下载、后台下载、通知点装都先过此框再调系统安装。 */
+    private static AlertDialog showReadyDialog(final Activity act, final ReadyInfo ready) {
+        if (ready == null) return null;
         StringBuilder msg = new StringBuilder();
         msg.append("弦歌 v").append(ready.versionName).append(" 已经下载好，点「安装」就能装");
         if (ready.notes != null && !ready.notes.isEmpty()) {
             msg.append("\n\n").append(ready.notes);
         }
-        new AlertDialog.Builder(act)
+        int hintStart = msg.length() + 2;
+        msg.append("\n\n").append(INSTALL_HINT);
+        SpannableString text = new SpannableString(msg.toString());
+        text.setSpan(new ForegroundColorSpan(0xFFC8401F), hintStart, text.length(),
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        AlertDialog dlg = new AlertDialog.Builder(act)
                 .setTitle("新版已备好")
-                .setMessage(msg.toString())
+                .setMessage(text)
                 .setPositiveButton("安装", (d, w) -> installReady(act, ready))
                 .setNegativeButton("稍后", null)
-                .show();
+                .create();
+        dlg.show();
+        return dlg;
     }
 
     /** 点「安装」（就绪路径）：先过安装授权关，再复用既有 install 入口调系统安装 */
@@ -411,14 +427,28 @@ public final class AppUpdater {
         if (act instanceof UpdateInstallActivity) act.finish();
     }
 
-    /** 通知点装入口（UpdateInstallActivity 调）：无就绪件直接收尾 */
+    /** 通知点装入口（UpdateInstallActivity 调）：无就绪件直接收尾；
+     *  已有安装授权时同样先过「新版已备好」框（统一入口，含红字提示），
+     *  框关掉而未安装则收尾透明页；未授权仍走 installReady 的授权关（自带收尾） */
     public static void installReadyFromNotification(final Activity act) {
         ReadyInfo r = getReadyInfo(act);
         if (r == null) {
             act.finish();
             return;
         }
-        installReady(act, r);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                && !act.getPackageManager().canRequestPackageInstalls()) {
+            installReady(act, r);
+            return;
+        }
+        AlertDialog dlg = showReadyDialog(act, r);
+        if (dlg == null) {
+            act.finish();
+            return;
+        }
+        dlg.setOnDismissListener(d -> {
+            if (!act.isFinishing()) act.finish();
+        });
     }
 
     // ---------- 更新框 ----------
@@ -602,7 +632,10 @@ public final class AppUpdater {
                 if (r.cancelled) {
                     Toast.makeText(act, "已取消更新", Toast.LENGTH_SHORT).show();
                 } else if (r.file != null) {
-                    launchInstaller(act, r.file);
+                    // 统一入口（v1.48.1）：手动下载完成不直调安装，先落就绪、再弹
+                    // 「新版已备好」框（含安装前红字提示），点「安装」才调系统安装
+                    saveReady(act, m, r.file);
+                    showReadyDialog(act, getReadyInfo(act));
                 } else {
                     new AlertDialog.Builder(act)
                             .setTitle("更新失败")
