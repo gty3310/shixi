@@ -2939,8 +2939,8 @@ public class PlayerService extends Service {
     // 起读文档先卸下音频源（releaseAudioSource，切走补记照旧），装载音频先卸下朗读源。
     // 播停、停止、上一首/下一首、倍速、音频焦点、通知与 MediaSession 都按「当前源」分派。
     // 朗读源的位置写同一个 BookPosition（单写组件），判定喂同一套 PassMonitor 逻辑
-    // （ReadAloudPassFeed 只换坐标）。本步只到「判定」：事件落 PassDiagLog，不入账——
-    // 章末自动记遍走 PassCounter 是第 5 步。
+    // （ReadAloudPassFeed 只换坐标）。第 5 步起判定事件经 feedReadAloud 走 PassCounter
+    // 章分支正式入账（不进 records.json，拍板 A）。
 
     private ReadAloudSource readAloud;
     private ReadAloudPassFeed readAloudFeed;
@@ -2979,7 +2979,16 @@ public class PlayerService extends Service {
             if (readAloudFeed == null) return;
             feedReadAloud(readAloudFeed.onSentenceDone(flat, next));
             if (next < 0) {
-                // 书末读完（循环关）：卸下朗读源；「整本读完回开头」是第 5 步随记遍一起做
+                // 书末读完（循环关）：末章事件已在上面喂出落账，此处把本书位置写回
+                // 开头（第 5 步，拍板 C 的整本读完口径）。整书循环的回绕走 feed 的
+                // next<=flat 分支、位置由回绕后首句的 onSentenceStart 自然写回 0，
+                // 不在这里重复写——回开头只此一处。
+                if (readAloudTrack != null && readAloud != null) {
+                    ContentRepo.Book b = readAloud.book();
+                    if (b != null) {
+                        BookPosition.updateReader(PlayerService.this, readAloudTrack, b, 0, 0);
+                    }
+                }
                 stopReadAloudQuiet();
                 abandonFocus();
                 updateNotification();
@@ -3073,7 +3082,30 @@ public class PlayerService extends Service {
         return "朗读 · " + (t == null ? "" : t);
     }
 
-    /** 停朗读源：切走补记口径同音频（已读进章尾区的那一章补记）——事件本步只落诊断日志 */
+    /** 正在朗读的文档名（首页播放栏用）；没有在读返回空串 */
+    public String readAloudTitle() {
+        return readAloudActive() && readAloudTrack.title != null ? readAloudTrack.title : "";
+    }
+
+    /** 朗读状态行「朗读 · 当前章」（首页播放栏用，与通知副文本同口径） */
+    public String readAloudStatusLine() {
+        return readAloudLine();
+    }
+
+    /**
+     * 删除文档时的联动（第 5 步）：删的正是朗读中的那本时，先按切走口径停掉朗读源
+     * （已读进章尾区的章照常补记，账不随书删——删书不删账），免得源还攥着已删的正文。
+     */
+    public void stopReadAloudIfBook(String bookId) {
+        if (bookId == null || !readAloudActive()) return;
+        if (!bookId.equals(readAloudFeed.bookId())) return;
+        stopReadAloud();
+        abandonFocus();
+        updateNotification();
+        notifyState();
+    }
+
+    /** 停朗读源：切走补记口径同音频（已读进章尾区的那一章补记，走 feedReadAloud 入账） */
     private void stopReadAloud() {
         if (readAloudFeed != null) feedReadAloud(readAloudFeed.onLeave());
         stopReadAloudQuiet();
@@ -3089,14 +3121,25 @@ public class PlayerService extends Service {
     }
 
     /**
-     * 朗读源的判定事件出口。第 4 步只到判定：写诊断日志、不入账（不碰 PassCounter、
-     * records.json、chapter_stats）——第 5 步在此一处改接 PassCounter 的章分支。
+     * 朗读源的判定事件出口（第 5 步接通）：与音频源的 commitPass 同一条路——
+     * 事件逐条留痕后经 PassCounter 唯一入口落账。朗读事件全是章事件（chapter=true、
+     * trackId 空），commit 只走章分支写 chapter_stats，不进 records.json（拍板 A）；
+     * 幂等由 dedupKey＋pass_events 去重保证（同遍重触发只入账一次）。
+     * 朗读源的监视快照不落盘：进程被杀时未读完的那一章不补记（与音频源的
+     * settleSavedSession 不对齐，是已知口径，见 PR 说明）。
      */
     private void feedReadAloud(List<PassMonitor.Event> events) {
         if (events == null || events.isEmpty()) return;
         for (PassMonitor.Event e : events) {
-            PassDiagLog.log(this, "READALOUD_DUE book=" + e.bookId + " ch=" + e.chapterIndex
-                    + " key=" + e.dedupKey + " (step4: not booked)");
+            PassDiagLog.log(this, "READALOUD_EVENT book=" + e.bookId + " ch=" + e.chapterIndex
+                    + " key=" + e.dedupKey);
+        }
+        if (passCounter == null) return;
+        int n = passCounter.commitAll(events);
+        PassDiagLog.log(this, "READALOUD_COMMIT n=" + n + " of " + events.size());
+        if (n > 0) {
+            if (listener != null) listener.onCountChanged();
+            updateNotification();
         }
     }
 

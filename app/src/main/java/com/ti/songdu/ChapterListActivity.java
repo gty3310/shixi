@@ -71,6 +71,12 @@ public class ChapterListActivity extends Activity {
             if (vb != null) book = vb;
         }
         String t = info != null ? info.title : (book != null ? book.title : bookId);
+        if (DocRegistry.isUserDoc(bookId)) {
+            // 导入文档的统计页书名以登记表快照为准：已删（墓碑）显示「（已删）书名」
+            // （DESIGN §2.6），不让裸 bookId（ud_…）漏到标题上
+            DocRegistry.Entry de = DocStore.get(this).get(bookId);
+            if (de != null) t = de.displayTitle();
+        }
         title.setText("《" + t + "》 · " + unitName);
         hint.setText("播到章尾自动记一遍 · 今日遍数可用 − / + 手动改");
         loopScopeBtn.setOnClickListener(v -> {

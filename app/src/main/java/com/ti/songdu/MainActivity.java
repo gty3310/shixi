@@ -2723,7 +2723,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         int cellW = (getResources().getDisplayMetrics().widthPixels - dp(32) - dp(26)) / 14;
         for (int back = 97; back >= 0; back--) {
             LocalDate d = today.minusDays(back);
-            int total = store.totalCountOn(d) + manualUnitsOn(ps, d);
+            int total = store.totalCountOn(d) + manualUnitsOn(ps, d) + docUnitsOn(d);
             TextView cell = new TextView(this);
             GridLayout.LayoutParams clp = new GridLayout.LayoutParams();
             clp.width = cellW - dp(2);
@@ -2749,6 +2749,31 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         if (m == null) return 0;
         int sum = 0;
         for (int v : m.values()) sum += v;
+        return sum;
+    }
+
+    /**
+     * 导入文档某日的遍数（计划页热力格的第三个加数，第 5 步，拍板 A）：文档遍数只落
+     * chapter_stats 章账、不进 records 曲目账，热力格的曲目合计天然漏掉它们，这里按
+     * 登记表（含墓碑——删书不删账）逐本补上。只补 ud_ 文档，不动内置书口径：
+     * 内置书的章账与曲目账是同一遍的两面，掺进来会重复计。
+     */
+    private int docUnitsOn(LocalDate date) {
+        ChapterStatsStore stats = ChapterStatsStore.get(this);
+        int sum = 0;
+        for (DocRegistry.Entry e : DocStore.get(this).all()) {
+            sum += stats.bookTotalOn(e.bookId, date);
+        }
+        return sum;
+    }
+
+    /** 导入文档在日期区间内的遍数合计（日历页「本月共听」用，口径同 docUnitsOn） */
+    private int docUnitsBetween(LocalDate from, LocalDate to) {
+        ChapterStatsStore stats = ChapterStatsStore.get(this);
+        int sum = 0;
+        for (DocRegistry.Entry e : DocStore.get(this).all()) {
+            sum += stats.bookSumBetween(e.bookId, from, to);
+        }
         return sum;
     }
 
@@ -3504,6 +3529,16 @@ public class MainActivity extends Activity implements PlayerService.Listener {
                     && svc.manualFinishBookId() != null && svc.manualFinishChapter() >= 0;
             btnManualFinish.setVisibility(showManual ? View.VISIBLE : View.GONE);
         }
+        if (svc != null && svc.current == null && svc.readAloudActive()) {
+            // 朗读源在读导入文档：没有音频曲目（current 为空），播放栏显示文档名与
+            // 当前章，播停钮读会话态（第 5 步补齐；第 4 步时这里只会显示「未在播放」）
+            nowTitle.setText(svc.readAloudTitle());
+            nowPos.setText(svc.readAloudStatusLine());
+            nowDur.setText("");
+            btnBarToggle.setText(svc.isSessionPlaying() ? "❚❚" : "▶");
+            if (!userSeeking) playerSeek.setProgress(0);
+            return;
+        }
         if (svc == null || svc.current == null) {
             nowTitle.setText("未在播放");
             nowPos.setText("0:00");
@@ -3548,7 +3583,8 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         YearMonth ym = YearMonth.from(today);
         calMonthTitle.setText(ym.getYear() + " 年 " + ym.getMonthValue() + " 月");
         // 本月实际总遍数（无目标数）
-        calMonthTotal.setText("本月共听 " + store.totalCountBetween(Store.monthFirst(), today) + " 遍");
+        calMonthTotal.setText("本月共听 " + (store.totalCountBetween(Store.monthFirst(), today)
+                + docUnitsBetween(Store.monthFirst(), today)) + " 遍");
 
         calGrid.removeAllViews();
         int cellW = (getResources().getDisplayMetrics().widthPixels - dp(32) - dp(28)) / 7;
@@ -3579,7 +3615,9 @@ public class MainActivity extends Activity implements PlayerService.Listener {
             dTv.setGravity(Gravity.CENTER);
             dTv.setTextSize(14);
             boolean isToday = date.equals(today);
-            boolean has = store.totalCountOn(date) > 0;
+            // 个人视图口径（2026-12-07 Ti 拍板）：日历小点计入导入文档遍数；
+            // 打卡天数不计（在 Store.effectiveCheckinDays，只算曲目账）
+            boolean has = store.totalCountOn(date) + docUnitsOn(date) > 0;
             if (isToday) {
                 GradientDrawable g = new GradientDrawable();
                 g.setShape(GradientDrawable.OVAL);
@@ -3625,6 +3663,14 @@ public class MainActivity extends Activity implements PlayerService.Listener {
             } catch (Exception ignored) {
             }
         }
+        // 个人视图口径（2026-12-07 Ti 拍板）：历史列表并入导入文档有遍数的日期
+        // （含已删文档——删书不删账）；打卡天数不走这里、仍只算曲目账
+        ChapterStatsStore chStats = ChapterStatsStore.get(this);
+        for (DocRegistry.Entry e : DocStore.get(this).all()) {
+            for (LocalDate d : chStats.bookActiveDates(e.bookId)) {
+                if (!dates.contains(d)) dates.add(d);
+            }
+        }
         Collections.sort(dates, Collections.reverseOrder());
         expandedGroups.addAll(getSharedPreferences("ui_prefs", MODE_PRIVATE)
                 .getStringSet("expandedGroups", new HashSet<>()));
@@ -3632,10 +3678,9 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         LocalDate today = LocalDate.now();
         boolean anyShown = false;
         for (LocalDate date : dates) {
-            int total = store.totalCountOn(date);
+            int total = store.totalCountOn(date) + docUnitsOn(date);
             if (total == 0) continue;
             JSONObject dayObj = store.records.optJSONObject(Store.dateKey(date));
-            if (dayObj == null) continue;
             anyShown = true;
 
             LinearLayout card = new LinearLayout(this);
@@ -3669,7 +3714,8 @@ public class MainActivity extends Activity implements PlayerService.Listener {
             LinearLayout detail = new LinearLayout(this);
             detail.setOrientation(LinearLayout.VERTICAL);
             detail.setVisibility(date.equals(today) ? View.VISIBLE : View.GONE);
-            Iterator<String> kit = dayObj.keys();
+            Iterator<String> kit = dayObj == null
+                    ? java.util.Collections.<String>emptyIterator() : dayObj.keys();
             while (kit.hasNext()) {
                 JSONObject e = dayObj.optJSONObject(kit.next());
                 if (e == null) continue;
@@ -3691,6 +3737,27 @@ public class MainActivity extends Activity implements PlayerService.Listener {
                     s += " · 约 " + mins + " 分钟";
                 }
                 val.setText(s);
+                val.setTextSize(14);
+                val.setTextColor(getColor(R.color.muted));
+                row.addView(val);
+                detail.addView(row);
+            }
+            // 导入文档行：书名走登记表（含墓碑的「（已删）」），遍数读章账当日合计
+            for (DocRegistry.Entry de : DocStore.get(this).all()) {
+                int dc = chStats.bookTotalOn(de.bookId, date);
+                if (dc <= 0) continue;
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setPadding(0, dp(6), 0, 0);
+                TextView name = new TextView(this);
+                name.setText(de.displayTitle());
+                name.setTextSize(14);
+                name.setTextColor(getColor(R.color.ink));
+                name.setLayoutParams(new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+                row.addView(name);
+                TextView val = new TextView(this);
+                val.setText(dc + " 遍");
                 val.setTextSize(14);
                 val.setTextColor(getColor(R.color.muted));
                 row.addView(val);

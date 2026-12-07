@@ -129,6 +129,22 @@ public final class PassCounter {
     }
 
     /**
+     * 无曲目版「读完一章」（导入阅读器第 5 步，DESIGN §3.5 评审定案）：导入文档没有
+     * 曲目，纯阅读读完一章只能手动记——按 bookId＋章序号记章账一条，不进 records.json
+     * 曲目账（拍板 A）。与带曲目版同一入口、同一账本：每次点按都是一次真的完成
+     * （键用新的随机号，不与自动记遍合并、不走 seen 去重），仍从这里写账，不开旁路。
+     */
+    public void recordManualFinish(String bookId, int chapterIndex) {
+        if (bookId == null || bookId.length() == 0 || chapterIndex < 0) return;
+        String id = UUID.randomUUID().toString();
+        LocalDate day = LocalDate.now();
+        PassMonitor.Event chEv = new PassMonitor.Event(
+                true, chapterIndex, "manual|" + id + "|chapter", bookId, "");
+        writeChapter(bookId, chapterIndex, day);
+        appendEvent(chEv, day);
+    }
+
+    /**
      * 上次听到章尾区却没来得及落账（进程被系统杀掉）时补记一次。
      * 重复调用无效果。补记之后记住是哪一章，续播还停在章尾就不要再记。
      */

@@ -41,6 +41,12 @@ public final class DocStore {
 
     public synchronized java.util.List<DocRegistry.Entry> live() { return reg.live(); }
 
+    /** 全部条目（含墓碑）：统计聚合用——删书不删账，已删文档的历史遍数仍要计入
+     *  全书合计（计划页热力格，拍板 A）。返回拷贝，调用方改动不影响登记表。 */
+    public synchronized java.util.List<DocRegistry.Entry> all() {
+        return new java.util.ArrayList<>(reg.entries);
+    }
+
     /** 含墓碑 */
     public synchronized DocRegistry.Entry get(String bookId) { return reg.get(bookId); }
 

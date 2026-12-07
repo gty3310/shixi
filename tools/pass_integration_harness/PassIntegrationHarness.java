@@ -1,5 +1,9 @@
 import com.ti.songdu.ChapterTable;
+import com.ti.songdu.LoopMode;
 import com.ti.songdu.PassMonitor;
+import com.ti.songdu.ReadAloudCursor;
+import com.ti.songdu.ReadAloudPassFeed;
+import com.ti.songdu.SentenceCoord;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -56,6 +60,9 @@ public class PassIntegrationHarness {
      *  跨实例、跨「进程」不清空）。每个 Ledger 都往这里查/写，丢弃计数全局累计。 */
     static final Set<String> GLOBAL_SEEN = new HashSet<>();
     static int globalDrops = 0;
+    /** 有意重投造成的预期丢弃（ud_ 幂等用例）：全程不变式是丢弃数恰等于它——
+     *  预期之外的任何丢弃都意味着异遍撞键，照旧 FAIL。 */
+    static int expectedDrops = 0;
 
     /** 模拟 PassCounter 的去重落账：同一 dedupKey 只算一次（集合全程共享）。 */
     static final class Ledger {
@@ -405,6 +412,85 @@ public class PassIntegrationHarness {
         check("守卫：全无时间轴 → empty", ChapterTable.build(none, 1.0).empty);
     }
 
+    // ---------------- 导入文档（ud_）朗读入账（导入阅读器第 5 步） ----------------
+
+    /** 模拟朗读源读 maxSentences 句：与 ReadAloudHarness 同口径（句首/句中/句尾进度＋读完去向） */
+    static List<PassMonitor.Event> readAloud(ReadAloudPassFeed f, SentenceCoord c, int start,
+                                              int maxSentences, LoopMode mode) {
+        List<PassMonitor.Event> out = new ArrayList<>();
+        int flat = start;
+        for (int k = 0; k < maxSentences && flat >= 0; k++) {
+            out.addAll(f.onProgress(flat, 0.0, true));
+            out.addAll(f.onProgress(flat, 0.5, true));
+            out.addAll(f.onProgress(flat, 0.95, true));
+            int next = ReadAloudCursor.next(c, flat, mode);
+            out.addAll(f.onSentenceDone(flat, next));
+            flat = next;
+        }
+        return out;
+    }
+
+    /**
+     * 第 5 步验收（DESIGN §4 第 5 步）：朗读源事件经 PassCounter 章分支落账的链路口径。
+     * 本 harness 的 Ledger 即 PassCounter.commit 的去重落账模拟（章事件写章账、
+     * 曲目事件写曲目账），断言：整本顺读每章恰 1 遍、同遍事件重投不重复入账、
+     * 新装载再读再 +1、切走时章尾区补记；全程零曲目事件——导入书不进 records.json，
+     * 「复制群消息」（只读曲目账）天然不含导入书；章账合计含 ud_（热力格口径，拍板 A）。
+     */
+    static void userDoc() {
+        String bookId = "ud_harness";
+        SentenceCoord c = new SentenceCoord(new int[]{3, 2, 4}); // 三章共 9 句
+        Ledger led = new Ledger();
+
+        ReadAloudPassFeed f1 = new ReadAloudPassFeed();
+        f1.setSession("sess-int");
+        f1.load(bookId, c);
+        List<PassMonitor.Event> ev1 = readAloud(f1, c, 0, 9, LoopMode.OFF);
+        led.apply(ev1);
+        check("ud_ 整本顺读：三章各记 1",
+                led.ch(bookId, 0) == 1 && led.ch(bookId, 1) == 1 && led.ch(bookId, 2) == 1);
+        check("ud_ 整本顺读：零曲目事件（不进 records.json）", led.tracks == 0);
+        boolean shapeOk = !ev1.isEmpty();
+        for (PassMonitor.Event e : ev1) {
+            if (!e.chapter || e.trackId == null || e.trackId.length() != 0) shapeOk = false;
+        }
+        check("ud_ 事件形状：全章事件、trackId 空", shapeOk);
+
+        int before = led.chapters;
+        int dropsBefore = globalDrops;
+        led.apply(ev1);
+        check("ud_ 同遍事件重投：不重复入账", led.chapters == before);
+        check("ud_ 同遍事件重投：每条都被去重认出（丢弃数恰增事件数）",
+                globalDrops - dropsBefore == ev1.size());
+        expectedDrops += ev1.size(); // 本节有意重投，全程丢弃不变式的预期值随之抬高
+
+        ReadAloudPassFeed f2 = new ReadAloudPassFeed();
+        f2.setSession("sess-int");
+        f2.load(bookId, c);
+        led.apply(readAloud(f2, c, 0, 9, LoopMode.OFF));
+        check("ud_ 第二遍（新装载）：三章各记 2",
+                led.ch(bookId, 0) == 2 && led.ch(bookId, 1) == 2 && led.ch(bookId, 2) == 2);
+
+        ReadAloudPassFeed f3 = new ReadAloudPassFeed();
+        f3.setSession("sess-int");
+        f3.load(bookId, c);
+        List<PassMonitor.Event> ev3 = new ArrayList<>();
+        ev3.addAll(readAloud(f3, c, 0, 3, LoopMode.OFF)); // 第一章读完（3 句）
+        ev3.addAll(f3.onProgress(3, 0.0, true));          // 第二章首句
+        ev3.addAll(f3.onProgress(4, 0.95, true));          // 第二章末句后段（章尾区）
+        ev3.addAll(f3.onLeave());                          // 切走补记
+        led.apply(ev3);
+        check("ud_ 切走补记：第一章 3、第二章 3（补记）、第三章仍 2",
+                led.ch(bookId, 0) == 3 && led.ch(bookId, 1) == 3 && led.ch(bookId, 2) == 2);
+
+        int udTotal = 0;
+        for (java.util.Map.Entry<String, Integer> en : led.chCount.entrySet()) {
+            if (en.getKey().startsWith(bookId + "|")) udTotal += en.getValue();
+        }
+        check("ud_ 章账合计＝热力格口径（含 ud_ 的全书合计）", udTotal == led.chapters && udTotal == 8);
+        check("ud_ 全程零曲目事件（群消息只读曲目账，不含导入书）", led.tracks == 0);
+    }
+
     public static void main(String[] args) throws Exception {
         String lunyuPath = args.length > 0 ? args[0] : "macos/build/web-preview/data/lunyu.json";
         String zhongyongPath = args.length > 1 ? args[1] : "../bookstore/repos/zhongyong/content/zhongyong.json";
@@ -428,10 +514,13 @@ public class PassIntegrationHarness {
         System.out.println("== 结构守卫（合成数据） ==");
         structural();
 
+        System.out.println("== 导入文档朗读入账（第 5 步） ==");
+        userDoc();
+
         System.out.println("== 去重键不变式（共享永久去重集合） ==");
         dedupRepro(lunyu);
         randomSequence(lunyu);
-        check("全程去重丢弃为 0（同遍不重记、异遍不撞键）", globalDrops == 0);
+        check("全程去重丢弃恰为预期（仅 ud_ 有意重投；异遍不撞键）", globalDrops == expectedDrops);
 
         System.out.println("PassIntegrationHarness: " + passed + " passed, " + failed + " failed");
         for (String f : failures) System.out.println("  FAILED: " + f);
