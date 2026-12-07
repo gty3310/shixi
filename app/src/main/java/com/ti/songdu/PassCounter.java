@@ -137,10 +137,11 @@ public final class PassCounter {
     public void recordManualFinish(String bookId, int chapterIndex) {
         if (bookId == null || bookId.length() == 0 || chapterIndex < 0) return;
         String id = UUID.randomUUID().toString();
+        LocalDate day = LocalDate.now();
         PassMonitor.Event chEv = new PassMonitor.Event(
                 true, chapterIndex, "manual|" + id + "|chapter", bookId, "");
-        writeChapter(bookId, chapterIndex, LocalDate.now());
-        appendEvent(chEv, LocalDate.now());
+        writeChapter(bookId, chapterIndex, day);
+        appendEvent(chEv, day);
     }
 
     /**

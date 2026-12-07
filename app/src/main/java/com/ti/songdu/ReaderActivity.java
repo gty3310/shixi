@@ -1554,6 +1554,57 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
 
+    /**
+     * 导入文档章末手动记遍的落账＋结果框（Bridge.finishReadChapter 的执行体）。
+     * 结果框带「撤销这一遍」：撤销走 PassCounter 既有手动改数入口
+     * （manualAdjustChapterToday，合计口径 −1、下限 0）——与全 App 手动改数同
+     * 一条路，不新开写入路径、不在页面里直接减数（评审第 3 条）。
+     */
+    private void doDocManualFinish(final int chapterIndex) {
+        String bookId = track.contentId;
+        PassCounter.get(this).recordManualFinish(bookId, chapterIndex);
+        if (PlayerService.instance != null) PlayerService.instance.refreshStats();
+        finishDialogShowing = true;
+        int today = ChapterStatsStore.get(this)
+                .chapterToday(bookId, chapterIndex, LocalDate.now());
+        String chTitle = book.chapters.get(chapterIndex).title;
+        LinearLayout titleBox = new LinearLayout(this);
+        titleBox.setOrientation(LinearLayout.VERTICAL);
+        float density = getResources().getDisplayMetrics().density;
+        titleBox.setPadding((int) (24 * density), (int) (20 * density),
+                (int) (24 * density), (int) (4 * density));
+        TextView titleMain = new TextView(this);
+        titleMain.setText("已读完一遍");
+        titleMain.setTextSize(20);
+        titleMain.setTextColor(0xFF212121);
+        TextView titleSub = new TextView(this);
+        titleSub.setText(track.title + (chTitle == null || chTitle.isEmpty()
+                ? "" : " · " + chTitle)
+                + " 今日 +1 遍（今日共 " + today + " 遍）");
+        titleSub.setTextSize(14);
+        titleSub.setTextColor(0xFF757575);
+        titleBox.addView(titleMain);
+        titleBox.addView(titleSub);
+        new AlertDialog.Builder(this)
+                .setCustomTitle(titleBox)
+                .setItems(new String[]{"回到本章开头", "撤销这一遍", "留在本页"}, (d, w) -> {
+                    finishDialogShowing = false;
+                    if (w == 0) {
+                        web.evaluateJavascript(
+                                "scrollToSent(" + flatOfChapterStart(chapterIndex) + ")", null);
+                    } else if (w == 1) {
+                        PassCounter.get(this).manualAdjustChapterToday(
+                                bookId, chapterIndex, -1);
+                        if (PlayerService.instance != null) {
+                            PlayerService.instance.refreshStats();
+                        }
+                        Toast.makeText(this, "已撤销这一遍", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setOnCancelListener(d -> finishDialogShowing = false)
+                .show();
+    }
+
     /** 篇序 → 该章首句的 flat（0 起）；越界钳到全文末尾 */
     private int flatOfChapterStart(int chapterIndex) {
         if (book == null) return 0;
@@ -1908,6 +1959,8 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
         /**
          * 导入文档纯读完一章（第 5 步）：章末钮点按才落账，走 PassCounter 无曲目版
          * 入口按 bookId＋章记章账，不进 records.json（拍板 A、DESIGN §3.5 触发口径）。
+         * 本书正在朗读时先确认（朗读读完的章已自动记遍，防重复记，评审第 2 条）；
+         * 记完的弹框带「撤销这一遍」（评审第 3 条）。
          */
         @JavascriptInterface
         public void finishReadChapter(final int chapterIndex) {
@@ -1917,41 +1970,23 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
                 if (finishDialogShowing) return;
                 String bookId = track.contentId;
                 if (bookId == null) return;
-                PassCounter.get(ReaderActivity.this).recordManualFinish(bookId, chapterIndex);
-                if (PlayerService.instance != null) PlayerService.instance.refreshStats();
-                finishDialogShowing = true;
-                int today = ChapterStatsStore.get(ReaderActivity.this)
-                        .chapterToday(bookId, chapterIndex, LocalDate.now());
-                String chTitle = book.chapters.get(chapterIndex).title;
-                LinearLayout titleBox = new LinearLayout(ReaderActivity.this);
-                titleBox.setOrientation(LinearLayout.VERTICAL);
-                float density = getResources().getDisplayMetrics().density;
-                titleBox.setPadding((int) (24 * density), (int) (20 * density),
-                        (int) (24 * density), (int) (4 * density));
-                TextView titleMain = new TextView(ReaderActivity.this);
-                titleMain.setText("已读完一遍");
-                titleMain.setTextSize(20);
-                titleMain.setTextColor(0xFF212121);
-                TextView titleSub = new TextView(ReaderActivity.this);
-                titleSub.setText(track.title + (chTitle == null || chTitle.isEmpty()
-                        ? "" : " · " + chTitle)
-                        + " 今日 +1 遍（今日共 " + today + " 遍）");
-                titleSub.setTextSize(14);
-                titleSub.setTextColor(0xFF757575);
-                titleBox.addView(titleMain);
-                titleBox.addView(titleSub);
-                new AlertDialog.Builder(ReaderActivity.this)
-                        .setCustomTitle(titleBox)
-                        .setItems(new String[]{"回到本章开头", "留在本页"}, (d, w) -> {
-                            finishDialogShowing = false;
-                            if (w == 0) {
-                                web.evaluateJavascript(
-                                        "scrollToSent(" + flatOfChapterStart(chapterIndex) + ")",
-                                        null);
-                            }
-                        })
-                        .setOnCancelListener(d -> finishDialogShowing = false)
-                        .show();
+                PlayerService svc = PlayerService.instance;
+                if (svc != null && bookId.equals(svc.readAloudBookId())) {
+                    finishDialogShowing = true;
+                    new AlertDialog.Builder(ReaderActivity.this)
+                            .setTitle("这一章不用手动记")
+                            .setMessage("本书正在朗读，读完的章会自动记一遍。"
+                                    + "如果这一章是你自己默读完的，也可以手动记一遍。")
+                            .setPositiveButton("还是记一遍", (d, w) -> {
+                                finishDialogShowing = false;
+                                doDocManualFinish(chapterIndex);
+                            })
+                            .setNegativeButton("不记了", (d, w) -> finishDialogShowing = false)
+                            .setOnCancelListener(d -> finishDialogShowing = false)
+                            .show();
+                    return;
+                }
+                doDocManualFinish(chapterIndex);
             });
         }
 
