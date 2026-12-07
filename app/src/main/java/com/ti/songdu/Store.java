@@ -93,11 +93,9 @@ public class Store {
         try {
             File f = new File(ctx.getFilesDir(), name);
             if (!f.exists()) return null;
-            FileInputStream in = new FileInputStream(f);
-            byte[] buf = new byte[(int) f.length()];
-            int n = in.read(buf);
-            in.close();
-            return n > 0 ? new String(buf, 0, n, StandardCharsets.UTF_8) : null;
+            // 单次 read 不保证读满（IoUtil 注），读到 EOF 为止
+            String txt = IoUtil.readUtf8(new FileInputStream(f));
+            return txt.isEmpty() ? null : txt;
         } catch (Exception e) {
             return null;
         }
@@ -130,7 +128,7 @@ public class Store {
                             o.optLong("dur", 0),
                             // 位置口径修正（2026-12-05）：每曲位置不再落盘，
                             // 存量 tracks.json 里的 pos 自此忽略（每章记忆作废）；
-                            // 全局只剩 LastPosition 一份。positionMs 传 0，
+                            // 全局只剩 BookPosition 一份。positionMs 传 0，
                             // 运行时由播放服务作当前装载曲目的实时镜像。
                             0,
                             o.optInt("base", 0),

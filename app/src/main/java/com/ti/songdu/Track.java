@@ -18,7 +18,7 @@ public class Track {
     public long durationMs;
     /** 运行时镜像：仅对当前装载中的曲目有意义（播放服务实时维护的播放位置）。
      *  2026-12-05 位置口径修正起不再落盘——每章位置不记，全局存量位置只有
-     *  LastPosition 一份；本字段从存储读回时恒为 0 */
+     *  BookPosition 一份；本字段从存储读回时恒为 0 */
     public long positionMs;
     /** v1.5 分组标记（如「论语」）：同组曲目在首页收拢为可折叠组；null＝不分组。
      *  老 tracks.json 无此字段，读取时为 null，行为与旧版一致 */
