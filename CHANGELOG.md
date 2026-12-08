@@ -9,13 +9,17 @@
 
 ## [1.48.2] - 2026-12-08
 
-发布提交：（定版后回填） · 对比：https://github.com/gty3310/shixi/compare/v1.48.1...v1.48.2 · 需求：用户 2026-12-08 亲定播放铁律——手机在播放其他音频、或麦克风开始被使用，弦歌立刻停播；两者都结束，自动续播。功能提交 PR #16（`487fcbc`，已合入 main）。纯修复版：只补播放打断的一路缺口，不动功能与记账。
+发布提交：e6e2edf · 对比：https://github.com/gty3310/shixi/compare/v1.48.1...v1.48.2 · 需求：用户 2026-12-08 亲定播放铁律——手机在播放其他音频、或麦克风开始被使用，弦歌立刻停播；两者都结束，自动续播。功能提交 PR #16（`487fcbc`，已合入 main）。纯修复版：只补播放打断的一路缺口，不动功能与记账。
 
 ### 修复
 - 麦克风被占用时不停播：此前只有音频焦点一路——别的 App 抢着放声音会被抢停、夺回后自动续播（且只续被打断停的、手动暂停不自动恢复）；但别的 App 单纯开始录音／语音输入（如微信发语音）并不申请音频焦点，焦点回调收不到信号，弦歌照播不误。本版给播放服务加录音配置回调监视：有任何录音活动且正在播放（诵读音频源与 Kokoro 朗读源都算）→ 立即停播；录音清空 → 续播。焦点与麦克风各记一面旗、共用一道续播门，两路打断都解除才续（来电这类同时占用两路的不会提前续播）；用户手动暂停不置旗、永不自动恢复。不区分录音方（公开 API 拿不到录音方 UID，`getClientUid` 为系统 API）；自家录音只有识读一路、开录前已先停播，回调只在播放中置旗，不会自伤
 
 ### 验收
-（构建与发布后回填）
+- 主树回归（e6e2edf 树）：`PassIntegrationHarness` 355/355、`UsagePingHarness` 25/25、`DailyHarness` 26/26、`NetStateHarness` 19/19、`LoopModeHarness` 23/23；`tools/check_single_writer.sh` 绿灯（本版不触遍数账）
+- 构建与包身份：`bash build-manual.sh`（钥匙预检＋签名后指纹自检通过），aapt badging 实测 versionCode 77 / versionName 1.48.2。**最终包**：size 43228175、md5 `023913944a7f57e9426057c1d1adc97f`、sha256 `803caf2e95ce6b1493e92dc7eaffd4f904ff45829c6de7eaa91086bc8896d218`。构建教训（已当场拦下并修正、未出厂）：发版工作树初次构建漏带两样主树本地文件——`asr-libs/` 原生库（包一度小近 10MB、识读不可用，靠与上版包逐项比对发现）与 `ai_chat_key.txt`（脚本在缺文件时静默用空钥匙，即 v1.45.0 老坑；靠发版门 dex 钥匙核对发现）。补齐后重建才是上述最终包
+- 发版门：①解包核对——dex 中 publishable key 只有 shixi 项目钥匙一把、与构建钥匙文件全值一致；原生库 libsherpa-onnx-jni.so／libonnxruntime.so 在包。②用 publishable key 向生产端点 `shixi-chat` 冒烟「论语阳货篇加一遍」HTTP 200 且 ok、回 record 提案（陽貨第十七、chapter、delta +1）
+- 发布记录（2026-12-08）：GitHub Release v1.48.2 已建（APK＋update.json），匿名回读 update.json 与本地逐字一致、APK Content-Length 43228175；Drive「_软件 / 时习 APP / 安装文件」已换本版（file id `1KeZNhlfnr6LkICb94F58siaWvVz-axHb`，回读 size/md5Checksum 与本地一致），旧版文件已删除、夹内只留本版。**Gitee 欠账（如实）**：发行仓 Release v1.48.2 已建（id 1424445）、update.json 已挂、latest 已指向本版，但 APK 附件上传被晚间上行连接上限多次切断（SSL EOF）；且核查发现 v1.48.1 的 Gitee APK 附件同样仍缺（其重试循环此前已停）。两版合并的幂等重试循环已在 `~/workspace/release-train-1482/` 后台运行（40 轮、每轮匿名回读核对），落地后另行回填。补齐前：国内用户经 Gitee 线能取到本版清单，APK 下载失败时 App 按 gitee→github 顺序回落 GitHub 源；GitHub 与 Drive 两通道已就位
+- 未验（如实）：麦克风／焦点交错属真机行为，桌面与模拟器均未验（本机无 KVM）；真机清单——微信语音输入时停播＋发完续播、其他 App 播放时停播、来电停播＋挂断续播、朗读源同三路，待用户真机验收
 
 ## [1.48.1] - 2026-12-06
 
