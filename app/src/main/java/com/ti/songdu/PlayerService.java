@@ -10,6 +10,7 @@ import android.content.pm.ServiceInfo;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
+import android.media.AudioRecordingConfiguration;
 import android.media.MediaMetadata;
 import android.content.res.AssetFileDescriptor;
 import android.media.MediaPlayer;
@@ -888,7 +889,7 @@ public class PlayerService extends Service {
             case AudioManager.AUDIOFOCUS_GAIN:
                 if (pausedByFocusLoss) {
                     pausedByFocusLoss = false;
-                    resume();
+                    maybeResumeAfterInterruption();
                 }
                 break;
             default:
@@ -919,6 +920,57 @@ public class PlayerService extends Service {
             }
         }
         pausedByFocusLoss = false;
+        pausedByMicUse = false;
+    }
+
+    // 麦克风占用监视（2026-12-08 用户亲定铁律）：别的 App 开始用麦克风 → 立即停播
+    // （音频源与朗读源都停，走与焦点丢失同一条 pause 路）；麦克风空出来 → 自动续播。
+    // 音频焦点管不到这一路：不少录音/语音输入并不申请焦点，只能靠录音配置回调盯。
+    // 与焦点暂停各记一面旗，两个打断都解除才续播；用户手动暂停不置旗、永不自动续。
+    private boolean pausedByMicUse = false;
+    private final AudioManager.AudioRecordingCallback recordingCallback =
+            new AudioManager.AudioRecordingCallback() {
+                @Override
+                public void onRecordingConfigChanged(List<AudioRecordingConfiguration> configs) {
+                    // 有任何录音活动即按打断处理，不区分是谁的：公开 API 拿不到录音方
+                    // UID（getClientUid 是系统 API）；而自家录音只有识读一路，开录前
+                    // startRecite 已先停播，回调只在播放中才置旗，不会自伤
+                    boolean foreign = configs != null && !configs.isEmpty();
+                    if (foreign) {
+                        if (playing || readAloudPlaying()) {
+                            pausedByMicUse = true;
+                            pause();
+                        }
+                    } else if (pausedByMicUse) {
+                        pausedByMicUse = false;
+                        maybeResumeAfterInterruption();
+                    }
+                }
+            };
+
+    /** 打断全部解除才续播（焦点与麦克风两路共用这一道门） */
+    private void maybeResumeAfterInterruption() {
+        if (!pausedByFocusLoss && !pausedByMicUse) resume();
+    }
+
+    private void startMicWatch() {
+        try {
+            if (audioManager == null) audioManager = getSystemService(AudioManager.class);
+            if (audioManager != null) {
+                audioManager.registerAudioRecordingCallback(recordingCallback, handler);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void stopMicWatch() {
+        try {
+            if (audioManager != null) {
+                audioManager.unregisterAudioRecordingCallback(recordingCallback);
+            }
+        } catch (Exception ignored) {
+        }
+        pausedByMicUse = false;
     }
 
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -1856,6 +1908,7 @@ public class PlayerService extends Service {
         passCounter = PassCounter.get(this);
         passCounter.settleSavedSession(); // 上次死在章尾区的那一遍，打开就补上
         passMonitor.setSession(passCounter.sessionId());
+        startMicWatch(); // 麦克风占用监视：别的 App 用麦克风即停播、空出即续播（2026-12-08 定）
         // v1.4.3：恢复跟读开关态（只恢复开关，冷启动不自动开播、不进 gap）
         followEnabled = getSharedPreferences(FOLLOW_PREFS, MODE_PRIVATE)
                 .getBoolean("enabled", false);
@@ -3293,6 +3346,7 @@ public class PlayerService extends Service {
             overlay = null;
         }
         handler.removeCallbacks(ticker);
+        stopMicWatch();
         stopReadAloud();
         persistPass();
         stopFollowLoop();
