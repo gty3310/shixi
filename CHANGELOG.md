@@ -39,7 +39,7 @@
 #### 验收
 - 新增 `ExplainHarness` 48/48（请求构造、繁简两种字形、响应解析不合规即拒、出处核实规则、缓存键与 LRU、摘入格式、追问拼接、搜索引擎选择）；`SelectHarness` 扩到 48/48（含标签存取）；云端 `explain.test.ts` 19/19、`contract.test.ts` 28/28，`deno check index.ts` 通过
 - 回归：NotesHarness、DocHarness、ResumeHarness、DailyHarness、ReadAloudHarness、PassHarness、PassEndHarness、LoopModeHarness、SpeedHarness、PlanHarness、UpdateHarness、V1370Harness 等全绿；`ChapterEditHarness` 有 1 条失败，改动前的 HEAD 上同样失败，与本次无关；`check_single_writer` 绿灯（不触遍数账）
-- 云端：先部署到独立的测试函数 `shixi-chat-staging` 用真实请求调通（见上），再上线
+- 云端：先部署到独立的测试函数 `shixi-chat-staging` 用真实请求调通（见上），再上线。2026-12-12 已上线：`shixi-chat` version 2（ACTIVE、verify_jwt=false，源码＝提交 0631a37）；上线前后同一组记遍数用例（6 句：单篇、整本、缺书缺篇反问、闲聊、摆书清单、篇名序数）＋建议通道逐项一致，线上解读实测 15 秒、6 条出处核实 5 条；测试函数已删
 - 未做：真机界面实跑
 
 ## [1.48.2] - 2026-12-08
