@@ -3289,7 +3289,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
                 e.bookId = it.bookId;
                 e.chapterId = it.chapterId;
                 e.sentId = it.sentId;
-                e.sentText = it.sentText == null ? "" : it.sentText;
+                e.sentText = it.displayText(); // 多句笔记显示整段
                 e.flat = it.flat;
                 e.mark = it.mark;
                 e.note = it.note == null ? "" : it.note;

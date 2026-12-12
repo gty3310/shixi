@@ -70,6 +70,16 @@ body.vert .note{margin:0 .3em 0 .6em;}
 body.vert .s.cur{background:rgba(158,59,43,.12);border-bottom-color:transparent;border-left:2px solid #9E3B2B;}
 body.vert .s.cur.gap{background:rgba(169,124,44,.20);border-left-style:dashed;}
 body.vert p{text-align:start;}
+/* 选句模式（长按进入）：正文不走系统选字——没有系统浮层盖字、拼音层选不上；
+   选中的句子整句染浅蓝（盖过当前句与标记色），拼音不染色 */
+.txt, .txt *{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;}
+#txt .s.sel{background:rgba(64,120,200,.24);}
+#txt .s.sel rt{background:transparent;}
+/* 笔记挂在哪几句：整段虚线下划，段尾句后一个笔记标记（点它看笔记） */
+.s.nt:not(.cur){border-bottom-style:dashed;border-bottom-color:rgba(158,59,43,.6);}
+body.vert .s.nt:not(.cur){border-bottom-color:transparent;border-left:2px dashed rgba(158,59,43,.6);}
+.nbdg{display:inline-block;font-size:.62em;line-height:1.5;color:#9E3B2B;border:1px solid #9E3B2B;border-radius:999px;padding:0 .45em;margin:0 .2em;vertical-align:middle;background:#FFFFFF;cursor:pointer;}
+body.vert .nbdg{writing-mode:horizontal-tb;margin:.2em 0;}
 /* 竖版分页（v1.8.0）：页面静止——禁止手势自由滚动（程序滚动翻页不受影响） */
 body.vert{touch-action:none;overscroll-behavior:none;}
 /* 左缘翻页提示：只在左缘中部留一个 ≤20dp 的淡色小箭头，不占正文列宽（正文仍按全宽排） */
@@ -552,53 +562,85 @@ function setMark(i, mk){
 function setMarkRange(a, b, mk){
   for (var i = a; i <= b; i++) setMark(i, mk);
 }
-/* ===== 多句连选标色＋复制不带拼音（v1.37.0）=====
-   标色：监听系统选区，两端回溯到句子 span（.s）得句界、整句吸附
-   （MarkRange 同口径在原生侧），多句选区经 Bridge.rangeSelected 交原生
-   面板；点色后原生逐句落存储并以 setMarkRange 一次刷回。单句内选区
-   不上报，点句/单句标色行为不变。选区显示本身不受任何影响。
-   复制：拦截 copy 事件，克隆选区后删拼音层（rt）与注释块（.ntb），
-   只把正文汉字与标点写进剪贴板，并经 Bridge.copyText 交原生兜底。 */
-function sentElOfNode(node){
-  while (node && node !== document.body){
-    if (node.nodeType === 1 && node.classList && node.classList.contains('s')) return node;
-    node = node.parentNode;
-  }
-  return null;
+/* ===== 选句模式与笔记段（取代 v1.37.0 系统选字连选）=====
+   长按一句（约半秒、手指没挪动）＝进入选句模式（Bridge.sentenceLong，随后那次点按被吞掉）；
+   选句模式里的点按仍走 Bridge.sentence，由原生按选区规则处理、不跳播放。
+   selA/selB：原生下发的选区（-1＝不在选句模式），整句染色；
+   noteRanges：原生下发的笔记段 [段首, 段尾]，段内各句虚线下划、段尾句后挂笔记标记。
+   两者与标记色同属「重渲染后重放」口径：paintSent 统一重画。 */
+var selA = -1, selB = -1;
+var noteRanges = [], noteOf = {}, noteEndAt = {};
+function setSel(a, b){
+  var oa = selA, ob = selB;
+  /* 进选句模式即退出沉浸：顶栏与播放栏由原生按选句态重排 */
+  if (a >= 0) immersive = false;
+  selA = a; selB = b;
+  if (oa >= 0) for (var i = oa; i <= ob; i++) paintSent(i);
+  if (a >= 0) for (var j = a; j <= b; j++) paintSent(j);
 }
-var selReportTimer = 0;
-document.addEventListener('selectionchange', function(){
-  clearTimeout(selReportTimer);
-  selReportTimer = setTimeout(function(){
-    var sel = window.getSelection();
-    if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
-    var a = sentElOfNode(sel.anchorNode), b = sentElOfNode(sel.focusNode);
-    if (!a || !b) return;
-    var ia = parseInt(a.getAttribute('data-i'), 10), ib = parseInt(b.getAttribute('data-i'), 10);
-    if (isNaN(ia) || isNaN(ib)) return;
-    var lo = Math.min(ia, ib), hi = Math.max(ia, ib);
-    if (hi - lo < 1) return;
-    if (window.Bridge && Bridge.rangeSelected) Bridge.rangeSelected(lo, hi);
-  }, 250);
-});
-document.addEventListener('copy', function(e){
-  var sel = window.getSelection();
-  if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
-  var div = document.createElement('div');
-  for (var r = 0; r < sel.rangeCount; r++) div.appendChild(sel.getRangeAt(r).cloneContents());
-  div.querySelectorAll('rt, .ntb').forEach(function(n){ n.remove(); });
-  var text = (div.textContent || '').trim();
-  if (!text) return;
-  e.preventDefault();
-  if (e.clipboardData) e.clipboardData.setData('text/plain', text);
-  if (window.Bridge && Bridge.copyText) Bridge.copyText(text);
-});
+function setNoteRanges(arr){
+  var old = Object.keys(noteOf).concat(Object.keys(noteEndAt));
+  noteRanges = arr || [];
+  noteOf = {}; noteEndAt = {};
+  noteRanges.forEach(function(r){
+    for (var i = r[0]; i <= r[1]; i++) noteOf[i] = r[0];
+    noteEndAt[r[1]] = r[0];
+  });
+  old.forEach(function(k){ paintSent(parseInt(k, 10)); });
+  for (var k in noteOf) paintSent(parseInt(k, 10));
+}
+var lpTimer = 0, lpX = 0, lpY = 0, lpAt = 0;
+document.addEventListener('touchstart', function(e){
+  clearTimeout(lpTimer);
+  if (e.touches.length !== 1) return;
+  var s = e.target.closest ? e.target.closest('.s') : null;
+  if (!s) return;
+  var i = parseInt(s.getAttribute('data-i'), 10);
+  if (isNaN(i)) return;
+  lpX = e.touches[0].clientX; lpY = e.touches[0].clientY;
+  lpTimer = setTimeout(function(){
+    lpAt = Date.now();
+    if (window.Bridge && Bridge.sentenceLong) Bridge.sentenceLong(i);
+  }, 480);
+}, {passive:true});
+document.addEventListener('touchmove', function(e){
+  if (!e.touches.length) return;
+  var dx = e.touches[0].clientX - lpX, dy = e.touches[0].clientY - lpY;
+  if (dx * dx + dy * dy > 100) clearTimeout(lpTimer);
+}, {passive:true});
+document.addEventListener('touchend', function(){ clearTimeout(lpTimer); }, {passive:true});
+document.addEventListener('touchcancel', function(){ clearTimeout(lpTimer); }, {passive:true});
+document.addEventListener('contextmenu', function(e){ e.preventDefault(); });
+function justLongPressed(){ return Date.now() - lpAt < 700; }
+/* 笔记标记的点击走事件委托（标记随 paintSent 增删） */
+document.addEventListener('click', function(e){
+  var b = e.target && e.target.closest ? e.target.closest('.nbdg') : null;
+  if (!b) return;
+  e.stopPropagation();
+  if (justLongPressed()) return;
+  Bridge.openNote(parseInt(b.getAttribute('data-a'), 10));
+}, true);
+function paintNoteBadge(i, el){
+  var nx = el.nextElementSibling;
+  var has = nx && nx.classList.contains('nbdg') ? nx : null;
+  if (noteEndAt[i] === undefined){ if (has) has.remove(); return; }
+  if (!has){
+    has = document.createElement('span');
+    has.className = 'nbdg';
+    has.textContent = '✎ 笔记';
+    el.insertAdjacentElement('afterend', has);
+  }
+  has.setAttribute('data-a', noteEndAt[i]);
+}
 function paintSent(i){
   var el = document.getElementById('si' + i);
   if (!el) return;
   el.classList.remove('mk1', 'mk2', 'mk3');
   var mk = sentMarks[i];
   if (mk) el.classList.add('mk' + mk);
+  el.classList.toggle('sel', selA >= 0 && i >= selA && i <= selB);
+  el.classList.toggle('nt', noteOf[i] !== undefined);
+  paintNoteBadge(i, el);
   var errs = reciteErrs[i];
   if (!errs) return;
   /* 按文档顺序走后代节点：每个 ruby 是一个汉字位；裸文本里的汉字也占位
@@ -621,6 +663,8 @@ function paintSent(i){
 function paintAllRecite(){
   for (var i in reciteErrs) paintSent(parseInt(i, 10));
   for (var j in sentMarks) paintSent(parseInt(j, 10));
+  for (var k in noteOf) paintSent(parseInt(k, 10));
+  if (selA >= 0) for (var m = selA; m <= selB; m++) paintSent(m);
 }
 function markCur(i, scroll){
   if (cur >= 0){
@@ -803,6 +847,7 @@ function goTop(){
   if (e) e.scrollIntoView();
 }
 document.addEventListener('click', function(e){
+  if (justLongPressed()) return;
   if (immersive){ immersive = false; Bridge.setImmersive(false); return; }
   if (isVert()){
     if (justSwiped()) return;
@@ -818,10 +863,11 @@ document.addEventListener('click', function(e){
   var s = t.closest ? t.closest('.s') : null;
   if (s){
     var i = parseInt(s.getAttribute('data-i'), 10);
-    if (s.classList.contains('na')) Bridge.naTap(); else Bridge.sentence(i);
+    if (s.classList.contains('na') && selA < 0) Bridge.naTap(); else Bridge.sentence(i);
     return;
   }
   if (t.closest && t.closest('#fin')) return;
+  if (selA >= 0) return; /* 选句模式里点空白不进沉浸 */
   immersive = true;
   Bridge.setImmersive(true);
 });
@@ -904,8 +950,18 @@ document.addEventListener('wheel', function(e){ if (isVert()) e.preventDefault()
 var rszT = 0;
 window.addEventListener('resize', function(){
   clearTimeout(rszT);
-  rszT = setTimeout(repaginate, 120);
+  rszT = setTimeout(function(){ keepFocusVisible(); repaginate(); }, 120);
 });
+/* 正文区变矮（选句栏、操作条、笔记卡片、键盘出现）后，把要看的那句滚回可见处：
+   选句模式看选区末句，否则跟随中看当前播放句。只挪最小距离（nearest），
+   人已手动滑走（未跟随）时不抢位置。竖排由 repaginate 按跟随态回到当前句所在页。 */
+function keepFocusVisible(){
+  if (isVert()) return;
+  var i = selA >= 0 ? selB : (followGateOn ? cur : -1);
+  if (i < 0) return;
+  var el = document.getElementById('si' + i);
+  if (el && !sentenceVisible(el)) el.scrollIntoView({block:'nearest', inline:'nearest'});
+}
 render();
 </script>
 </body>

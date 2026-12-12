@@ -23,6 +23,12 @@ import java.util.Map;
  * （仅呈现参考，定位以 sentId 为准）、整句文本（繁体，复习页展示用）、
  * 标记色（0 无 / 1 浅黄 / 2 浅绿 / 3 浅蓝）、笔记正文（可空）、时间。
  * 标记取消且笔记为空时整条自动删除（不留空条目）。
+ *
+ * 选句模式（多句笔记）：一条笔记可以挂在连续的一段句子上——仍存在段首句这一条里
+ * （键不变），另记段尾句 endSentId/endFlat 与整段文本 rangeText；单句笔记段首＝段尾、
+ * 这两项留空，旧数据原样即单句笔记，无需迁移。标色仍逐句存（每句自己的 mark）。
+ * 写入分两个口子：setMark 只改标色、setNote 只改笔记与它的段——互不覆盖，
+ * 不会因为给段首句换个颜色就把整段笔记的范围冲掉。
  */
 public final class NotesStore {
 
@@ -38,7 +44,27 @@ public final class NotesStore {
         public int flat;
         public int mark = MARK_NONE;
         public String note = "";
+        /** 多句笔记的段尾句（空＝单句笔记，段尾即本句） */
+        public String endSentId = "";
+        public int endFlat = -1;
+        /** 多句笔记的整段文本（复习页、今日一句展示用；单句笔记为空） */
+        public String rangeText = "";
         public long createdAt, updatedAt;
+
+        /** 笔记是否挂在多句上 */
+        public boolean isRange() {
+            return endSentId != null && !endSentId.isEmpty() && !endSentId.equals(sentId);
+        }
+
+        /** 笔记所挂原文：多句为整段，单句为本句 */
+        public String displayText() {
+            return isRange() && rangeText != null && !rangeText.isEmpty() ? rangeText
+                    : (sentText == null ? "" : sentText);
+        }
+
+        boolean hasNote() {
+            return note != null && !note.trim().isEmpty();
+        }
 
         public String key() {
             return bookId + "|" + sentId;
@@ -60,7 +86,12 @@ public final class NotesStore {
     }
 
     private NotesStore(Context ctx) {
-        file = new File(ctx.getFilesDir(), "notes.json");
+        this(new File(ctx.getFilesDir(), "notes.json"));
+    }
+
+    /** 直接指定落盘文件（桌面 harness 用；App 内一律走 get(ctx) 单例） */
+    NotesStore(File file) {
+        this.file = file;
         load();
     }
 
@@ -69,13 +100,11 @@ public final class NotesStore {
         return items.get(bookId + "|" + sentId);
     }
 
-    /** 写入/更新一句的笔记与标记；变空（无标记＋无笔记）则整条删除 */
-    public synchronized void upsert(String bookId, String chapterId, String sentId,
-                                    int flat, String sentText, int mark, String note) {
-        if (bookId == null || sentId == null) return;
+    /** 取得或新建一句的条目（不落盘） */
+    private Item touch(String bookId, String chapterId, String sentId, int flat,
+                       String sentText, long now) {
         String key = bookId + "|" + sentId;
         Item it = items.get(key);
-        long now = System.currentTimeMillis();
         if (it == null) {
             it = new Item();
             it.bookId = bookId;
@@ -83,14 +112,44 @@ public final class NotesStore {
             it.createdAt = now;
             items.put(key, it);
         }
-        it.chapterId = chapterId;
-        it.flat = flat;
+        if (chapterId != null) it.chapterId = chapterId;
+        if (flat >= 0) it.flat = flat;
         if (sentText != null) it.sentText = sentText;
-        it.mark = mark;
-        it.note = note == null ? "" : note;
         it.updatedAt = now;
-        if (it.isEmpty()) items.remove(key);
+        return it;
+    }
+
+    /** 变空（无标记＋无笔记）则整条删除；否则落盘 */
+    private void settle(Item it) {
+        if (it.isEmpty()) items.remove(it.key());
         save();
+    }
+
+    /** 只改一句的标色（笔记与它的段原样不动） */
+    public synchronized void setMark(String bookId, String chapterId, String sentId,
+                                     int flat, String sentText, int mark) {
+        if (bookId == null || sentId == null) return;
+        Item it = touch(bookId, chapterId, sentId, flat, sentText, System.currentTimeMillis());
+        it.mark = mark;
+        settle(it);
+    }
+
+    /**
+     * 只改一条笔记与它所挂的段（标色原样不动）。段首句即这条笔记的键；
+     * endSentId 为空或等于段首＝单句笔记。note 为空＝删笔记（段一并清掉）。
+     */
+    public synchronized void setNote(String bookId, String chapterId, String sentId, int flat,
+                                     String sentText, String endSentId, int endFlat,
+                                     String rangeText, String note) {
+        if (bookId == null || sentId == null) return;
+        Item it = touch(bookId, chapterId, sentId, flat, sentText, System.currentTimeMillis());
+        it.note = note == null ? "" : note;
+        boolean range = it.hasNote() && endSentId != null && !endSentId.isEmpty()
+                && !endSentId.equals(sentId);
+        it.endSentId = range ? endSentId : "";
+        it.endFlat = range ? endFlat : -1;
+        it.rangeText = range && rangeText != null ? rangeText : "";
+        settle(it);
     }
 
     public synchronized void remove(String bookId, String sentId) {
@@ -101,6 +160,15 @@ public final class NotesStore {
     public synchronized List<Item> allDesc() {
         List<Item> out = new ArrayList<>(items.values());
         out.sort((a, b) -> Long.compare(b.updatedAt, a.updatedAt));
+        return out;
+    }
+
+    /** 某书有笔记正文的条目（阅读页画「笔记挂在哪几句」用） */
+    public synchronized List<Item> notesForBook(String bookId) {
+        List<Item> out = new ArrayList<>();
+        for (Item it : items.values()) {
+            if (it.bookId.equals(bookId) && it.hasNote()) out.add(it);
+        }
         return out;
     }
 
@@ -142,6 +210,9 @@ public final class NotesStore {
                 it.sentText = o.optString("sentText", "");
                 it.mark = o.optInt("mark", MARK_NONE);
                 it.note = o.optString("note", "");
+                it.endSentId = o.optString("endSentId", "");
+                it.endFlat = o.optInt("endFlat", -1);
+                it.rangeText = o.optString("rangeText", "");
                 it.createdAt = o.optLong("createdAt");
                 it.updatedAt = o.optLong("updatedAt");
                 items.put(it.key(), it);
@@ -164,6 +235,11 @@ public final class NotesStore {
                 o.put("sentText", it.sentText == null ? "" : it.sentText);
                 o.put("mark", it.mark);
                 o.put("note", it.note == null ? "" : it.note);
+                if (it.isRange()) {
+                    o.put("endSentId", it.endSentId);
+                    o.put("endFlat", it.endFlat);
+                    o.put("rangeText", it.rangeText == null ? "" : it.rangeText);
+                }
                 o.put("createdAt", it.createdAt);
                 o.put("updatedAt", it.updatedAt);
                 arr.put(o);

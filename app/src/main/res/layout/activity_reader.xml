@@ -69,6 +69,67 @@
             android:textStyle="bold" />
     </LinearLayout>
 
+    <!-- 选句模式顶栏：长按一句进入选句模式时取代顶栏（✕ 已选 N 句 完成＋一行操作提示） -->
+    <LinearLayout
+        android:id="@+id/selTopBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="#2B2620"
+        android:orientation="vertical"
+        android:paddingLeft="8dp"
+        android:paddingRight="12dp"
+        android:paddingBottom="8dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/btnSelExit"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:contentDescription="退出选句"
+                android:gravity="center"
+                android:text="✕"
+                android:textColor="#F7F3EA"
+                android:textSize="18sp" />
+
+            <TextView
+                android:id="@+id/txtSelCount"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginLeft="4dp"
+                android:layout_weight="1"
+                android:textColor="#F7F3EA"
+                android:textSize="18sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnSelDone"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:background="@drawable/pill_outline"
+                android:gravity="center"
+                android:paddingLeft="18dp"
+                android:paddingRight="18dp"
+                android:text="完成"
+                android:textColor="@color/ink"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingLeft="12dp"
+            android:text="点别的句子：选区连到那一句 · 点选区末句：往回缩一句"
+            android:textColor="#D9D0C0"
+            android:textSize="12sp" />
+    </LinearLayout>
+
     <WebView
         android:id="@+id/readerWeb"
         android:layout_width="match_parent"
@@ -128,18 +189,221 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- v1.16.0 点句面板：点任意一句后出现——写笔记＋三色标记（浅黄/浅绿/浅蓝）。
-         默认收起一行（句预览＋笔记钮＋色点＋关闭）；点笔记钮展开输入区。 -->
+    <!-- 选句模式操作条（取代 v1.16.0 点句面板与 v1.37.0 系统选字范围面板）：长按一句进入
+         选句模式时出现，与顶部选句栏成对。占自己的位置（不浮在正文上），正文区随之变矮，
+         当前播放句由阅读页在尺寸变化后滚回可见处。第一行：所选原文；第二行：三色标记＋
+         笔记＋复制＋分享；第三行：小播放钮（选句时音频照常，可在此暂停）。写笔记时第二、
+         三行收起，换成整段原文＋输入框。 -->
     <LinearLayout
         android:id="@+id/sentPanel"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="#EFE9DC"
+        android:background="@drawable/player_card"
         android:orientation="vertical"
-        android:paddingLeft="12dp"
-        android:paddingTop="8dp"
+        android:paddingLeft="16dp"
+        android:paddingTop="12dp"
+        android:paddingRight="16dp"
+        android:paddingBottom="12dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/sentPanelText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="#6B6358"
+            android:textSize="14sp" />
+
+        <LinearLayout
+            android:id="@+id/selActionRow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/btnMark1"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="#F5DE8C"
+                android:contentDescription="标浅黄"
+                android:gravity="center"
+                android:textSize="15sp" />
+
+            <TextView
+                android:id="@+id/btnMark2"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:layout_marginLeft="8dp"
+                android:background="#A9D3AC"
+                android:contentDescription="标浅绿"
+                android:gravity="center"
+                android:textSize="15sp" />
+
+            <TextView
+                android:id="@+id/btnMark3"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:layout_marginLeft="8dp"
+                android:background="#A9C8E8"
+                android:contentDescription="标浅蓝"
+                android:gravity="center"
+                android:textSize="15sp" />
+
+            <TextView
+                android:id="@+id/btnSentNote"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_marginLeft="8dp"
+                android:layout_weight="1"
+                android:background="#9E3B2B"
+                android:gravity="center"
+                android:text="笔记"
+                android:textColor="#FFFFFF"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnSelCopy"
+                android:layout_width="wrap_content"
+                android:layout_height="44dp"
+                android:layout_marginLeft="8dp"
+                android:background="@drawable/pill_outline"
+                android:gravity="center"
+                android:paddingLeft="12dp"
+                android:paddingRight="12dp"
+                android:text="复制"
+                android:textColor="@color/ink"
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/btnSelShare"
+                android:layout_width="wrap_content"
+                android:layout_height="44dp"
+                android:layout_marginLeft="8dp"
+                android:background="@drawable/pill_outline"
+                android:gravity="center"
+                android:paddingLeft="12dp"
+                android:paddingRight="12dp"
+                android:text="分享"
+                android:textColor="@color/ink"
+                android:textSize="14sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/selPlayRow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/btnSelPlay"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="@drawable/pill_outline"
+                android:contentDescription="播放或暂停"
+                android:gravity="center"
+                android:text="▶"
+                android:textColor="@color/ink"
+                android:textSize="15sp" />
+
+            <TextView
+                android:id="@+id/txtSelPlay"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginLeft="10dp"
+                android:layout_weight="1"
+                android:textColor="#6B6358"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/sentNoteEditRow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/sentNoteQuote"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="#F7F3EA"
+                android:lineSpacingMultiplier="1.2"
+                android:maxLines="4"
+                android:padding="8dp"
+                android:scrollbars="vertical"
+                android:textColor="#6B6358"
+                android:textSize="14sp" />
+
+            <EditText
+                android:id="@+id/sentNoteEdit"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:background="#FFFDF7"
+                android:gravity="top"
+                android:hint="写下你的体会……"
+                android:inputType="textMultiLine"
+                android:maxLines="4"
+                android:minLines="2"
+                android:padding="8dp"
+                android:textColor="#26221C"
+                android:textSize="15sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:gravity="end"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/btnSentNoteCancel"
+                    android:layout_width="wrap_content"
+                    android:layout_height="44dp"
+                    android:gravity="center"
+                    android:paddingLeft="16dp"
+                    android:paddingRight="16dp"
+                    android:text="取消"
+                    android:textColor="#8A8174"
+                    android:textSize="14sp" />
+
+                <TextView
+                    android:id="@+id/btnSentNoteSave"
+                    android:layout_width="wrap_content"
+                    android:layout_height="44dp"
+                    android:gravity="center"
+                    android:paddingLeft="16dp"
+                    android:paddingRight="8dp"
+                    android:text="保存"
+                    android:textColor="#9E3B2B"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- 笔记卡片：点正文里的笔记标记（挂笔记那一段的末句后）出现，显示所挂原文与笔记，
+         可编辑／删除。普通阅读下出现，占自己的位置、在播放栏之上。 -->
+    <LinearLayout
+        android:id="@+id/noteCard"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginLeft="12dp"
+        android:layout_marginRight="12dp"
+        android:layout_marginBottom="8dp"
+        android:background="#FFFFFF"
+        android:orientation="vertical"
+        android:paddingLeft="16dp"
+        android:paddingTop="10dp"
         android:paddingRight="12dp"
-        android:paddingBottom="8dp"
+        android:paddingBottom="10dp"
         android:visibility="gone">
 
         <LinearLayout
@@ -149,123 +413,75 @@
             android:orientation="horizontal">
 
             <TextView
-                android:id="@+id/sentPanelText"
+                android:id="@+id/noteCardTitle"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:textColor="#4A4234"
-                android:textSize="13sp" />
-
-            <TextView
-                android:id="@+id/btnSentNote"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:paddingLeft="10dp"
-                android:paddingTop="4dp"
-                android:paddingRight="10dp"
-                android:paddingBottom="4dp"
-                android:text="✎ 笔记"
                 android:textColor="#9E3B2B"
-                android:textSize="13sp" />
+                android:textSize="13sp"
+                android:textStyle="bold" />
 
             <TextView
-                android:id="@+id/btnMark1"
-                android:layout_width="30dp"
-                android:layout_height="30dp"
-                android:layout_marginLeft="4dp"
-                android:background="#F5DE8C"
+                android:id="@+id/btnNoteClose"
+                android:layout_width="44dp"
+                android:layout_height="36dp"
+                android:contentDescription="关闭笔记"
                 android:gravity="center"
-                android:text=""
-                android:textSize="13sp" />
-
-            <TextView
-                android:id="@+id/btnMark2"
-                android:layout_width="30dp"
-                android:layout_height="30dp"
-                android:layout_marginLeft="6dp"
-                android:background="#A9D3AC"
-                android:gravity="center"
-                android:text=""
-                android:textSize="13sp" />
-
-            <TextView
-                android:id="@+id/btnMark3"
-                android:layout_width="30dp"
-                android:layout_height="30dp"
-                android:layout_marginLeft="6dp"
-                android:background="#A9C8E8"
-                android:gravity="center"
-                android:text=""
-                android:textSize="13sp" />
-
-            <TextView
-                android:id="@+id/btnSentClose"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:paddingLeft="12dp"
-                android:paddingTop="4dp"
-                android:paddingRight="4dp"
-                android:paddingBottom="4dp"
                 android:text="✕"
                 android:textColor="#8A8174"
                 android:textSize="14sp" />
         </LinearLayout>
 
-        <LinearLayout
-            android:id="@+id/sentNoteEditRow"
+        <TextView
+            android:id="@+id/noteCardQuote"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="2"
+            android:textColor="#6B6358"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/noteCardText"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:orientation="vertical"
-            android:visibility="gone">
+            android:lineSpacingMultiplier="1.2"
+            android:maxLines="6"
+            android:scrollbars="vertical"
+            android:textColor="#26221C"
+            android:textSize="15sp" />
 
-            <EditText
-                android:id="@+id/sentNoteEdit"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:background="#FFFDF7"
-                android:gravity="top"
-                android:hint="写下这一句的笔记……"
-                android:inputType="textMultiLine"
-                android:maxLines="4"
-                android:minLines="2"
-                android:padding="8dp"
-                android:textColor="#26221C"
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/btnNoteEdit"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:background="@drawable/pill_outline"
+                android:gravity="center"
+                android:paddingLeft="16dp"
+                android:paddingRight="16dp"
+                android:text="编辑"
+                android:textColor="@color/ink"
                 android:textSize="14sp" />
 
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="end"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/btnSentNoteCancel"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:paddingLeft="12dp"
-                    android:paddingTop="6dp"
-                    android:paddingRight="12dp"
-                    android:paddingBottom="2dp"
-                    android:text="取消"
-                    android:textColor="#8A8174"
-                    android:textSize="13sp" />
-
-                <TextView
-                    android:id="@+id/btnSentNoteSave"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:paddingLeft="12dp"
-                    android:paddingTop="6dp"
-                    android:paddingRight="4dp"
-                    android:paddingBottom="2dp"
-                    android:text="保存"
-                    android:textColor="#9E3B2B"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
+            <TextView
+                android:id="@+id/btnNoteDelete"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginLeft="8dp"
+                android:background="@drawable/pill_outline"
+                android:gravity="center"
+                android:paddingLeft="16dp"
+                android:paddingRight="16dp"
+                android:text="删除"
+                android:textColor="#9E3B2B"
+                android:textSize="14sp" />
         </LinearLayout>
     </LinearLayout>
 
