@@ -3293,6 +3293,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
                 e.flat = it.flat;
                 e.mark = it.mark;
                 e.note = it.note == null ? "" : it.note;
+                e.tags = new ArrayList<>(it.tags);
                 e.updatedAt = it.updatedAt;
                 ContentRepo.Book bk = ContentRepo.load(this, it.bookId);
                 PlanBooks.BookInfo info = PlanBooks.infoOf(it.bookId);
@@ -3325,6 +3326,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
                     io.put("sentId", e.sentId);
                     io.put("sentText", e.sentText);
                     io.put("note", e.note);
+                    io.put("tags", new JSONArray(e.tags));
                     io.put("mark", e.mark);
                     io.put("markName", e.mark >= 0 && e.mark < NotesStore.MARK_NAMES.length
                             ? NotesStore.MARK_NAMES[e.mark] : "");

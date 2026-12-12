@@ -116,6 +116,8 @@
   .note .body { margin-top: 7px; font-size: 13px; line-height: 1.65; color: #55503F; }
   .note .meta { margin-top: 7px; font-size: 11px; color: #A2977F; display:flex; justify-content:space-between; }
   .note .meta .tag { color:#8A8172; }
+  .note .tags { margin-top: 6px; display:flex; flex-wrap:wrap; gap:6px; }
+  .note .tags span { font-size: 11px; color:#9E3B2B; background:#F6E2DD; border-radius: 10px; padding: 1px 8px; }
 </style>
 </head>
 <body>
@@ -387,6 +389,7 @@ function renderNotes(){
            (n.sentText ? '<div class="sent"' + (n.mark ? '' : ' style="background:rgba(0,0,0,.03);"') + '>' +
            esc(n.sentText) + '</div>' : '') +
            '<div class="body">' + esc(n.note) + '</div>' +
+           ((n.tags && n.tags.length) ? '<div class="tags">' + n.tags.map(function(t){ return '<span>#' + esc(t) + '</span>'; }).join('') + '</div>' : '') +
            '<div class="meta"><span>' + esc(n.posLabel || '') + '</span><span class="tag">' +
            esc(n.markName ? (n.markName + ' · ') : '') + esc(n.dateStr) + '</span></div></div>';
     });

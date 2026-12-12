@@ -95,8 +95,9 @@ public class SelectHarness {
     static void setNote(Object ns, String sent, int flat, String end, int endFlat, String text,
                         String note) throws Exception {
         ns.getClass().getMethod("setNote", String.class, String.class, String.class, int.class,
-                String.class, String.class, int.class, String.class, String.class)
-                .invoke(ns, "lunyu", "c9", sent, flat, "句" + flat, end, endFlat, text, note);
+                String.class, String.class, int.class, String.class, String.class,
+                List.class, int.class)
+                .invoke(ns, "lunyu", "c9", sent, flat, "句" + flat, end, endFlat, text, note, null, -1);
     }
 
     @SuppressWarnings("unchecked")
@@ -161,5 +162,64 @@ public class SelectHarness {
                 && "大学之道".equals(display(o)) && (Integer) field(o, "mark") == 1);
         String saved = new String(Files.readAllBytes(f.toPath()), "UTF-8");
         check("单句条目落盘不写段字段", !saved.contains("\"endSentId\":\"\""));
+        tags(dir);
+    }
+
+    static void setNoteFull(Object ns, String sent, int flat, String note, List<String> tags, int vis)
+            throws Exception {
+        ns.getClass().getMethod("setNote", String.class, String.class, String.class, int.class,
+                String.class, String.class, int.class, String.class, String.class,
+                List.class, int.class)
+                .invoke(ns, "lunyu", "c9", sent, flat, "句" + flat, "", -1, "", note, tags, vis);
+    }
+
+    @SuppressWarnings("unchecked")
+    static List<String> vocab(Object ns) throws Exception {
+        return (List<String>) ns.getClass().getMethod("tagVocabulary").invoke(ns);
+    }
+
+    static String addTag(Object ns, String t) throws Exception {
+        return (String) ns.getClass().getMethod("addCustomTag", String.class).invoke(ns, t);
+    }
+
+    @SuppressWarnings("unchecked")
+    static void tags(File dir) throws Exception {
+        System.out.println("== 笔记标签与可见范围 ==");
+        File f = new File(dir, "tags.json");
+        Object ns = store(f);
+        check("词表先是五个预设", vocab(ns).equals(java.util.Arrays.asList("疑问", "有待实践", "心得", "要背熟", "存疑待查")));
+        setNoteFull(ns, "s1", 1, "体会", java.util.Arrays.asList("疑问", " #心得 ", "疑问", ""), 0);
+        Object it = item(ns, "lunyu", "s1");
+        check("标签规整：去 #、去空白、去重、去空", ((List<String>) field(it, "tags")).equals(java.util.Arrays.asList("疑问", "心得")));
+        check("可见范围存下", (Integer) field(it, "visibility") == 0);
+        setNoteFull(ns, "s1", 1, "改了正文", null, -1);
+        it = item(ns, "lunyu", "s1");
+        check("tags=null、vis<0：标签与范围不动", ((List<String>) field(it, "tags")).size() == 2
+                && (Integer) field(it, "visibility") == 0 && "改了正文".equals(field(it, "note")));
+        setNoteFull(ns, "s1", 1, "改了正文", java.util.Arrays.asList("有待实践"), 2);
+        it = item(ns, "lunyu", "s1");
+        check("改标签与范围", ((List<String>) field(it, "tags")).equals(java.util.Arrays.asList("有待实践"))
+                && (Integer) field(it, "visibility") == 2);
+        setNoteFull(ns, "s1", 1, "x", null, 7);
+        check("非法范围值不写入", (Integer) field(item(ns, "lunyu", "s1"), "visibility") == 2);
+        check("新建标签：规整后返回", "问老师".equals(addTag(ns, "  ＃问老师 ")));
+        check("预设标签不重复记", "疑问".equals(addTag(ns, "疑问")));
+        check("空标签不合法", "".equals(addTag(ns, " # ")));
+        check("超长截到 8 字", "一二三四五六七八".equals(addTag(ns, "一二三四五六七八九十")));
+        setNoteFull(ns, "s2", 2, "别的笔记", java.util.Arrays.asList("课上听来"), 0);
+        List<String> v = vocab(ns);
+        check("词表：预设→自建→笔记里用到的", v.indexOf("问老师") == 5 && v.indexOf("一二三四五六七八") == 6
+                && v.indexOf("课上听来") == 7 && v.size() == 8);
+        Object ns2 = store(f);
+        Object r = item(ns2, "lunyu", "s1");
+        check("重载：标签与范围仍在", ((List<String>) field(r, "tags")).equals(java.util.Arrays.asList("有待实践"))
+                && (Integer) field(r, "visibility") == 2);
+        check("重载：自建标签仍在词表里", vocab(ns2).contains("问老师"));
+        setNoteFull(ns2, "s1", 1, "", java.util.Arrays.asList("疑问"), 1);
+        check("删笔记：标签与范围一并清掉（无标色则整条删）", item(ns2, "lunyu", "s1") == null);
+        setNoteFull(ns2, "s2", 2, "", null, -1);
+        check("用过的标签随笔记删掉后不再出现在词表", !vocab(ns2).contains("课上听来"));
+        String saved = new String(Files.readAllBytes(f.toPath()), "UTF-8");
+        check("自建标签落盘", saved.contains("customTags"));
     }
 }

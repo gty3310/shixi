@@ -153,11 +153,11 @@ public final class DailyToday {
         String chapterId = h != null ? h.chapterId : old.chapterId;
         int flat = h != null ? h.flat : old.flat;
         String sentText = h != null ? (h.textT != null && !h.textT.isEmpty() ? h.textT : h.textS) : null;
-        // 只改笔记：颜色标记原样；原笔记挂在多句上的，追加后仍挂在那一段
+        // 只改笔记：颜色标记原样；原笔记挂在多句上的，追加后仍挂在那一段；标签与可见范围不动
         boolean range = old != null && old.isRange();
         ns.setNote(c.bookId, chapterId, sentId, flat, sentText,
                 range ? old.endSentId : "", range ? old.endFlat : -1,
-                range ? old.rangeText : "", note);
+                range ? old.rangeText : "", note, null, -1);
         return true;
     }
 
