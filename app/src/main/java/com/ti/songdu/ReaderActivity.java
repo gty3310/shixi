@@ -388,6 +388,11 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
             }
 
             @Override
+            public String otherScriptText(int a, int b) {
+                return rangeScriptText(a, b, !useTrad);
+            }
+
+            @Override
             public String bookId() {
                 return book != null && book.bookId != null ? book.bookId : String.valueOf(track.title);
             }
@@ -1876,10 +1881,15 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
 
     /** 一段原文（显示、复制、分享用：按当前简繁，不含拼音） */
     private String rangeShownText(int a, int b) {
+        return rangeScriptText(a, b, useTrad);
+    }
+
+    /** 一段原文按指定简繁取（没有繁体文本的句子用简体） */
+    private String rangeScriptText(int a, int b, boolean trad) {
         StringBuilder sb = new StringBuilder();
         for (int f = a; f <= b && f < book.flat.size(); f++) {
             ContentRepo.Sentence s = book.flat.get(f);
-            String t = useTrad && s.textT != null ? s.textT : s.textS;
+            String t = trad && s.textT != null ? s.textT : s.textS;
             sb.append(t == null ? "" : t);
         }
         return sb.toString();

@@ -58,6 +58,9 @@ final class ReaderQuery {
         /** 一段原文（按当前简繁、不含拼音） */
         String shownText(int a, int b);
 
+        /** 同一段原文的另一种字形（显示繁体时给简体，反之亦然）：服务端拿两种字形去网页里找原文 */
+        String otherScriptText(int a, int b);
+
         String bookId();
 
         String bookTitle();
@@ -346,8 +349,8 @@ final class ReaderQuery {
         renderPending(c, q);
         final int seq = ++reqSeq;
         final String key = resultKey;
-        String body = Explain.buildRequestJson(host.shownText(ra, rb), host.bookTitle(), ch, c, q,
-                null, null);
+        String body = Explain.buildRequestJson(host.shownText(ra, rb), host.otherScriptText(ra, rb),
+                host.bookTitle(), ch, c, q, null, null);
         AiChatClient.explain(act, body, new AiChatClient.Callback() {
             @Override
             public void onResponse(String json) {
@@ -621,8 +624,8 @@ final class ReaderQuery {
         final int seq = ++reqSeq;
         final Explain.Result base = result;
         final String key = resultKey;
-        String body = Explain.buildRequestJson(host.shownText(ra, rb), host.bookTitle(),
-                host.chapterTitle(ra), chips, "", f, Explain.fullText(base));
+        String body = Explain.buildRequestJson(host.shownText(ra, rb), host.otherScriptText(ra, rb),
+                host.bookTitle(), host.chapterTitle(ra), chips, "", f, Explain.fullText(base));
         AiChatClient.explain(act, body, new AiChatClient.Callback() {
             @Override
             public void onResponse(String json) {

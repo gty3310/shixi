@@ -34,18 +34,20 @@ public class ExplainHarness {
 
     public static void main(String[] args) throws Exception {
         System.out.println("== 请求 ==");
-        String req = Explain.buildRequestJson("  子畏于匡。 ", "论语", "子罕第九",
+        String req = Explain.buildRequestJson("  子畏于匡。 ", " 子畏於匡。", "论语", "子罕第九",
                 Arrays.asList("历代怎么讲", "字词解释", "瞎写", "字词解释"), " 固和必的区别？ ", null, null);
         JSONObject r = new JSONObject(req);
         check("kind=explain", "explain".equals(r.getString("kind")));
         check("原文去首尾空白", "子畏于匡。".equals(r.getString("text")));
         check("快捷项只认四个、去重、按固定顺序", r.getJSONArray("chips").toString().equals("[\"字词解释\",\"历代怎么讲\"]"));
         check("问题去空白", "固和必的区别？".equals(r.getString("ask")));
+        check("带另一种字形 alt", "子畏於匡。".equals(r.optString("alt")));
         check("不是追问时不带 followup", !r.has("followup") && !r.has("prior"));
         StringBuilder longAsk = new StringBuilder();
         for (int i = 0; i < 400; i++) longAsk.append('问');
-        JSONObject r2 = new JSONObject(Explain.buildRequestJson("x", "b", "c", null, longAsk.toString(), "再问一句", "上文"));
+        JSONObject r2 = new JSONObject(Explain.buildRequestJson("x", "x", "b", "c", null, longAsk.toString(), "再问一句", "上文"));
         check("问题截到 300 字", r2.getString("ask").length() == 300);
+        check("字形相同就不带 alt", !r2.has("alt"));
         check("追问带 followup 与上文", "再问一句".equals(r2.getString("followup")) && "上文".equals(r2.getString("prior")));
         check("能发：勾了快捷项", Explain.canAsk(Arrays.asList("白话翻译"), ""));
         check("能发：只写了问题", Explain.canAsk(null, "问"));

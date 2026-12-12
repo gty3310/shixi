@@ -93,13 +93,17 @@ public final class Explain {
      * 组请求。text 是选中的原文（不含拼音），bookTitle/chapterTitle 帮模型定位出处；
      * followup 非空时是「追问」：prior 是这张卡已有的内容摘要，回答只回一节。
      */
-    public static String buildRequestJson(String text, String bookTitle, String chapterTitle,
-                                          List<String> chips, String ask,
+    public static String buildRequestJson(String text, String altText, String bookTitle,
+                                          String chapterTitle, List<String> chips, String ask,
                                           String followup, String prior) {
         try {
             JSONObject o = new JSONObject();
             o.put("kind", "explain");
-            o.put("text", clip(text, MAX_TEXT));
+            String t = clip(text, MAX_TEXT);
+            o.put("text", t);
+            // 另一种字形（繁↔简）：与 text 不同才带，服务端据此在简体或繁体网页里都能找到原文
+            String alt = clip(altText, MAX_TEXT);
+            if (!alt.isEmpty() && !alt.equals(t)) o.put("alt", alt);
             o.put("book", clip(bookTitle, 100));
             o.put("chapter", clip(chapterTitle, 100));
             o.put("chips", new JSONArray(normalizeChips(chips)));
