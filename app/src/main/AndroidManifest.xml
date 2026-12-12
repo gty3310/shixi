@@ -67,7 +67,8 @@
 
         <activity
             android:name=".ReaderActivity"
-            android:exported="false" />
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
 
         <!-- v1.21.0 阅读计划：章列表页与计划编辑/确认/设置页 -->
         <activity

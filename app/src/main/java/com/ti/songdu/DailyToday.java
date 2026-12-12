@@ -90,6 +90,8 @@ public final class DailyToday {
         String tS = h != null && h.textS != null && !h.textS.isEmpty() ? h.textS : it.sentText;
         String tT = h != null ? h.textT : it.sentText;
         c.textS = tS == null ? "" : tS;
+        // 多句笔记：卡片原文显示整段（笔记挂在哪几句就显示哪几句）
+        if (it.isRange() && it.rangeText != null && !it.rangeText.isEmpty()) c.textS = it.rangeText;
         c.source = h != null ? chapterTitle(ctx, it.bookId, h.chapterId) : "";
         DailyContent.Line l = DailyContent.forSentence(ctx, it.bookId, tS, tT);
         if (l != null) {
@@ -148,11 +150,14 @@ public final class DailyToday {
         if (old == null && h == null) return false;
         String note = old != null && old.note != null && !old.note.trim().isEmpty()
                 ? old.note.trim() + "\n" + line : line;
-        int mark = old != null ? old.mark : NotesStore.MARK_NONE;
         String chapterId = h != null ? h.chapterId : old.chapterId;
         int flat = h != null ? h.flat : old.flat;
         String sentText = h != null ? (h.textT != null && !h.textT.isEmpty() ? h.textT : h.textS) : null;
-        ns.upsert(c.bookId, chapterId, sentId, flat, sentText, mark, note);
+        // 只改笔记：颜色标记原样；原笔记挂在多句上的，追加后仍挂在那一段；标签与可见范围不动
+        boolean range = old != null && old.isRange();
+        ns.setNote(c.bookId, chapterId, sentId, flat, sentText,
+                range ? old.endSentId : "", range ? old.endFlat : -1,
+                range ? old.rangeText : "", note, null, -1);
         return true;
     }
 

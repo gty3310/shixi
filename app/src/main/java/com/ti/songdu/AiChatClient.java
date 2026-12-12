@@ -124,6 +124,11 @@ public final class AiChatClient {
      * 解析，坏响应在调用方按「无在线建议」回落本地引擎，不打扰用户。
      */
     public static void suggest(Context ctx, String body, Callback cb) {
+        send(ctx, body, cb);
+    }
+
+    /** 已组好 body 的通道（建议、解读）共用：配置、在线检查后发出 */
+    private static void send(Context ctx, String body, Callback cb) {
         final Context app = ctx.getApplicationContext();
         if (!AiChatConfig.configured()) {
             MAIN.post(() -> cb.onFailure(Failure.NOT_CONFIGURED, friendly(Failure.NOT_CONFIGURED)));
@@ -138,6 +143,35 @@ public final class AiChatClient {
             return;
         }
         post(body, cb);
+    }
+
+    /** 选句「问 AI」解读的失败文案（与记遍数分开：这里没有「先替你留着」一说） */
+    public static String friendlyExplain(Failure f) {
+        switch (f) {
+            case OFFLINE:
+                return "现在没网，连上网再问；也可以先看看本地的注。";
+            case UNREACHABLE:
+                return "网络是通的，但连不上云端服务，过一会儿再试。";
+            case SLOW:
+                return "云端查得太久没回音，再试一次；或者先「查网页」。";
+            case NOT_CONFIGURED:
+                return "问 AI 还没开通（缺配置），先用「查网页」吧。";
+            case NOT_DEPLOYED:
+                return "问 AI 的云端服务还没上线，先用「查网页」吧。";
+            case BAD_RESPONSE:
+                return "服务回的东西不对劲，再试一次。";
+            case SERVER:
+            default:
+                return "服务暂时不可用，过一会儿再试；或者先「查网页」。";
+        }
+    }
+
+    /**
+     * 解读通道（查询一期）：body 由 Explain.buildRequestJson 组好（含 kind:"explain"），
+     * 与记账、建议通道共用同一函数地址与失败分档；响应交 Explain.parseResponse 校验。
+     */
+    public static void explain(Context ctx, String body, Callback cb) {
+        send(ctx, body, cb);
     }
 
     private static Failure mapFailure(NetState.FailKind k) {

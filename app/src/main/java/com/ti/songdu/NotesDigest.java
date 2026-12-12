@@ -18,6 +18,8 @@ public final class NotesDigest {
 
     public static final class Entry {
         public String bookId, bookTitle, chapterId, sentId, sentText, posLabel, note;
+        /** 笔记标签（查询一期；复习页在笔记下方显示 #标签） */
+        public List<String> tags = new ArrayList<>();
         public int flat, mark;
         public long updatedAt;
     }

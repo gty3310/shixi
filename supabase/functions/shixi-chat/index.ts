@@ -8,6 +8,11 @@
 // 2) 建议通道（v1.43.0，kind="suggest"）：据近 14 天记账摘要（＋隐私
 //    开关打开时才附的已落账原话）经 propose_suggestions 给至多 3 条
 //    「今天大概会说的话」候选句；点发后仍走记账通道，建议不直接落账。
+// 3) 解读通道（查询一期，kind="explain"）：选句「查询 · 问 AI」——两步走：
+//    ①检索：OpenRouter web 插件找候选网页，服务端自己抓页、截出与原文相关的
+//    段落编号成资料；②作答：模型依据资料经 propose_explanation 分节交回，出处
+//    只能引资料编号，网址由服务端回填，引文在已抓的整页上核对，对上才标
+//    verified（契约见 explain.ts）。与记遍数无关，不碰任何记账。
 // 它不连数据库、不读 service_role——手里只有一把钥匙
 // OPENROUTER_API_KEY（项目级 Secrets）。
 //
@@ -39,6 +44,7 @@
 //   SHIXI_CHAT_MODEL    可选，覆盖口：设了只走该单模型；默认走共享模型链
 //   SHIXI_RATE_PER_MIN  可选，默认 10
 //   SHIXI_RATE_PER_DAY  可选，默认 100
+//   SHIXI_EXPLAIN_PER_DAY 可选，解读通道每 IP 每天次数，默认 30（联网检索按次计费）
 //
 // 限速强度如实说明：Edge Function 是无状态多实例，本函数的内存计数只是
 // best-effort——挡得住随手滥用，挡不住分布式硬刷。硬闸在 OpenRouter
@@ -61,6 +67,20 @@ import {
   validateArgs,
   validateSuggestions,
 } from "./contract.ts";
+import {
+  buildDocs,
+  buildExplainPrompt,
+  buildExplainUserMessage,
+  buildSearchQuery,
+  cleanExplainInput,
+  collectCandidateUrls,
+  type ExplainDoc,
+  EXPLAIN_TOOL,
+  EXPLAIN_TOOL_NAME,
+  type ExplainInput,
+  validateExplanation,
+  verifySources,
+} from "./explain.ts";
 
 const OPENROUTER_API_KEY = Deno.env.get("OPENROUTER_API_KEY") ?? "";
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
@@ -183,14 +203,22 @@ interface CallOutcome {
   args?: unknown;
 }
 
+interface CallOptions {
+  /** OpenRouter 插件（解读通道用 web 检索） */
+  plugins?: unknown[];
+  maxTokens?: number;
+  timeoutMs?: number;
+}
+
 async function callModel(
   model: string,
   messages: Msg[],
   tool: unknown,
   toolName: string,
+  opts: CallOptions = {},
 ): Promise<CallOutcome> {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), UPSTREAM_TIMEOUT_MS);
+  const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? UPSTREAM_TIMEOUT_MS);
   try {
     const r = await fetch(OPENROUTER_URL, {
       method: "POST",
@@ -207,9 +235,10 @@ async function callModel(
         tools: [tool],
         tool_choice: { type: "function", function: { name: toolName } },
         parallel_tool_calls: false,
-        max_tokens: 1500,
+        max_tokens: opts.maxTokens ?? 1500,
         // 与知行同口径：供应商可传数据、不许留存训练
         provider: { data_collection: "deny" },
+        ...(opts.plugins ? { plugins: opts.plugins } : {}),
       }),
     });
     const text = await r.text();
@@ -378,6 +407,208 @@ async function handleSuggest(body: Record<string, unknown>, ip: string): Promise
   return json({ ok: false, kind: "suggest", reason: lastReason, errors: lastErrors, attempts });
 }
 
+// ---------- 解读通道（查询一期）：kind="explain" ----------
+// 输入：{ kind:"explain", text, book, chapter, chips:[…], ask, followup?, prior? }
+// 输出：200 { ok:true, kind:"explain", model, sections:[{chip,title,points:[{text,
+// source:{author,work,locator,quote,url,verified}|null}]}], verified, sources, attempts }
+// 失败同其他通道 fail-closed：200 { ok:false, kind:"explain", reason, errors?, attempts }。
+// 日志只打计数（原文长度、节数、出处核实数），不记原文与问题。
+const EXPLAIN_PER_DAY = parseInt(Deno.env.get("SHIXI_EXPLAIN_PER_DAY") ?? "30");
+const EXPLAIN_TIMEOUT_MS = 45_000;
+// App 读超时 90s：整个解读请求的总预算留余量；检索阶段单独限时
+const EXPLAIN_BUDGET_MS = 80_000;
+const SEARCH_TIMEOUT_MS = 20_000;
+const PAGE_TIMEOUT_MS = 6_000;
+const PAGE_MAX_BYTES = 2_000_000;
+const explainHits = new Map<string, number[]>();
+
+function explainLimited(ip: string): boolean {
+  const dayAgo = Date.now() - 24 * 3600 * 1000;
+  const hits = (explainHits.get(ip) ?? []).filter((t) => t > dayAgo);
+  if (hits.length >= EXPLAIN_PER_DAY) {
+    explainHits.set(ip, hits);
+    return true;
+  }
+  hits.push(Date.now());
+  explainHits.set(ip, hits);
+  return false;
+}
+
+/** 抓一个出处网页的文本（核对引文用）：限时、限大小、按页面声明的编码解码（含 GBK） */
+async function fetchPageText(url: string): Promise<string | null> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), PAGE_TIMEOUT_MS);
+  try {
+    const r = await fetch(url, {
+      signal: ctrl.signal,
+      redirect: "follow",
+      headers: { "User-Agent": "Mozilla/5.0 (compatible; ShixiExplainVerifier/1.0)" },
+    });
+    if (!r.ok || !r.body) return null;
+    const reader = r.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    while (size < PAGE_MAX_BYTES) {
+      const { done, value } = await reader.read();
+      if (done || !value) break;
+      chunks.push(value);
+      size += value.length;
+    }
+    try { await reader.cancel(); } catch { /* 已读完 */ }
+    const buf = new Uint8Array(size);
+    let off = 0;
+    for (const c of chunks) { buf.set(c.subarray(0, Math.min(c.length, size - off)), off); off += c.length; if (off >= size) break; }
+    const head = new TextDecoder("latin1").decode(buf.subarray(0, 4096));
+    const ct = r.headers.get("content-type") ?? "";
+    const m = /charset=["']?([\w-]+)/i.exec(ct) ?? /charset=["']?([\w-]+)/i.exec(head);
+    let enc = (m?.[1] ?? "utf-8").toLowerCase();
+    if (enc === "gb2312" || enc === "gbk") enc = "gb18030";
+    try { return new TextDecoder(enc).decode(buf); } catch { return new TextDecoder("utf-8").decode(buf); }
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * 检索阶段：让联网插件按检索词搜，收回候选网址（annotations 优先），
+ * 服务端自己抓页并截成资料。任何一步失败都只是资料少，不让整个请求失败。
+ */
+async function gatherDocs(input: ExplainInput, model: string): Promise<{ docs: ExplainDoc[]; candidates: number }> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), SEARCH_TIMEOUT_MS);
+  let urls: string[] = [];
+  try {
+    const r = await fetch(OPENROUTER_URL, {
+      method: "POST",
+      signal: ctrl.signal,
+      headers: {
+        "Authorization": `Bearer ${OPENROUTER_API_KEY}`,
+        "Content-Type": "application/json",
+        "X-Title": "Shixi shixi-chat",
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0,
+        max_tokens: 600,
+        provider: { data_collection: "deny" },
+        plugins: [{ id: "web", max_results: 8 }],
+        messages: [
+          { role: "system", content: "你是检索助手。根据搜索结果，逐条列出与这段古文的注释、译文、历代解说相关的网页：每条一行，写网址和一句要点。优先古籍原文与历代注本页面。" },
+          { role: "user", content: buildSearchQuery(input) },
+        ],
+      }),
+    });
+    if (r.ok) {
+      const body = await r.json() as Record<string, unknown>;
+      const msg = ((body.choices as Msg[] | undefined)?.[0]?.message ?? {}) as Msg;
+      urls = collectCandidateUrls(msg.annotations, msg.content, 8);
+    } else {
+      console.log(JSON.stringify({ stage: "explain_search_upstream", model, status: r.status }));
+    }
+  } catch (e) {
+    console.log(JSON.stringify({ stage: "explain_search_error", detail: String(e).slice(0, 120) }));
+  } finally {
+    clearTimeout(timer);
+  }
+  const pages: { url: string; html: string }[] = [];
+  await Promise.all(urls.map(async (url, i) => {
+    const html = await fetchPageText(url);
+    if (html) pages[i] = { url, html };
+  }));
+  const docs = buildDocs(pages.filter(Boolean), [input.text, input.alt].filter(Boolean));
+  return { docs, candidates: urls.length };
+}
+
+async function handleExplain(body: Record<string, unknown>, ip: string): Promise<Response> {
+  const started = Date.now();
+  const input: ExplainInput | null = cleanExplainInput(body);
+  if (!input) return json({ ok: false, kind: "explain", reason: "bad_request" }, 400);
+  if (explainLimited(ip)) {
+    return json({ ok: false, kind: "explain", reason: "daily_limit" });
+  }
+  console.log(JSON.stringify({
+    stage: "explain_call",
+    ip,
+    textLen: input.text.length,
+    chips: input.chips.length,
+    ask: !!input.ask,
+    followup: !!input.followup,
+  }));
+  const { docs, candidates } = await gatherDocs(input, MODELS[0]);
+  console.log(JSON.stringify({ stage: "explain_docs", candidates, docs: docs.length, ms: Date.now() - started }));
+  const base: Msg[] = [
+    { role: "system", content: buildExplainPrompt(input, docs) },
+    { role: "user", content: buildExplainUserMessage(input) },
+  ];
+  let lastReason = "upstream_failed";
+  let lastErrors: string[] | undefined;
+  let attempts = 0;
+  for (const model of MODELS) {
+    let messages = base;
+    for (let round = 0; round < 2; round++) {
+      const left = EXPLAIN_BUDGET_MS - (Date.now() - started);
+      if (left < 10_000) { lastReason = lastReason === "upstream_failed" ? "timeout" : lastReason; break; }
+      attempts++;
+      const res = await callModel(model, messages, EXPLAIN_TOOL, EXPLAIN_TOOL_NAME, {
+        maxTokens: 4000,
+        timeoutMs: Math.min(EXPLAIN_TIMEOUT_MS, left - 3_000),
+      });
+      if (res.kind === "http_error") {
+        lastReason = `http_${res.status}`;
+        console.log(JSON.stringify({ stage: "explain_upstream", model, status: res.status }));
+        break;
+      }
+      if (res.kind === "no_tool") {
+        lastReason = "no_tool_call";
+        console.log(JSON.stringify({ stage: "explain_no_tool", model }));
+        break;
+      }
+      const v = validateExplanation(res.args, input, docs);
+      if (v.ok) {
+        const vr = await verifySources(v.sections!, fetchPageText, docs);
+        console.log(JSON.stringify({
+          stage: "explain_ok",
+          model,
+          sections: v.sections!.length,
+          docs: docs.length,
+          sources: vr.total,
+          verified: vr.verified,
+          attempts,
+          ms: Date.now() - started,
+        }));
+        return json({
+          ok: true,
+          kind: "explain",
+          model,
+          sections: v.sections,
+          docs: docs.length,
+          verified: vr.verified,
+          sources: vr.total,
+          attempts,
+        });
+      }
+      lastReason = "validation_failed";
+      lastErrors = v.errors;
+      console.log(JSON.stringify({ stage: "explain_invalid", model, round, errors: v.errors }));
+      if (round === 0) {
+        messages = [
+          ...base,
+          res.assistant!,
+          {
+            role: "tool",
+            tool_call_id: res.toolCallId,
+            content: "校验没通过，请修正后重新调用 propose_explanation：\n- " + v.errors.join("\n- "),
+          },
+        ];
+      }
+    }
+    if (lastReason === "validation_failed") break;
+  }
+  return json({ ok: false, kind: "explain", reason: lastReason, errors: lastErrors, attempts });
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ ok: false, reason: "method_not_allowed" }, 405);
@@ -395,6 +626,7 @@ Deno.serve(async (req: Request) => {
   try { body = await req.json(); } catch { return json({ ok: false, reason: "bad_json" }, 400); }
   // 建议通道是独立请求类型，与记账通道共用限速与钥匙检查（都在上方）
   if (body.kind === "suggest") return await handleSuggest(body, ip);
+  if (body.kind === "explain") return await handleExplain(body, ip);
   const ctx = cleanContext(body);
   const history = cleanHistory(body.messages);
   if (!ctx || history.length === 0 || history[history.length - 1].role !== "user") {
