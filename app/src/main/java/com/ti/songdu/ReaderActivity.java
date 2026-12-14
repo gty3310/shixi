@@ -2004,7 +2004,7 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
         web.evaluateJavascript("setMarkRange(" + a + "," + b + "," + next + ")", null);
         Toast.makeText(this, next == NotesStore.MARK_NONE ? "已取消标色"
                 : "已标色 " + (b - a + 1) + " 句", Toast.LENGTH_SHORT).show();
-        exitSelection();
+        // 用户 2026-12-14 定：标色后不退出选句模式，留在原地可接着写笔记；点「完成」或 ✕ 才退出
     }
 
     /** 开始写／改一段的笔记：段首句已有笔记则带出原文（保存后改挂到这一段） */
@@ -2216,6 +2216,8 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
         public void sentence(int flatIdx) {
             runOnUiThread(() -> {
                 if (flatIdx < 0 || flatIdx >= book.flat.size()) return;
+                // 正在写笔记时点句不跳播放（用户 2026-12-14 批准随 v1.49.0 修：从笔记卡片进编辑态、选区未激活时原先会漏到播放）
+                if (editFirst >= 0) return;
                 // 选句模式里点句只改选区，不跳播放
                 if (inSelectionMode()) {
                     onSelectionTap(flatIdx);
