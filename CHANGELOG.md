@@ -44,6 +44,13 @@
 - 云端：先部署到独立的测试函数 `shixi-chat-staging` 用真实请求调通（见上），再上线。2026-12-12 已上线：`shixi-chat` version 2（ACTIVE、verify_jwt=false，源码＝提交 0631a37）；上线前后同一组记遍数用例（6 句：单篇、整本、缺书缺篇反问、闲聊、摆书清单、篇名序数）＋建议通道逐项一致，线上解读实测 15 秒、6 条出处核实 5 条；测试函数已删
 - 未做：真机界面实跑
 
+### 发布记录（2026-12-14）
+- 定版提交 67b16fd，tag v1.49.0；包体 43,260,943 字节，md5 `e07207bf0901c244533c02adf37bd5cb`，sha256 `eaef5f67d111658abbb58a937791d5120a700e2ccdaf99634e7120cf81be3bad`
+- 发版门全过：解包验钥匙（dex 内只检出时习 publishable key 一把）、签名指纹与 WORKFLOW.md 记录一致、`check_single_writer` 绿灯；用 App 携带的 publishable key 对生产 `shixi-chat` 冒烟：记遍数通道回 record 提案（阳货第十七 delta+1）、explain 通道 ok:true 正常返回
+- GitHub Release v1.49.0 已发布（APK＋update.json，资产大小回读一致）；Drive「_软件 / 时习 APP / 安装文件」已换版（file `1dmMtlgwkGocqPJKON2PVQfjzeMm76-lQ`，回读 size/md5 一致，旧版已删）
+- Gitee：Release（id 1452099）与 update.json 已建、latest 已指向 v1.49.0；APK 附件仍未落地（上行连接限制，与 v1.48.1/v1.48.2 同因），已并入定时任务 shixi-gitee-apk-retry（每 3 小时）一并重试；App 更新走 gitee→github 顺序，Gitee 缺包自动回落 GitHub，同学更新不受影响
+- 真机待验（发版时未验）：长按 480ms 手感与吞点按、选句连段/回缩手感、标色后留在选句模式再写笔记全程、键盘弹出时滚回可见、竖排染色与笔记标记位置、返回键顺序、导入文档内选句＋整段笔记、问 AI 时延、半屏网页高度与百度/谷歌切换
+
 ## [1.48.2] - 2026-12-08
 
 发布提交：e6e2edf · 对比：https://github.com/gty3310/shixi/compare/v1.48.1...v1.48.2 · 需求：用户 2026-12-08 亲定播放铁律——手机在播放其他音频、或麦克风开始被使用，弦歌立刻停播；两者都结束，自动续播。功能提交 PR #16（`487fcbc`，已合入 main）。纯修复版：只补播放打断的一路缺口，不动功能与记账。
