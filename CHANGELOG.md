@@ -19,6 +19,12 @@
 - `check_single_writer` 绿灯（不触遍数账）
 - 真机待验：点「速度」一次整板弹出、刻度与滑杆实际对位、磁吸手感、拖动 live 改速与松手定版、阅读页同面板、朗读源 3× 以上实际听感
 
+### 发布记录
+- 定版提交 7e2ebe1，tag v1.50.0；包 size 43,260,943、md5 `22e922cb3aeac4de526c772061b92702`、sha256 `d0b3335107dcafce6cb413971912b7e543ce775c5a8fc8ad04780414743a532a`、vc79
+- 发版门全过：aapt badging 79/1.50.0；dex 解包只检出 shixi publishable key 一把（前缀对得上）；签名指纹一致；用该 key 对生产 shixi-chat 双冒烟——记遍数回 ok:true＋record 提案，explain 回 ok:true＋sections（出处为 null、按「AI 概括」fail-closed）
+- GitHub Release v1.50.0 已发布（APK＋update.json 资产回读一致）；Drive「安装文件」已换版（file id `10teMvjCRQ0mjU56wpn_F-oQUd2cFsPnp`，回读一致，旧版 v1.49.0 已删）
+- Gitee：Release v1.50.0 已建（id 1518864）、update.json 已挂、latest 已指向 v1.50.0，APK 附件未落地（上行连接上限的老问题），已并入定时重试 shixi-gitee-apk-retry（四版版）
+
 ## [1.49.0] - 2026-12-14
 
 需求：用户 2026-12-12 定版阅读页「选句模式」（原型「弦歌 · 选句模式 UI 实例」）——多选几句后标色、写笔记；修掉系统选字浮层与底部面板盖住正文、笔记只挂首句、拼音被选上三处问题。
