@@ -37,9 +37,10 @@ public class Store {
     public final List<Track> tracks = new ArrayList<>();
     public JSONObject records = new JSONObject();
     public float speed = 1.0f;
-    /** v1.33.0 自定义倍速：customSpeed＝用户上次定的自定义值（0＝从未设过）；
-     *  speedCustom＝当前 speed 的来源是否为自定义——拖值恰等于预设档也算
-     *  自定义，亮钮只认来源、不认数值（SpeedPanelView 状态表 2/4） */
+    /** v1.33.0 自定义倍速字段；v1.50.0 一把杆后口径更新：customSpeed 仅为
+     *  旧 settings.json 兼容保留（不再写入新义，面板已无「回到上次自定义值」）；
+     *  speedCustom＝当前 speed 是否不在刻度上（自由值），由 SpeedPanelView
+     *  在每次定版时按 SpeedControl.isTickValue 落位 */
     public float customSpeed = 0f;
     public boolean speedCustom = false;
 

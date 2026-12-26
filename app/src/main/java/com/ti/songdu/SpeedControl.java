@@ -3,64 +3,127 @@ package com.ti.songdu;
 import java.util.Locale;
 
 /**
- * 倍速口径收口（v1.33.0）：预设档、自定义滑杆的范围/步进、量化、整档微吸附、
- * 显示格式——主页与阅读页共用这一份。旧实现两处各存一份 SPEEDS 常量
- * （MainActivity 与 ReaderActivity），口径靠人工同步，现收口为单一出处。
- * 纯逻辑、无 Android 依赖，可桌面单测（tools/speed_harness）。
+ * 倍速口径收口：倍速范围、滑杆映射、刻度、吸附、显示格式——主页与阅读页
+ * 共用这一份，纯逻辑、无 Android 依赖，可桌面单测（tools/speed_harness）。
+ *
+ * v1.50.0 分段对数滑杆（用户 2026-12-26 定版，UI 小样逐项核过）：
+ *  - 范围 0.5–8.0×；取消预设按钮排与「自定义」钮，只剩一把杆。
+ *  - 锚点钉死：杆长 0%＝0.5×、1/3＝1.0×、1/2＝1.5×、2/3＝2.0×、100%＝8.0×；
+ *    段内对数插值（走等距＝乘等比，手感均匀），低速段拉宽、高速段压窄。
+ *  - 刻度（杆上方一溜标注＋磁吸点＋－/＋ 跳格点，同一份 TICKS）：
+ *    0.5／0.75／1／1.5／2／3／4／5／6／7／8（用户亲删 1.25 与 2.5）。
+ *  - 弱磁吸：拖到某刻度 ±1% 杆长（SNAP_STEPS 格）内，值吸到该刻度；
+ *    拖出即脱开，不粘。
+ *  - 「自定义」不再是入口概念：速度落在刻度上就是刻度值，落在刻度外
+ *    就是自由值；Store.speedCustom 仅保留为「当前值不在刻度上」的标记，
+ *    供阅读页底栏重绘判据等旧消费者读取。
  */
 public final class SpeedControl {
 
-    /** 预设档（v1.33.0 起去掉 4.0×，末位换「自定义」钮，见 SpeedPanelView） */
-    public static final float[] PRESETS = {0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f};
-    public static final String[] PRESET_LABELS = {"0.75×", "1.0×", "1.25×", "1.5×", "2.0×", "3.0×"};
-
-    /** 自定义滑杆范围与步进（2026-11-26 冻结 0.5 起、步进 0.05；上限 v1.37.0
-     *  由 3.0 放开到 5.0——用户听熟后要更快，预设档仍最高 3.0，3.0 以上走自定义） */
     public static final float MIN = 0.5f;
-    public static final float MAX = 5.0f;
-    public static final float STEP = 0.05f;
-    /** 滑杆格数：(5.0−0.5)/0.05＝90（由范围推导，不再手写死数） */
-    public static final int SLIDER_STEPS = Math.round((MAX - MIN) / STEP);
+    public static final float MAX = 8.0f;
+
+    /** 刻度：标注、磁吸、－/＋跳格共用一份（顺序递增） */
+    public static final float[] TICKS =
+            {0.5f, 0.75f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f};
+    /** 刻度标注文案（短数字，杆上方只印数字防挤） */
+    public static final String[] TICK_LABELS =
+            {"0.5", "0.75", "1", "1.5", "2", "3", "4", "5", "6", "7", "8"};
+
+    /** 锚点：杆长比例 → 速度（分段对数的钉死点，曲线必须精确穿过） */
+    private static final double[] A_POS = {0.0, 1.0 / 3.0, 0.5, 2.0 / 3.0, 1.0};
+    private static final double[] A_VAL = {0.5, 1.0, 1.5, 2.0, 8.0};
+
+    /** 滑杆格数（分辨率）：300 格时低速段每格约 ×1.007、高段每格约 ×1.016 */
+    public static final int SLIDER_STEPS = 300;
+    /** 磁吸窗口：±3 格＝±1% 杆长 */
+    public static final int SNAP_STEPS = 3;
 
     private SpeedControl() {
     }
 
     public static float clamp(float v) {
+        if (Float.isNaN(v)) return 1f;
         return Math.max(MIN, Math.min(MAX, v));
     }
 
-    /** 量化到 0.05 网格并夹紧范围 */
-    public static float quantize(float v) {
-        return clamp(Math.round(clamp(v) / STEP) * STEP);
-    }
-
-    /** 整档微吸附：落在某预设档半步（0.025）内即吸到该档 */
-    public static float snap(float v) {
-        for (float p : PRESETS) {
-            if (Math.abs(v - p) <= STEP / 2f + 0.001f) return p;
+    /** 杆长比例（0–1）→ 速度：分段对数插值 */
+    public static double posToSpeed(double p) {
+        p = Math.max(0.0, Math.min(1.0, p));
+        for (int i = 0; i < A_POS.length - 1; i++) {
+            if (p <= A_POS[i + 1] || i == A_POS.length - 2) {
+                double t = (p - A_POS[i]) / (A_POS[i + 1] - A_POS[i]);
+                return A_VAL[i] * Math.pow(A_VAL[i + 1] / A_VAL[i], t);
+            }
         }
-        return v;
+        return MAX;
     }
 
-    /** 滑杆原始值 → 实际倍速：先量化、再微吸附（预设档都在网格上，吸附保证停得准） */
-    public static float fromSlider(float raw) {
-        return snap(quantize(raw));
+    /** 速度 → 杆长比例（0–1）：posToSpeed 的逆 */
+    public static double speedToPos(double v) {
+        v = Math.max(MIN, Math.min(MAX, v));
+        for (int i = 0; i < A_VAL.length - 1; i++) {
+            if (v <= A_VAL[i + 1] || i == A_VAL.length - 2) {
+                double t = Math.log(v / A_VAL[i]) / Math.log(A_VAL[i + 1] / A_VAL[i]);
+                return A_POS[i] + t * (A_POS[i + 1] - A_POS[i]);
+            }
+        }
+        return 1.0;
+    }
+
+    /** 某刻度的标准格位 */
+    public static int tickProgress(float tick) {
+        return (int) Math.round(speedToPos(tick) * SLIDER_STEPS);
     }
 
     public static int toProgress(float v) {
-        return Math.round((quantize(v) - MIN) / STEP);
+        return (int) Math.round(speedToPos(clamp(v)) * SLIDER_STEPS);
     }
 
+    /** 格位 → 速度：先按分段对数取值，格位落在某刻度磁吸窗口内则吸到该刻度 */
     public static float fromProgress(int progress) {
         int p = Math.max(0, Math.min(SLIDER_STEPS, progress));
-        return fromSlider(MIN + p * STEP);
+        for (float t : TICKS) {
+            if (Math.abs(p - tickProgress(t)) <= SNAP_STEPS) return t;
+        }
+        return (float) posToSpeed(p / (double) SLIDER_STEPS);
     }
 
-    public static boolean isPresetValue(float v) {
-        for (float p : PRESETS) {
-            if (Math.abs(v - p) < 0.01f) return true;
+    /** 任意速度值的弱磁吸：其格位在某刻度窗口内则吸到该刻度，否则原值夹紧返回 */
+    public static float snap(float v) {
+        float c = clamp(v);
+        int p = toProgress(c);
+        for (float t : TICKS) {
+            if (Math.abs(p - tickProgress(t)) <= SNAP_STEPS) return t;
+        }
+        return c;
+    }
+
+    /** 兼容旧调用名：滑杆原始速度值 → 实际倍速（夹紧＋弱磁吸） */
+    public static float fromSlider(float raw) {
+        return snap(raw);
+    }
+
+    public static boolean isTickValue(float v) {
+        for (float t : TICKS) {
+            if (Math.abs(v - t) < 0.001f) return true;
         }
         return false;
+    }
+
+    /** －/＋ 跳格：从 v 出发向 dir 方向的下一个刻度；无更外侧刻度时停在端点 */
+    public static float stepTarget(float v, int dir) {
+        if (dir > 0) {
+            for (float t : TICKS) {
+                if (t > v + 0.001f) return t;
+            }
+            return MAX;
+        } else {
+            for (int i = TICKS.length - 1; i >= 0; i--) {
+                if (TICKS[i] < v - 0.001f) return TICKS[i];
+            }
+            return MIN;
+        }
     }
 
     /** 显示格式：两位小数去尾零、至少留一位小数（1.35× / 1.5× / 2.0×） */
@@ -72,11 +135,8 @@ public final class SpeedControl {
         return s + "×";
     }
 
-    /** 钮面文案：预设值用预设标签，其余用 format */
+    /** 钮面文案 */
     public static String labelOf(float v) {
-        for (int i = 0; i < PRESETS.length; i++) {
-            if (Math.abs(v - PRESETS[i]) < 0.01f) return PRESET_LABELS[i];
-        }
         return format(v);
     }
 }
