@@ -22,6 +22,12 @@
 - 桌面：新增 `SpeedFallbackHarness` 23/23（退档阶梯＋跟读容差）；既有 harness 抽查不回退（见发布记录回填）
 - 未验（如实）：本机无 KVM、模拟器起不来，未做模拟器／真机验证。真机待验：5、6、7、8 倍外放与蓝牙各一遍，原声／AI 声、循环开关、单章／整书、息屏连播（报告第 8 节清单）
 
+### 发布记录（2026-12-28）
+- 提交 475315c 已推 main、tag v1.50.1；构建 `bash build-manual.sh` 全量通过（签名指纹自检一致），aapt badging 实测 versionCode 80 / versionName 1.50.1；包 size 43265039、md5 `3e9f2b0712db997ae647f5d352829a54`、sha256 `0aa3dbc715a821159c00a5b154a2e5781d5cbadb095271b93e78ce18370c9ea6`
+- 回归抽查：`SpeedFallbackHarness` 23/23、`SpeedControlHarness` 59/59、`tools/check_single_writer.sh` 绿灯（PassIntegrationHarness 需 org.json 桌面依赖、本机缺 jar 未跑，与既往基线无关的纯播放改动）
+- GitHub Release v1.50.1 已挂 APK＋update.json，匿名回读核对一致；Drive「_软件 / 时习 APP / 安装文件」已换为本版（弦歌-v1.50.1.apk，md5 回读一致），旧 v1.50.0 已移入回收站
+- **Gitee 欠账（如实）**：v1.50.1 的 Gitee Release 与 APK 附件未传，并入既有定时补传欠账（v1.48.1–v1.50.0 四版同样未落地）；App 内更新走 update.json 的 GitHub 源不受影响
+
 ## [1.50.0] - 2026-12-26
 
 需求：用户 2026-12-26 定版调速改版（UI 小样「时习调速板 UI 小样」逐项核过）：最高速提到 8×、滑杆不均匀——1/3 处 1×、中间 1.5×、2/3 处 2×；点「速度」一次同时弹出常用速度与调速板，不再先点「自定义」；随后追加：预设快捷按钮全去掉、只剩一把杆、刻度印在杆上方一溜、弱磁吸、刻度删 1.25 与 2.5、最高 8× 不要 10×。
