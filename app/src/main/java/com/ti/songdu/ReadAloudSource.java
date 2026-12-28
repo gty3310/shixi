@@ -4,8 +4,10 @@ import android.content.Context;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioTrack;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 
 import com.k2fsa.sherpa.onnx.GeneratedAudio;
 import com.k2fsa.sherpa.onnx.OfflineTts;
@@ -271,6 +273,7 @@ public final class ReadAloudSource {
                 // 不让作废的那一句再喂判定（否则旧句「读完」会被当成顺读越过）
                 main.post(() -> { if (alive && myGen == gen) listener.onSentenceStart(started); });
                 if (!writeAll(pcm, myGen)) continue;
+                padIfShort(myGen);
                 if (!drain(myGen)) continue;
                 int next = ReadAloudCursor.next(coord, f, LoopSettings.mode(ctx));
                 final int done = f;
@@ -331,14 +334,28 @@ public final class ReadAloudSource {
         return true;
     }
 
+    /** 这么久播放头一动不动（没暂停）＝声音通道没起来：报失败，不无声地等下去 */
+    private static final long STUCK_MS = 5000;
+
     /** 等这一句真正放完（播放头追上写入量） */
     private boolean drain(int myGen) throws InterruptedException {
+        long lastHead = -1;
+        long movedAt = SystemClock.uptimeMillis();
         while (true) {
+            boolean wasPaused = paused;
             if (!waitWhilePaused(myGen)) return false;
+            if (wasPaused) movedAt = SystemClock.uptimeMillis(); // 暂停的那段不算卡住
             AudioTrack t = track;
             if (t == null) return false;
             long head = t.getPlaybackHeadPosition() & 0xffffffffL;
             if (head >= written) return true;
+            long now = SystemClock.uptimeMillis();
+            if (head != lastHead) {
+                lastHead = head;
+                movedAt = now;
+            } else if (now - movedAt > STUCK_MS) {
+                throw new IllegalStateException("没有声音输出，请重新播放");
+            }
             Thread.sleep(30);
         }
     }
@@ -367,7 +384,7 @@ public final class ReadAloudSource {
     private AudioTrack newTrack(int rate) {
         int minBuf = AudioTrack.getMinBufferSize(rate,
                 AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT);
-        return new AudioTrack.Builder()
+        AudioTrack t = new AudioTrack.Builder()
                 .setAudioAttributes(new AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_MEDIA)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
@@ -380,6 +397,21 @@ public final class ReadAloudSource {
                 .setBufferSizeInBytes(Math.max(minBuf, rate * 4 / 2))
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build();
+        // 新建的流默认要写满整个缓冲（约半秒）才开始出声，而本类是一句放完才写下一句：
+        // 高倍速下短句合成出来不到半秒，写不满就永远不响、也永远等不到放完。
+        // 门槛降到 50ms，短句也能响。更早的系统没有这个开关，改为句尾补静音写满（padIfShort）。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try { t.setStartThresholdInFrames(Math.max(1, rate / 20)); } catch (Exception ignored) { }
+        }
+        return t;
+    }
+
+    /** 安卓 12 以前：这条流还没响起来、写入量又不满缓冲时，补静音把它推起来 */
+    private void padIfShort(int myGen) throws InterruptedException {
+        AudioTrack t = track;
+        if (t == null || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return;
+        long lack = t.getBufferSizeInFrames() - written;
+        if (lack > 0) writeAll(new float[(int) lack], myGen);
     }
 
     private void fail(String msg) {

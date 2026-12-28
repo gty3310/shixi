@@ -1225,7 +1225,8 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
             btnRToggle.setText(toggleLabel);
             if (inSelectionMode()) refreshSelectionButtons();
         }
-        String speedLabel = speedLabelOf(store.speed);
+        // 实际在放的速度：手机收不下、退了档时写退到的那一档
+        String speedLabel = speedLabelOf(svc == null ? store.speed : svc.playingSpeed());
         // v1.33.0：变更键带上来源标记——数值没变、来源变了（如预设 1.5 改成
         // 自定义 1.5）也要刷新面板的亮钮归属（状态表 4：只认来源）
         String speedKey = speedLabel + (store.speedCustom ? "|c" : "|p");

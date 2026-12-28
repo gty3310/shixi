@@ -156,7 +156,12 @@ public final class SpeedPanelView extends LinearLayout {
     }
 
     private void showValue(float v) {
-        valueLabel.setText(SpeedControl.format(v));
+        // 选的和实际在放的不一样（手机收不下、退了档）时两个都写出来
+        PlayerService svc = PlayerService.instance;
+        float real = svc == null || dragging ? v : svc.playingSpeed();
+        valueLabel.setText(real < v
+                ? SpeedControl.format(v) + "（手机放不了，现在是 " + SpeedControl.format(real) + "）"
+                : SpeedControl.format(v));
         tickLabels.setActive(v);
     }
 
