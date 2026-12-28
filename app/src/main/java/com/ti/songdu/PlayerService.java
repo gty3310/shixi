@@ -2312,6 +2312,13 @@ public class PlayerService extends Service {
     }, new PlaybackStarter.Listener() {
         @Override
         public void onSettled(float want, float got) {
+            // 每次装载、每种落定只记一行：跟读逐段起播不刷屏
+            String key = loadGen + "|" + want + "|" + got;
+            if (!key.equals(settledLogged)) {
+                settledLogged = key;
+                PassDiagLog.log(PlayerService.this, "PLAY_SPEED want=" + want + " got=" + got
+                        + " out=" + outputKind() + " track=" + (current == null ? "-" : current.id));
+            }
             noticeSpeed(want, got);
         }
 
@@ -2402,6 +2409,7 @@ public class PlayerService extends Service {
     }
 
     private String speedNoticed = "";
+    private String settledLogged = "";
 
     /** 退了档就说一声；同一个退法只说一次，不每篇都弹 */
     private void noticeSpeed(float want, float got) {
