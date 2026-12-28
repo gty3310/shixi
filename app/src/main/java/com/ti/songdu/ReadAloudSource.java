@@ -331,14 +331,39 @@ public final class ReadAloudSource {
         return true;
     }
 
-    /** 等这一句真正放完（播放头追上写入量） */
+    /** 等这一句真正放完（播放头追上写入量）。
+     *  v1.50.1：加停滞兜底——短句写不满起播门槛时播放头永远不动，旧写法
+     *  会在这里无限等、一直不出声。播放头停滞超过 800ms 就补一段静音把
+     *  缓冲写满逼它开播；总等待超过 5 秒按读完处理，绝不死等。 */
     private boolean drain(int myGen) throws InterruptedException {
+        long lastHead = -1;
+        long lastProgressAt = System.currentTimeMillis();
+        long startedAt = lastProgressAt;
+        boolean padded = false;
         while (true) {
             if (!waitWhilePaused(myGen)) return false;
             AudioTrack t = track;
             if (t == null) return false;
             long head = t.getPlaybackHeadPosition() & 0xffffffffL;
             if (head >= written) return true;
+            long now = System.currentTimeMillis();
+            if (head != lastHead) {
+                lastHead = head;
+                lastProgressAt = now;
+            } else if (!padded && now - lastProgressAt > 800 && written > head) {
+                padded = true;
+                // 补静音写满缓冲（帧数按当前写入量与一整个缓冲之差估算）
+                float[] silence = new float[CHUNK];
+                long need = written - head + CHUNK;
+                for (long left = need; left > 0 && alive && myGen == gen; ) {
+                    int n = (int) Math.min(CHUNK, left);
+                    int w = t.write(silence, 0, n, AudioTrack.WRITE_NON_BLOCKING);
+                    if (w <= 0) break;
+                    written += w;
+                    left -= w;
+                }
+            }
+            if (now - startedAt > 5000) return true;
             Thread.sleep(30);
         }
     }
@@ -360,7 +385,7 @@ public final class ReadAloudSource {
         written = 0;
         sentStart = 0;
         sentLen = 0;
-        track = newTrack(rate);
+        track = newTrackWithLowThreshold(rate);
         if (!paused) track.play();
     }
 
@@ -380,6 +405,16 @@ public final class ReadAloudSource {
                 .setBufferSizeInBytes(Math.max(minBuf, rate * 4 / 2))
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build();
+    }
+
+    /** v1.50.1：建轨后把起播门槛降到 1 帧（安卓 12+）——默认门槛是写满
+     *  整个缓冲才出声，短句永远写不满、高倍速下短句占比更高（Guild #20）。 */
+    private AudioTrack newTrackWithLowThreshold(int rate) {
+        AudioTrack t = newTrack(rate);
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            try { t.setStartThresholdInFrames(1); } catch (Exception ignored) { }
+        }
+        return t;
     }
 
     private void fail(String msg) {

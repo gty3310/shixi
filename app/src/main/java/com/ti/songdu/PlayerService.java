@@ -167,6 +167,12 @@ public class PlayerService extends Service {
      */
     private boolean boundaryHandled;
     private long boundaryHandledAt;
+    // v1.50.1 高倍速修复：实际生效倍速（被设备拒绝时按刻度退档后的值）、
+    // 退档提示只弹一次（恢复到目标速后复位）、出错自恢复次数（每次装载清零）
+    private float effectiveSpeed = 1f;
+    private boolean speedCapNotified;
+    private int mpErrorRecoveryUsed;
+    private float speedRetryOverride;
     private int passSavedRev = -1;
     private String chapterBookId = null;
     /** 当前曲目内容包章界（音频轴、已按 scale 缩放）与全局章序号偏移（论语单篇曲目 = 篇序） */
@@ -1266,8 +1272,11 @@ public class PlayerService extends Service {
         // v1.8.1 容差与段末判定都按实际停止点（同节内已延长到下一段起点）：
         // 若还按 foEnd+300 判越界，同节句间停顿 >300ms 时会在延长区被误判 seek 而跳段。
         // v1.8.6 判定点改经 effStop() 现算（原值 −按倍速公式的提前量），容差基准同步
+        // v1.50.1：容差跟着倍速走（50ms 轮询一拍走过的音频＝50×倍速 ms，
+        // 写死 300ms 时 7、8 倍会把正常推进误判成外部 seek、滑过该停的段）
         long stop = effStop(followIndex);
-        if (pos < foStart[followIndex] - 300 || pos > stop + 300) {
+        long followTol = SpeedFallback.followToleranceMs(store.speed);
+        if (pos < foStart[followIndex] - followTol || pos > stop + followTol) {
             // 位置被外部 seek 拉出当前句范围（seek 入口已同步过，这里是兜底）：重新同步
             int idx = followIndexForPosition(pos);
             if (idx < 0) {
@@ -1343,13 +1352,7 @@ public class PlayerService extends Service {
         if (mp != null && prepared) {
             seekToPosition(foStart[next]); // 内部会按落点再同步一次（结果与此处一致）
             if (!playing) {
-                requestFocus();
-                applySpeed();
-                try {
-                    mp.start();
-                } catch (Exception ignored) {
-                }
-                playing = true;
+                startPlayer("follow-advance");
             }
             // v1.8.5 调试采样（旁路）：记下本次恢复的目标起点，followStep 的
             // 首个位置样本与它作差得落点误差（只记目标，不改 seek/start 行为）
@@ -1729,16 +1732,18 @@ public class PlayerService extends Service {
             configurePlayer(noteMp);
             noteMp.setDataSource(noteAudioFile.getAbsolutePath());
             noteMp.setOnPreparedListener(p -> {
-                try {
-                    p.setPlaybackParams(p.getPlaybackParams().setSpeed(store.speed));
-                } catch (Exception ignored) {
-                }
                 noteState = NOTE_SPEAKING;
                 ncTracker.markSpeaking();
                 try {
-                    p.start();
+                    p.start(); // v1.50.1：先开播再设倍速，同正文口径
                 } catch (Exception ignored) {
                     handler.post(this::concludeNote);
+                }
+                try {
+                    p.setPlaybackParams(p.getPlaybackParams().setSpeed(store.speed));
+                } catch (Exception e) {
+                    PassDiagLog.log(this, "SPEED_REJECT src=note want=" + store.speed
+                            + " ex=" + e.getClass().getSimpleName());
                 }
                 notifyState();
             });
@@ -1771,13 +1776,7 @@ public class PlayerService extends Service {
      *  不走 resume() 本身——那里有跟读 gap 与「念注中跳过」的分支，会绕回来 */
     private void resumeMainAfterNote() {
         if (mp != null && prepared && current != null) {
-            requestFocus();
-            applySpeed();
-            try {
-                mp.start();
-            } catch (Exception ignored) {
-            }
-            playing = true;
+            startPlayer("note-resume");
         }
     }
 
@@ -2188,10 +2187,8 @@ public class PlayerService extends Service {
                 notifyState();
                 return;
             }
-            requestFocus();
-            applySpeed(); // 每次 start 前重新应用倍速（completion/reset 后参数会失效）
-            p.start();
-            playing = true;
+            mpErrorRecoveryUsed = 0; // 装载成功：出错自恢复次数重新计
+            startPlayer("prepared"); // v1.50.1：先开播再设倍速（先设高倍速会被设备拒绝、播放器直接出错）
             updateNotification();
             notifyState();
         });
@@ -2207,20 +2204,58 @@ public class PlayerService extends Service {
                 finishFollowPass();
                 return;
             }
-            // 章采样已经记过并回绕/停下时，这声播完是同一遍的回声。
+            // 章采样已经记过并回绕时，这声播完可能是同一遍的回声（v1.50.1：
+            // 去掉旧 1200ms 时间窗——高倍速下真实时间被压缩、时间窗不可靠）。
+            // 看播放器真态：还在播＝回声，忽略；真停了＝回绕的 seek 没能让它
+            // 重新响，替它起播续下一遍（账已在章界记过，不重复记）。
             if (boundaryHandled) {
                 boundaryHandled = false;
-                // 回绕之后马上送来的播完是同一遍的回声。下一遍真正播完会晚得多，照常记。
-                if (SystemClock.uptimeMillis() - boundaryHandledAt < 1200) return;
+                boolean stillPlaying = false;
+                try { stillPlaying = p.isPlaying(); } catch (Exception ignored) { }
+                PassDiagLog.log(this, "COMPLETE handled="
+                        + (stillPlaying ? "echo-ignored" : "wrap-resume"));
+                if (stillPlaying) return;
+                playing = true;
+                startPlayer("wrap-resume");
+                updateNotification();
+                notifyState();
+                return;
             }
             // 先落账，再问念注。注可以押后「接下来播哪」，不能押后「这一遍算不算」。
             handleTrackCompletion();
         });
         mp.setOnErrorListener((p, what, extra) -> {
+            // v1.50.1：出错不再静默——记诊断流水、保住位置、自恢复一次
+            long pos = 0;
+            try { pos = p.getCurrentPosition(); } catch (Exception ignored) { }
+            if (current != null && pos > 0) current.positionMs = pos;
+            PassDiagLog.log(this, "MP_ERROR what=" + what + " extra=" + extra
+                    + " speed=" + store.speed + " pos=" + pos
+                    + " track=" + (current == null ? "-" : current.id));
             prepared = false;
             preparing = false;
             restarting = false;
             playing = false;
+            if (current != null && pos > 0) saveCurrentPosition();
+            if (current != null && mpErrorRecoveryUsed < 1) {
+                mpErrorRecoveryUsed++;
+                float lower = SpeedFallback.stepDown(store.speed, effectiveSpeed);
+                if (lower > 0) speedRetryOverride = lower;
+                final Track t = current;
+                handler.postDelayed(() -> {
+                    if (current != t || t == null) return;
+                    resumeSavedOnLoad = true;
+                    resumeSavedTrackId = t.id;
+                    playTrack(t);
+                    if (current != t) {
+                        resumeSavedOnLoad = false;
+                        resumeSavedTrackId = null;
+                    }
+                }, 300);
+                Toast.makeText(this, "播放出错，正在自动恢复", Toast.LENGTH_SHORT).show();
+            } else {
+                Toast.makeText(this, "播放出错，已停下", Toast.LENGTH_SHORT).show();
+            }
             updateNotification();
             notifyState();
             return true;
@@ -2511,10 +2546,7 @@ public class PlayerService extends Service {
         }
         if (current != null && current.id.equals(t.id) && prepared) {
             if (!playing) {
-                requestFocus();
-                applySpeed();
-                mp.start();
-                playing = true;
+                startPlayer("playTrack-same");
             }
             updateNotification();
             notifyState();
@@ -2641,13 +2673,7 @@ public class PlayerService extends Service {
                 if (!cpSetupArmed) chapterPlayback = false; // v1.21.0 点句起读退出章级播放态
                 seekToPosition(posMs);
                 if (!playing) {
-                    requestFocus();
-                    applySpeed();
-                    try {
-                        mp.start();
-                    } catch (Exception ignored) {
-                    }
-                    playing = true;
+                    startPlayer("playTrackAt");
                 }
                 updateNotification();
                 notifyState();
@@ -2741,10 +2767,7 @@ public class PlayerService extends Service {
             return;
         }
         if (mp != null && prepared && !playing) {
-            requestFocus();
-            applySpeed();
-            mp.start();
-            playing = true;
+            startPlayer("resume");
             updateNotification();
             notifyState();
         } else if (!prepared && !preparing) {
@@ -2885,16 +2908,97 @@ public class PlayerService extends Service {
     public void applySpeedLive(float s) {
         store.speed = s;
         if (readAloudActive()) readAloud.setSpeed(s);
-        applySpeed();
+        // v1.50.1：暂停时只记参数、不碰播放器——暂停态设非零倍速按官方文档
+        // 等于 start()，会自己响起来；起播时 startPlayer 会在开播后设速
+        boolean playerPlaying = false;
+        try { playerPlaying = mp != null && mp.isPlaying(); } catch (Exception ignored) { }
+        if (playerPlaying) applySpeed();
     }
 
-    private void applySpeed() {
-        if (mp != null && prepared) {
-            try {
-                mp.setPlaybackParams(mp.getPlaybackParams().setSpeed(store.speed));
-            } catch (Exception ignored) {
-            }
+    /** v1.50.1 起播唯一入口：先 start() 让声音通道以 1 倍开起来，再设目标
+     *  倍速并核对；被拒绝就按刻度退档重试，退到能播为止。旧写法六处都是
+     *  「先设倍速再 start」，高倍速被设备拒绝时播放器直接进出错状态、
+     *  一声不出、播完也接不上（Guild #20）。 */
+    private void startPlayer(String src) {
+        if (mp == null) return;
+        requestFocus();
+        try {
+            mp.start();
+        } catch (Exception e) {
+            PassDiagLog.log(this, "PLAY_START src=" + src + " start-failed ex="
+                    + e.getClass().getSimpleName());
         }
+        playing = true;
+        float eff = applySpeed();
+        boolean alive = false;
+        try { alive = mp.isPlaying(); } catch (Exception ignored) { }
+        PassDiagLog.log(this, "PLAY_START src=" + src + " want=" + store.speed
+                + " got=" + eff + " playing=" + alive
+                + " track=" + (current == null ? "-" : current.id));
+        if (!alive) {
+            float lower = SpeedFallback.stepDown(store.speed, eff);
+            if (lower > 0) {
+                speedRetryOverride = lower;
+                try { mp.start(); } catch (Exception ignored) { }
+                applySpeed();
+                speedRetryOverride = 0;
+                try { alive = mp.isPlaying(); } catch (Exception ignored) { }
+            }
+            if (!alive) playing = false;
+        }
+    }
+
+    /** 设倍速并核对读回值；异常或读回对不上就按刻度退一档再试。
+     *  返回实际生效倍速；用户选的倍速（store.speed）照存不改，退档会明示。
+     *  退档只影响本次播放的实际速度，各处时长/位置换算仍按 store.speed
+     *  的既有口径（已知取舍：退档时跟读提前量等按选定倍速算，宁可略早停）。 */
+    private float applySpeed() {
+        float want = speedRetryOverride > 0 ? speedRetryOverride : store.speed;
+        if (mp == null || !prepared) {
+            effectiveSpeed = want;
+            return effectiveSpeed;
+        }
+        float tried = want;
+        while (true) {
+            try {
+                mp.setPlaybackParams(mp.getPlaybackParams().setSpeed(tried));
+                float got = mp.getPlaybackParams().getSpeed();
+                if (Math.abs(got - tried) < 0.01f) {
+                    effectiveSpeed = tried;
+                    break;
+                }
+                PassDiagLog.log(this, "SPEED_REJECT want=" + tried + " got=" + got);
+            } catch (Exception e) {
+                PassDiagLog.log(this, "SPEED_REJECT want=" + tried
+                        + " ex=" + e.getClass().getSimpleName());
+            }
+            float lower = SpeedFallback.stepDown(want, tried);
+            if (lower <= 0) {
+                effectiveSpeed = tried;
+                break;
+            }
+            tried = lower;
+        }
+        if (effectiveSpeed < want - 0.01f) {
+            if (!speedCapNotified) {
+                speedCapNotified = true;
+                Toast.makeText(this, "当前输出最高只能到 " + trimSpeed(effectiveSpeed)
+                        + "×，已按这个速度播放", Toast.LENGTH_LONG).show();
+            }
+        } else {
+            speedCapNotified = false;
+        }
+        return effectiveSpeed;
+    }
+
+    private static String trimSpeed(float v) {
+        return v == Math.floor(v) ? String.valueOf((int) v)
+                : String.valueOf(v);
+    }
+
+    /** v1.50.1：实际生效倍速（退档后可能低于用户选的 store.speed） */
+    public float getEffectiveSpeed() {
+        return effectiveSpeed;
     }
 
     // v1.20.2 改速内部重启的播放器落地（编排在纯逻辑类 SpeedRestarter）：
