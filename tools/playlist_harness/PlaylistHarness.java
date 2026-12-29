@@ -32,24 +32,44 @@ public class PlaylistHarness {
 
     static Playlist make(int first, int last, int times, Playlist.Order order) {
         if (last < first) return null;
-        return Playlist.create("id1", "论语", "篇", "lunyu",
-                java.util.stream.IntStream.rangeClosed(first, last).toArray(), times, order, TOTALS);
+        List<Playlist.Item> items = new ArrayList<>();
+        for (int c = first; c <= last; c++) items.add(it(c));
+        return Playlist.create("id1", NAMES, items, times, order, TOTALS);
     }
+
+    static Playlist.Item it(int chapter) {
+        return new Playlist.Item("lunyu", chapter);
+    }
+
+    static final Playlist.Names NAMES = new Playlist.Names() {
+        public String title(String b) {
+            return b.equals("lunyu") ? "论语" : "大学";
+        }
+
+        public String unit(String b) {
+            return b.equals("lunyu") ? "篇" : "章";
+        }
+    };
 
     static String order(Playlist p) {
         List<Integer> out = new ArrayList<>();
-        for (int s = 0; s < p.steps(); s++) out.add(p.chapterAt(s));
+        for (int s = 0; s < p.steps(); s++) out.add(p.itemAt(s).chapter);
         return out.toString();
+    }
+
+    static int indexOf(Playlist p, int chapter) {
+        for (int i = 0; i < p.size(); i++) if (p.item(i).chapter == chapter) return i;
+        return -1;
     }
 
     /** 从点某篇起按列表播到停，返回播过的篇序；每播一篇记一遍 */
     static String run(Playlist p, int from) {
         List<Integer> played = new ArrayList<>();
         boolean skipDone = !p.finished(TOTALS);
-        int step = p.startStep(from, TOTALS);
+        int step = p.startStep(indexOf(p, from), TOTALS);
         while (step >= 0 && played.size() < 100) {
-            played.add(p.chapterAt(step));
-            read(p.chapterAt(step));
+            played.add(p.itemAt(step).chapter);
+            read(p.itemAt(step).chapter);
             step = p.nextStep(step, skipDone, TOTALS);
         }
         return played.toString();
@@ -108,21 +128,28 @@ public class PlaylistHarness {
         check("存取最多 100 个", back.size() == 100);
         Playlist s2 = back.get(0);
         check("存取保真", s2.name.equals(s.name) && s2.order == s.order && s2.times == 2
-                && s2.size() == 3 && s2.chapter(0) == 1 && s2.chapter(2) == 3 && s2.done(1, TOTALS) == 0);
+                && s2.size() == 3 && s2.item(0).chapter == 1 && s2.item(2).chapter == 3 && s2.done(0, TOTALS) == 0);
         check("坏数据不炸", Playlist.parseAll("oops").isEmpty()
                 && Playlist.parseAll("[{}, 1, {\"id\":\"x\"}]").isEmpty());
 
         ledger.clear();
-        Playlist gap = Playlist.create("g", "论语", "篇", "lunyu", new int[]{8, 5, 7, 8},
+        Playlist gap = Playlist.create("g", NAMES, Arrays.asList(it(7), it(8), it(5), it(8)),
                 2, Playlist.Order.ROUNDS, TOTALS);
-        check("不连续：排序去重", order(gap).equals("[5, 7, 8, 5, 7, 8]") && !gap.contains(6));
-        check("不连续起名", gap.name.equals("《论语》第6、8–9篇 ×2"));
-        check("不连续播放", run(gap, 7).equals("[7, 8, 5, 7, 8]") && !gap.finished(TOTALS));
+        check("不连续：按给定先后、去重", order(gap).equals("[7, 8, 5, 7, 8, 5]") && gap.size() == 3);
+        check("不连续起名", gap.name.equals("《论语》第8–9、6篇 ×2"));
+        check("不连续播放", run(gap, 8).equals("[8, 5, 7, 8, 5]") && !gap.finished(TOTALS));
+        Playlist cross = Playlist.create("x", NAMES, Arrays.asList(it(5), new Playlist.Item("daxue", 5),
+                it(7)), 1, Playlist.Order.PER_CHAPTER, TOTALS);
+        check("跨书：同篇号不同书是两篇", cross.size() == 3 && cross.mixed()
+                && cross.itemAt(1).bookId.equals("daxue"));
+        check("跨书起名", cross.name.equals("《论语》第6篇＋《大学》第6章＋《论语》第8篇 ×1"));
+        check("跨书存取", Playlist.parseAll(Playlist.toJsonAll(Arrays.asList(cross))).get(0)
+                .item(1).equals(cross.item(1)));
         check("不连续存取", order(Playlist.parseAll(Playlist.toJsonAll(Arrays.asList(gap))).get(0))
                 .equals(order(gap)));
         List<Playlist> old = Playlist.parseAll("[{\"id\":\"o\",\"name\":\"旧\",\"bookId\":\"lunyu\","
                 + "\"first\":5,\"last\":6,\"times\":1,\"order\":\"rounds\",\"base\":[0,0]}]");
-        check("读得出 1.51.0 的列表", old.size() == 1 && order(old.get(0)).equals("[5, 6]"));
+        check("读得出 1.51.0 的列表", old.size() == 1 && order(old.get(0)).equals("[5, 6]") && old.get(0).item(0).bookId.equals("lunyu"));
 
         planner();
 
@@ -138,16 +165,22 @@ public class PlaylistHarness {
         String req = AiPassPlanner.buildRequestJson("读论语", today, cat, null, null);
         check("请求声明 features", req.contains("\"features\":[\"playlist\",\"playlist_ranges\"]"));
 
-        String ok = "{\"ok\":true,\"action\":\"make_playlist\",\"reply\":\"好\",\"proposal\":"
-                + "{\"bookRef\":2,\"ranges\":[{\"fromChapterRef\":3,\"toChapterRef\":3},{\"fromChapterRef\":5,\"toChapterRef\":5}],\"times\":2,\"order\":\"rounds\"}}";
+        String ok = "{\"ok\":true,\"action\":\"make_playlist\",\"reply\":\"好\",\"proposal\":{\"lists\":["
+                + "{\"ranges\":[{\"bookRef\":2,\"fromChapterRef\":5,\"toChapterRef\":5},"
+                + "{\"bookRef\":1,\"fromChapterRef\":1,\"toChapterRef\":2}],\"times\":2,\"order\":\"rounds\"},"
+                + "{\"ranges\":[{\"bookRef\":2,\"fromChapterRef\":3,\"toChapterRef\":3}],\"times\":30,"
+                + "\"order\":\"per_chapter\"}]}}";
         AiPassPlanner.Result r = AiPassPlanner.plan(ok, cat, today, (b, c, d) -> 0);
-        check("提案解析", r.kind == AiPassPlanner.Result.Kind.PLAYLIST
-                && r.playlist.bookId.equals("lunyu") && Arrays.equals(r.playlist.chapters, new int[]{0, 2})
-                && r.playlist.times == 2 && r.playlist.order == Playlist.Order.ROUNDS);
+        check("提案解析：两个列表、跨书按给定先后", r.kind == AiPassPlanner.Result.Kind.PLAYLIST
+                && r.playlists.size() == 2
+                && r.playlists.get(0).items.equals(Arrays.asList(new Playlist.Item("lunyu", 2),
+                        new Playlist.Item("daxue", 0), new Playlist.Item("daxue", 1)))
+                && r.playlists.get(0).times == 2 && r.playlists.get(0).order == Playlist.Order.ROUNDS
+                && r.playlists.get(1).times == 30);
         String[] bad = {
-                ok.replace("\"fromChapterRef\":3", "\"fromChapterRef\":1"), // 别书的篇
+                ok.replace("\"fromChapterRef\":5", "\"fromChapterRef\":1"), // 别书的篇
                 ok.replace("\"toChapterRef\":5", "\"toChapterRef\":9"),
-                ok.replace("\"times\":2", "\"times\":0"),
+                ok.replace("\"times\":30", "\"times\":0"), // 第二个坏，整单丢
                 ok.replace("rounds", "random"),
                 ok.replace("\"bookRef\":2", "\"bookRef\":7"),
         };

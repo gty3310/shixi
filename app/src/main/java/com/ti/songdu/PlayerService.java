@@ -88,10 +88,10 @@ public class PlayerService extends Service {
     public static final String EXTRA_CH_INDEX = "ch_index";
     public static final String EXTRA_CH_START = "ch_start";
     public static final String EXTRA_CH_END = "ch_end";
-    /** 播放列表：从 EXTRA_LIST_CHAPTER 那一篇起按列表顺序往下播（再点正在播的那篇＝暂停/继续） */
+    /** 播放列表：从 EXTRA_LIST_INDEX 那一篇起按列表顺序往下播（再点正在播的那篇＝暂停/继续） */
     public static final String ACTION_PLAY_PLAYLIST = "com.ti.songdu.PLAY_PLAYLIST";
     public static final String EXTRA_LIST_ID = "list_id";
-    public static final String EXTRA_LIST_CHAPTER = "list_chapter";
+    public static final String EXTRA_LIST_INDEX = "list_chapter";
     public static final String ACTION_SEEK_TO = "com.ti.songdu.SEEK_TO";
     public static final String ACTION_SEEK_REL = "com.ti.songdu.SEEK_REL";
     /** v1.10.0：仅要求服务把悬浮播放控件拉起来（MainActivity 打开/授权回来时发），不带播放语义 */
@@ -680,29 +680,31 @@ public class PlayerService extends Service {
     /** 此刻是否还在按列表播：别的入口换了曲目或章节、开了跟读，这里自然失效，不用逐处取消 */
     private boolean listRunActive() {
         return listRun != null && chapterPlayback && !followEnabled
-                && listRun.bookId.equals(cpBookId)
-                && cpChapterGlobal == listRun.chapterAt(listStep);
+                && listRun.itemAt(listStep).equals(new Playlist.Item(
+                        cpBookId == null ? "" : cpBookId, cpChapterGlobal));
     }
 
     public String playingListId() {
         return listRunActive() ? listRun.id : null;
     }
 
-    public int playingListChapter() {
-        return listRunActive() ? cpChapterGlobal : -1;
+    /** 正在播列表里的第几篇；没在按列表播返回 -1 */
+    public int playingListIndex() {
+        return listRunActive() ? listRun.indexAt(listStep) : -1;
     }
 
-    private void playList(String listId, int chapterIndex) {
-        if (listRunActive() && listRun.id.equals(listId) && cpChapterGlobal == chapterIndex) {
+    private void playList(String listId, int index) {
+        if (listRunActive() && listRun.id.equals(listId) && listRun.indexAt(listStep) == index) {
             toggle();
             return;
         }
         Playlist p = PlaylistStore.find(this, listId);
         if (p == null) return;
         Playlist.Totals totals = PlaylistStore.totals(this);
-        int step = p.startStep(chapterIndex, totals);
+        int step = p.startStep(index, totals);
         if (step < 0) return;
-        ChapterTarget target = ChapterTarget.find(this, store, p.bookId, chapterIndex);
+        Playlist.Item item = p.item(index);
+        ChapterTarget target = ChapterTarget.find(this, store, item.bookId, item.chapter);
         if (target == null) {
             Toast.makeText(this, "这一篇还没有音频", Toast.LENGTH_SHORT).show();
             return;
@@ -714,7 +716,7 @@ public class PlayerService extends Service {
         listRun = p;
         listStep = step;
         listSkipDone = !p.finished(totals);
-        playChapter(target.track, p.bookId, chapterIndex, target.startMs, target.endMs);
+        playChapter(target.track, item.bookId, item.chapter, target.startMs, target.endMs);
     }
 
     /**
@@ -731,7 +733,8 @@ public class PlayerService extends Service {
         ChapterTarget target = null;
         int next = listStep;
         while ((next = listRun.nextStep(next, listSkipDone, totals)) >= 0) {
-            target = ChapterTarget.find(this, store, listRun.bookId, listRun.chapterAt(next));
+            target = ChapterTarget.find(this, store,
+                    listRun.itemAt(next).bookId, listRun.itemAt(next).chapter);
             if (target != null) break; // 没音频的篇跳过
         }
         if (next < 0 || target == null) {
@@ -741,7 +744,8 @@ public class PlayerService extends Service {
             return LIST_END;
         }
         listStep = next;
-        int chapter = listRun.chapterAt(next);
+        Playlist.Item item = listRun.itemAt(next);
+        int chapter = item.chapter;
         boundaryEcho.held();
         if (current != null && current.id.equals(target.track.id) && prepared && mp != null) {
             cpChapterGlobal = chapter;
@@ -750,7 +754,7 @@ public class PlayerService extends Service {
             cpEndMs = target.endMs;
             wrapToChapterStart(cpChapterLocal);
         } else {
-            playChapter(target.track, listRun.bookId, chapter, target.startMs, target.endMs);
+            playChapter(target.track, item.bookId, chapter, target.startMs, target.endMs);
         }
         return LIST_NEXT;
     }
@@ -3684,7 +3688,7 @@ public class PlayerService extends Service {
                     break;
                 case ACTION_PLAY_PLAYLIST:
                     playList(intent.getStringExtra(EXTRA_LIST_ID),
-                            intent.getIntExtra(EXTRA_LIST_CHAPTER, -1));
+                            intent.getIntExtra(EXTRA_LIST_INDEX, -1));
                     break;
                 case ACTION_PLAY_CHAPTER: {
                     listRun = null; // 单点某一篇＝退出列表播放

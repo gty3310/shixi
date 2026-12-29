@@ -103,20 +103,20 @@ const playlistSchema = {
   },
 };
 
-/** 认得「几段」的 App 拿到的提案形状：起止篇换成 ranges。 */
+/** 认得「几段」的 App 拿到的提案形状：起止篇换成 ranges，每段自带书，可以跨书。 */
 const playlistRangesSchema = {
   ...playlistSchema,
-  required: ["bookRef", "ranges", "times", "order"],
+  required: ["ranges", "times", "order"],
   properties: {
-    bookRef: playlistSchema.properties.bookRef,
     ranges: {
       type: "array",
-      description: "要读的篇，同一本书里的一段或几段（可以不连续，如第6篇和第8到20篇＝两段）",
+      description: "要读的篇，一段或几段，按用户说的先后排；可以不连续，也可以来自不同的书",
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["fromChapterRef", "toChapterRef"],
+        required: ["bookRef", "fromChapterRef", "toChapterRef"],
         properties: {
+          bookRef: playlistSchema.properties.bookRef,
           fromChapterRef: playlistSchema.properties.fromChapterRef,
           toChapterRef: playlistSchema.properties.toChapterRef,
         },
@@ -124,6 +124,20 @@ const playlistRangesSchema = {
     },
     times: playlistSchema.properties.times,
     order: playlistSchema.properties.order,
+  },
+};
+
+/** 认得「几段」的 App 同时认得「一次几个列表」：每个列表自带书、段、遍数、顺序。 */
+const playlistBatchSchema = {
+  type: ["object", "null"],
+  additionalProperties: false,
+  required: ["lists"],
+  properties: {
+    lists: {
+      type: "array",
+      description: "要建的列表，用户要几个就给几个；只要一个时数组里就一项",
+      items: { ...playlistRangesSchema, type: "object" },
+    },
   },
 };
 
@@ -147,7 +161,7 @@ export function toolFor(ctx: ChatContext): typeof TOOL {
             description: p.properties.action.description +
               "；make_playlist=安排接下来要读哪几篇、读几遍（还没读），给 playlist，出确认卡",
           },
-          playlist: { ...(ctx.playlistRanges ? playlistRangesSchema : playlistSchema), description: "只在 make_playlist 时给；其余 action 填 null" },
+          playlist: { ...(ctx.playlistRanges ? playlistBatchSchema : playlistSchema), description: "只在 make_playlist 时给；其余 action 填 null" },
         },
       },
     },
@@ -215,47 +229,68 @@ export function isPlanTurn(texts: string[]): boolean {
   return !RECORD_WORDS.test(last) && texts.slice(1).some((t) => PLAYLIST_WORDS.test(t));
 }
 
-function validatePlaylist(raw: unknown, ctx: ChatContext, reply: string, texts: string[]): ValidateResult {
-  if (!isObj(raw)) return { ok: false, errors: ["make_playlist 必须给 playlist 对象"] };
-  const book = ctx.books.find((b) => b.bookRef === raw.bookRef);
-  if (!isInt(raw.bookRef) || !book) return { ok: false, errors: ["playlist.bookRef 必须是目录里的书序号"] };
-  const has = (ref: unknown) => isInt(ref) && book.chapters.some((c) => c.chapterRef === ref);
+type OneList = { errors: string[]; fallback?: ValidateResult["fallback"]; list?: Obj };
+
+function checkList(raw: unknown, ctx: ChatContext, saidTimes: Set<number> | null): OneList {
+  if (!isObj(raw)) return { errors: ["make_playlist 必须给 playlist 对象"] };
   const rawRanges = ctx.playlistRanges ? raw.ranges : [raw];
   if (!Array.isArray(rawRanges) || rawRanges.length === 0 || rawRanges.length > OPS_MAX) {
-    return { ok: false, errors: [`playlist.ranges 必须是 1..${OPS_MAX} 段`] };
+    return { errors: [`playlist.ranges 必须是 1..${OPS_MAX} 段`] };
   }
   const ranges: Obj[] = [];
   for (const g of rawRanges) {
-    if (!isObj(g) || !has(g.fromChapterRef) || !has(g.toChapterRef)) {
-      return { ok: false, errors: [`playlist 的起止篇序号都必须属于书${book.bookRef}《${book.title}》`] };
+    const book = isObj(g) ? ctx.books.find((b) => b.bookRef === g.bookRef) : undefined;
+    if (!isObj(g) || !isInt(g.bookRef) || !book) return { errors: ["playlist 的 bookRef 必须是目录里的书序号"] };
+    const has = (ref: unknown) => isInt(ref) && book.chapters.some((c) => c.chapterRef === ref);
+    if (!has(g.fromChapterRef) || !has(g.toChapterRef)) {
+      return { errors: [`playlist 的起止篇序号都必须属于书${book.bookRef}《${book.title}》`] };
     }
     const from = g.fromChapterRef as number;
     const to = g.toChapterRef as number;
-    if (to < from) return { ok: false, errors: ["playlist.toChapterRef 不能在 fromChapterRef 之前"] };
-    ranges.push({ fromChapterRef: from, toChapterRef: to });
+    if (to < from) return { errors: ["playlist.toChapterRef 不能在 fromChapterRef 之前"] };
+    ranges.push({ bookRef: book.bookRef, fromChapterRef: from, toChapterRef: to });
   }
   const times = raw.times;
   if (!isInt(times) || times < 1 || times > PLAYLIST_TIMES_MAX) {
-    return { ok: false, errors: [`playlist.times 必须是 1..${PLAYLIST_TIMES_MAX} 的整数`] };
+    return { errors: [`playlist.times 必须是 1..${PLAYLIST_TIMES_MAX} 的整数`] };
   }
   if (!PLAYLIST_ORDERS.includes(raw.order as string)) {
-    return { ok: false, errors: ["playlist.order 只能是 per_chapter/rounds"] };
+    return { errors: ["playlist.order 只能是 per_chapter/rounds"] };
   }
-  if (texts.length && !playlistTimes(texts).has(times)) {
+  if (saidTimes && !saidTimes.has(times)) {
     return {
-      ok: false,
       errors: [`playlist.times=${times} 没有出处：用户没说每篇读 ${times} 遍，没说遍数应改走 clarify`],
       fallback: { action: "clarify", reply: "还差一项：每篇读几遍？回一个数就行，比如「20遍」" },
     };
+  }
+  const tail = { times, order: raw.order };
+  return { errors: [], list: ctx.playlistRanges ? { ranges, ...tail } : { ...ranges[0], ...tail } };
+}
+
+function validatePlaylist(raw: unknown, ctx: ChatContext, reply: string, texts: string[]): ValidateResult {
+  if (!isObj(raw)) return { ok: false, errors: ["make_playlist 必须给 playlist 对象"] };
+  const items = ctx.playlistRanges ? raw.lists : [raw];
+  if (!Array.isArray(items) || items.length === 0 || items.length > OPS_MAX) {
+    return { ok: false, errors: [`playlist.lists 必须是 1..${OPS_MAX} 个列表`] };
+  }
+  // 一个列表：认最近一次说的遍数（改口为准）；几个列表各有遍数，可能分几句说的
+  const saidTimes = !texts.length
+    ? null
+    : items.length === 1
+    ? playlistTimes(texts)
+    : new Set(texts.flatMap((t) => [...extractTimes(t)]));
+  const lists: Obj[] = [];
+  for (const item of items) {
+    const one = checkList(item, ctx, saidTimes);
+    if (one.errors.length) return { ok: false, errors: one.errors, fallback: one.fallback };
+    lists.push(one.list!);
   }
   return {
     ok: true,
     errors: [],
     action: PLAYLIST_ACTION,
     reply,
-    proposal: ctx.playlistRanges
-      ? { bookRef: book.bookRef, ranges, times, order: raw.order }
-      : { bookRef: book.bookRef, ...ranges[0], times, order: raw.order },
+    proposal: ctx.playlistRanges ? { lists } : lists[0],
   };
 }
 
@@ -296,8 +331,8 @@ export function buildSystemPrompt(ctx: ChatContext): string {
   lines.push("8. 任一部分拿不准，整单走 clarify 或 show_list，不出半张卡。reply 只写一句话，不复述 ops 字段。");
   lines.push("9. 原话点到的篇名必须对到目录里同名那一篇的序号，不许记到前后相邻篇；原话点名了某一篇，就不许整本记账。");
   if (ctx.playlist) {
-    lines.push("10. 另有一个动作 make_playlist（建播放列表）：用户在安排接下来要读／听哪几篇（如「读《论语》第一到第五篇，每篇三遍」「给我排一个学而、为政各两遍的列表」）→ make_playlist，给 playlist：" + (ctx.playlistRanges ? "同一本书里的一段或几段（不连续也放进同一个列表的 ranges）" : "同一本书里连续的起止篇") + "、每篇几遍、顺序。说的是已经读过的（读了、读完了、加、记上）仍是 record。像「读《论语》第一篇到第三篇，每篇两遍」这样没有「了／记／加」的话是安排，不是记账。分不清是安排还是记账、跨两本书" + (ctx.playlistRanges ? "" : "、篇目不连续") + "、或没说几遍 → clarify。顺序：说「整轮」「全部读完一遍再从头」给 rounds，否则 per_chapter。");
-    lines.push("11. 建列表的对话：书、篇、每篇几遍在前面几轮里说齐了，就直接给 make_playlist，不要再用文字问「对吗」——确认卡本身就是让用户确认的。用户后来改口的，以最后说的为准。一次只能给一张卡：要两个列表时先给第一个，reply 里说明确认后再说第二个。做不到的事（跨两本书、各篇遍数不同）要直说做不到、为什么、建议怎么办；不要把上一轮问过的话原样再问一遍。");
+    lines.push("10. 另有一个动作 make_playlist（建播放列表）：用户在安排接下来要读／听哪几篇（如「读《论语》第一到第五篇，每篇三遍」「给我排一个学而、为政各两遍的列表」）→ make_playlist，给 playlist：" + (ctx.playlistRanges ? "一段或几段篇目（不连续、跨书都可以放进同一个列表的 ranges，按说的先后排）" : "同一本书里连续的起止篇") + "、每篇几遍、顺序。说的是已经读过的（读了、读完了、加、记上）仍是 record。像「读《论语》第一篇到第三篇，每篇两遍」这样没有「了／记／加」的话是安排，不是记账。分不清是安排还是记账" + (ctx.playlistRanges ? "" : "、跨两本书、篇目不连续") + "、或没说几遍 → clarify。顺序：说「整轮」「全部读完一遍再从头」给 rounds，否则 per_chapter。");
+    lines.push("11. 建列表的对话：书、篇、每篇几遍在前面几轮里说齐了，就直接给 make_playlist，不要再用文字问「对吗」——确认卡本身就是让用户确认的。用户后来改口的，以最后说的为准。" + (ctx.playlistRanges ? "用户要几个列表就在 lists 里一次给全（各自的篇目、遍数、顺序可以不同；一个列表里各篇遍数不同时分成几个列表）" : "一次只能建一个列表，要两个时先给第一个，reply 里说明确认后再说第二个") + "。做不到的事要直说做不到、为什么、建议怎么办；不要把上一轮问过的话原样再问一遍。");
   }
   const sticky = ctx.books.find((b) => b.bookRef === ctx.stickyBookRef);
   if (sticky) {

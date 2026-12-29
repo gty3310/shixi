@@ -3,6 +3,7 @@ package com.ti.songdu;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -29,17 +30,33 @@ public final class PlaylistStore {
         return stats::chapterTotal;
     }
 
-    /** 建一个列表；已满上限或参数不合法返回 null。新建的排最前。 */
-    public static Playlist add(Context c, String bookTitle, String unit, String bookId,
-                               int[] chapters, int times, Playlist.Order order) {
+    /** 要建的一个列表 */
+    public static final class Draft {
+        final List<Playlist.Item> items;
+        final int times;
+        final Playlist.Order order;
+
+        public Draft(List<Playlist.Item> items, int times, Playlist.Order order) {
+            this.items = items;
+            this.times = times;
+            this.order = order;
+        }
+    }
+
+    /** 一次建几个：全建或全不建（放不下或任一参数不合法返回 null）。新建的排最前，彼此保持给定顺序。 */
+    public static List<Playlist> addAll(Context c, Playlist.Names names, List<Draft> drafts) {
         List<Playlist> lists = all(c);
-        if (lists.size() >= Playlist.MAX_LISTS) return null;
-        Playlist p = Playlist.create(UUID.randomUUID().toString(), bookTitle, unit, bookId,
-                chapters, times, order, totals(c));
-        if (p == null) return null;
-        lists.add(0, p);
+        if (drafts.isEmpty() || lists.size() + drafts.size() > Playlist.MAX_LISTS) return null;
+        List<Playlist> made = new ArrayList<>();
+        for (Draft d : drafts) {
+            Playlist p = Playlist.create(UUID.randomUUID().toString(), names,
+                    d.items, d.times, d.order, totals(c));
+            if (p == null) return null;
+            made.add(p);
+        }
+        lists.addAll(0, made);
         save(c, lists);
-        return p;
+        return made;
     }
 
     /** 只删列表本身，遍数记录不动 */

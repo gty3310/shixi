@@ -1133,12 +1133,9 @@ public class MainActivity extends Activity implements PlayerService.Listener {
 
     private View buildPlaylistCard(Playlist p, boolean only) {
         Playlist.Totals totals = PlaylistStore.totals(this);
-        PlanBooks.BookInfo info = PlanBooks.infoOf(p.bookId);
-        String unit = info != null ? info.unitName : "篇";
-        ContentRepo.Book book = ContentRepo.load(this, p.bookId);
         PlayerService svc = PlayerService.instance;
-        int playingChapter = svc != null && p.id.equals(svc.playingListId())
-                && svc.isSessionPlaying() ? svc.playingListChapter() : -1;
+        int playing = svc != null && p.id.equals(svc.playingListId())
+                && svc.isSessionPlaying() ? svc.playingListIndex() : -1;
 
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
@@ -1150,7 +1147,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         card.setLayoutParams(clp);
 
         Boolean chosen = listFold.get(p.id);
-        boolean folded = chosen != null ? chosen : !(only || playingChapter >= 0);
+        boolean folded = chosen != null ? chosen : !(only || playing >= 0);
         LinearLayout head = new LinearLayout(this);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(android.view.Gravity.CENTER_VERTICAL);
@@ -1178,26 +1175,33 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         card.addView(head);
         if (folded) return card;
 
+        boolean mixed = p.mixed();
         for (int i = 0; i < p.size(); i++) {
-            final int chapter = p.chapter(i);
-            final int c = chapter;
+            final int index = i;
+            Playlist.Item item = p.item(i);
+            int c = item.chapter;
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(android.view.Gravity.CENTER_VERTICAL);
             row.setPadding(0, dp(6), 0, 0);
+            ContentRepo.Book book = ContentRepo.load(this, item.bookId);
+            PlanBooks.BookInfo info = PlanBooks.infoOf(item.bookId);
+            String unit = info != null ? info.unitName : "篇";
             String title = book != null && c < book.chapters.size() ? book.chapters.get(c).title : null;
             if (title == null || title.trim().isEmpty()) title = "第" + (c + 1) + unit;
-            int done = p.done(c, totals);
+            // 混着几本书时，每行带书名
+            if (mixed && book != null) title = "《" + book.title + "》" + title.trim();
+            int done = p.done(i, totals);
             TextView label = new TextView(this);
             label.setText(title.trim() + "　" + done + "/" + p.times + (done >= p.times ? " ✓" : ""));
             label.setTextSize(14);
-            label.setTextColor(getColor(playingChapter == c ? R.color.accent : R.color.ink));
+            label.setTextColor(getColor(playing == index ? R.color.accent : R.color.ink));
             row.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-            TextView play = headerActionBtn(playingChapter == c ? "暂停" : "播放");
+            TextView play = headerActionBtn(playing == index ? "暂停" : "播放");
             play.setOnClickListener(v -> startService(new Intent(this, PlayerService.class)
                     .setAction(PlayerService.ACTION_PLAY_PLAYLIST)
                     .putExtra(PlayerService.EXTRA_LIST_ID, p.id)
-                    .putExtra(PlayerService.EXTRA_LIST_CHAPTER, chapter)));
+                    .putExtra(PlayerService.EXTRA_LIST_INDEX, index)));
             row.addView(play);
             card.addView(row);
         }

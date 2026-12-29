@@ -374,27 +374,25 @@ test("播放列表：「读第几篇到第几篇」没说读过，就是安排",
 // ---------------- 多段列表与多轮对话（v1.52.0） ----------------
 
 const rctx = { ...pctx, playlistRanges: true };
-const rlist = (times: number) => ({
-  ...blank,
-  action: "make_playlist",
-  playlist: {
-    bookRef: 3,
-    ranges: [{ fromChapterRef: 37, toChapterRef: 37 }, { fromChapterRef: 39, toChapterRef: 41 }],
-    times,
-    order: "per_chapter",
-  },
+const range = (from: number, to: number, bookRef = 3) => ({ bookRef, fromChapterRef: from, toChapterRef: to });
+const one = (over: Record<string, unknown> = {}) => ({
+  ranges: [range(37, 37), range(39, 41)],
+  times: 3,
+  order: "per_chapter",
+  ...over,
 });
+const batch = (...lists: unknown[]) => ({ ...blank, action: "make_playlist", playlist: { lists } });
+const rlist = (times: number) => batch(one({ times }));
 const turns = (...t: string[]) => t.map((content, i) => ({ role: i % 2 ? "assistant" : "user", content }));
 
-test("多段列表：新版给 ranges，原样带出；别书的篇照拒", () => {
+test("多段列表：新版给 ranges，原样带出；篇与书对不上照拒", () => {
   const v = validateArgs(rlist(3), rctx, said);
   assert.equal(v.ok, true);
   assert.deepEqual(v.proposal, rlist(3).playlist);
-  const bad = rlist(3);
-  bad.playlist.ranges[1].toChapterRef = 99;
+  const bad = batch(one({ ranges: [range(37, 99)] }));
   assert.equal(validateArgs(bad, rctx, said).ok, false);
   const items = (toolFor(rctx).function.parameters.properties as Record<string, any>).playlist;
-  assert.deepEqual([...items.required].sort(), ["bookRef", "order", "ranges", "times"]);
+  assert.deepEqual([...items.required].sort(), ["lists"]);
   assert.ok(buildSystemPrompt(rctx).includes("几段"));
   assert.ok(!buildSystemPrompt(pctx).includes("几段"));
 });
@@ -412,4 +410,24 @@ test("多轮：谈着列表时，没说读过的话不许记账；上一件办�
   assert.ok(validateArgs(rec, rctx, "学而读了20遍", turns("帮我建立一个播放器", "读哪几篇？", "学而读了20遍")).ok);
   const after = turns("建个列表", "已建播放列表：《论语》第1篇 ×2", "学而 20 遍");
   assert.ok(validateArgs(rec, rctx, "学而 20 遍", after).ok);
+});
+
+test("一次多个列表：各有遍数顺序，任一个不合规整单不过", () => {
+  const two = batch(one({ times: 20 }), one({ times: 30, order: "rounds" }));
+  const h = turns("建两个列表，第一个每篇20遍", "第二个几遍？", "30遍，整轮循环");
+  const v = validateArgs(two, rctx, "30遍，整轮循环", h);
+  assert.equal(v.ok, true);
+  assert.deepEqual(v.proposal, two.playlist);
+  assert.equal(validateArgs(batch(one({ times: 20 }), one({ times: 7 })), rctx, "30遍", h).ok, false);
+  assert.equal(validateArgs(batch(), rctx, said).ok, false);
+});
+
+test("跨书：一个列表可含几本书的篇，按给定先后；每段的书与篇要对得上", () => {
+  const other = ctx.books.find((b) => b.bookRef !== 3)!;
+  const ref = other.chapters[0].chapterRef;
+  const cross = batch(one({ ranges: [range(39, 39), range(ref, ref, other.bookRef)] }));
+  const v = validateArgs(cross, rctx, said);
+  assert.equal(v.ok, true);
+  assert.deepEqual(v.proposal, cross.playlist);
+  assert.equal(validateArgs(batch(one({ ranges: [range(ref, ref, 3)] })), rctx, said).ok, false);
 });

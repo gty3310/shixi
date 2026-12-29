@@ -340,8 +340,8 @@ public final class AiChatPanel {
             }
             case PLAYLIST:
                 // 把卡上的内容记进上下文：下一句「改成30遍」「再加第7篇」才接得上
-                appendContext("assistant", "已给出播放列表确认卡（还没建）：" + playlistName(r.playlist));
-                addPlaylistCard(r.playlist);
+                appendContext("assistant", "已给出播放列表确认卡（还没建）：" + playlistNames(r.playlists));
+                addPlaylistCard(r.playlists);
                 break;
             case LIST:
                 appendContext("assistant", "已摆出清单，请点选");
@@ -461,18 +461,36 @@ public final class AiChatPanel {
 
     // ---------------- 播放列表确认卡 ----------------
 
-    private String playlistName(AiPassPlanner.PlannedList p) {
-        PlanBooks.BookInfo info = PlanBooks.infoOf(p.bookId);
-        return Playlist.autoName(bookTitle(p.bookId), info != null ? info.unitName : "篇",
-                p.chapters, p.times);
+    private Playlist.Names playlistWords() {
+        return new Playlist.Names() {
+            @Override
+            public String title(String bookId) {
+                return bookTitle(bookId);
+            }
+
+            @Override
+            public String unit(String bookId) {
+                PlanBooks.BookInfo info = PlanBooks.infoOf(bookId);
+                return info != null ? info.unitName : "篇";
+            }
+        };
     }
 
-    /** 与记账确认卡共用「未决卡」位：新一句话会把它作废；点「确认创建」才建。 */
-    private void addPlaylistCard(AiPassPlanner.PlannedList p) {
-        PlanBooks.BookInfo info = PlanBooks.infoOf(p.bookId);
-        String unit = info != null ? info.unitName : "篇";
-        String title = bookTitle(p.bookId);
+    private String playlistName(AiPassPlanner.PlannedList p) {
+        return Playlist.autoName(playlistWords(), p.items, p.times);
+    }
 
+    private String playlistNames(List<AiPassPlanner.PlannedList> lists) {
+        StringBuilder sb = new StringBuilder();
+        for (AiPassPlanner.PlannedList p : lists) {
+            if (sb.length() > 0) sb.append('；');
+            sb.append(playlistName(p));
+        }
+        return sb.toString();
+    }
+
+    /** 与记账确认卡共用「未决卡」位：新一句话会把它作废；点「确认创建」才建（几个一起建）。 */
+    private void addPlaylistCard(List<AiPassPlanner.PlannedList> planned) {
         LinearLayout card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackgroundResource(R.drawable.card_bg);
@@ -484,47 +502,56 @@ public final class AiChatPanel {
         card.setLayoutParams(clp);
 
         TextView head = new TextView(ctx);
-        head.setText("建播放列表");
+        head.setText(planned.size() == 1 ? "建播放列表" : "建 " + planned.size() + " 个播放列表");
         head.setTextSize(15);
         head.setTextColor(ctx.getColor(R.color.ink));
         head.setTypeface(head.getTypeface(), android.graphics.Typeface.BOLD);
         card.addView(head);
 
-        TextView line = new TextView(ctx);
-        line.setText(playlistName(p)
-                + "\n共 " + p.chapters.length + " " + unit + "，每" + unit + " " + p.times + " 遍");
-        line.setTextSize(14);
-        line.setTextColor(ctx.getColor(R.color.ink));
-        line.setPadding(0, dp(5), 0, 0);
-        card.addView(line);
-
-        final Playlist.Order[] order = {p.order};
-        LinearLayout orderRow = new LinearLayout(ctx);
-        orderRow.setOrientation(LinearLayout.HORIZONTAL);
-        orderRow.setPadding(0, dp(10), 0, 0);
+        // 每个列表一段：名字、篇数遍数、自己的顺序钮
+        final Playlist.Order[] order = new Playlist.Order[planned.size()];
         final Playlist.Order[] choices = Playlist.Order.values();
-        final Button[] pills = new Button[choices.length];
-        Runnable paint = () -> {
+        for (int n = 0; n < planned.size(); n++) {
+            final int index = n;
+            AiPassPlanner.PlannedList p = planned.get(n);
+            order[n] = p.order;
+
+            TextView line = new TextView(ctx);
+            line.setText(playlistName(p)
+                    + "\n共 " + p.items.size() + " 篇，每篇 " + p.times + " 遍");
+            line.setTextSize(14);
+            line.setTextColor(ctx.getColor(R.color.ink));
+            line.setPadding(0, dp(n == 0 ? 5 : 14), 0, 0);
+            card.addView(line);
+
+            LinearLayout orderRow = new LinearLayout(ctx);
+            orderRow.setOrientation(LinearLayout.HORIZONTAL);
+            orderRow.setPadding(0, dp(8), 0, 0);
+            final Button[] pills = new Button[choices.length];
+            Runnable paint = () -> {
+                for (int i = 0; i < choices.length; i++) {
+                    boolean on = choices[i] == order[index];
+                    pills[i].setBackgroundResource(on ? R.drawable.pill_ink : R.drawable.pill_outline);
+                    pills[i].setTextColor(on ? 0xFFFFFFFF : ctx.getColor(R.color.ink));
+                }
+            };
             for (int i = 0; i < choices.length; i++) {
-                boolean on = choices[i] == order[0];
-                pills[i].setBackgroundResource(on ? R.drawable.pill_ink : R.drawable.pill_outline);
-                pills[i].setTextColor(on ? 0xFFFFFFFF : ctx.getColor(R.color.ink));
+                final Playlist.Order choice = choices[i];
+                Button b = cardButton(choice.label());
+                b.setOnClickListener(v -> {
+                    order[index] = choice;
+                    paint.run();
+                });
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                if (i > 0) lp.leftMargin = dp(8);
+                pills[i] = b;
+                orderRow.addView(b, lp);
             }
-        };
-        for (int i = 0; i < choices.length; i++) {
-            final Playlist.Order choice = choices[i];
-            Button b = cardButton(choice.label());
-            b.setOnClickListener(v -> {
-                order[0] = choice;
-                paint.run();
-            });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            if (i > 0) lp.leftMargin = dp(8);
-            pills[i] = b;
-            orderRow.addView(b, lp);
+            paint.run();
+            orderRow.setTag(CARD_CONTROL);
+            card.addView(orderRow);
         }
-        paint.run();
 
         LinearLayout btnRow = new LinearLayout(ctx);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -541,10 +568,8 @@ public final class AiChatPanel {
         btnRow.addView(confirm);
         btnRow.addView(cancel, blp);
 
-        // 顺序钮与按钮行一起收走（作废、确认、取消同一处理）
         LinearLayout actions = new LinearLayout(ctx);
         actions.setOrientation(LinearLayout.VERTICAL);
-        actions.addView(orderRow);
         actions.addView(btnRow);
         card.addView(actions);
 
@@ -554,19 +579,26 @@ public final class AiChatPanel {
                 pendingConfirmBtnRow = null;
             }
             card.removeView(actions);
+            removeControls(card);
             card.addView(statusLine(status));
             scrollToBottom();
         };
         confirm.setOnClickListener(v -> {
             confirm.setEnabled(false);
-            Playlist made = PlaylistStore.add(ctx, title, unit, p.bookId,
-                    p.chapters, p.times, order[0]);
+            List<PlaylistStore.Draft> drafts = new ArrayList<>();
+            for (int i = 0; i < planned.size(); i++) {
+                AiPassPlanner.PlannedList p = planned.get(i);
+                drafts.add(new PlaylistStore.Draft(p.items, p.times, order[i]));
+            }
+            List<Playlist> made = PlaylistStore.addAll(ctx, playlistWords(), drafts);
             if (made == null) {
-                close.accept("没建成：播放列表最多 " + Playlist.MAX_LISTS + " 个，先在首页删一个");
+                close.accept("没建成：播放列表最多 " + Playlist.MAX_LISTS + " 个，先在首页删一些");
                 return;
             }
-            appendContext("assistant", "已建播放列表：" + made.name);
-            close.accept("建好了（" + order[0].label() + "），在首页书目上方");
+            StringBuilder names = new StringBuilder();
+            for (Playlist pl : made) names.append(names.length() > 0 ? "；" : "").append(pl.name);
+            appendContext("assistant", "已建播放列表：" + names);
+            close.accept("建好了" + (made.size() > 1 ? " " + made.size() + " 个" : "") + "，在首页书目上方");
             if (host != null) host.onAiPassRecorded(); // 宿主重画页面
         });
         cancel.setOnClickListener(v -> close.accept("已取消，没建"));
@@ -595,7 +627,17 @@ public final class AiChatPanel {
         pendingConfirmCard = null;
         pendingConfirmBtnRow = null;
         if (btnRow != null) card.removeView(btnRow);
+        removeControls(card);
         card.addView(statusLine(status));
+    }
+
+    /** 卡身里夹着的控件（列表卡每段下面的顺序钮）：确认、取消、作废都要一起收走 */
+    private static final String CARD_CONTROL = "cardControl";
+
+    private static void removeControls(LinearLayout card) {
+        for (int i = card.getChildCount() - 1; i >= 0; i--) {
+            if (CARD_CONTROL.equals(card.getChildAt(i).getTag())) card.removeViewAt(i);
+        }
     }
 
     private void voidListCard(String status) {
