@@ -135,9 +135,7 @@ public final class AiPassPlanner {
 
     /** 「建播放列表」提案（还没建，等用户在确认卡上点确认） */
     public static final class PlannedList {
-        public String bookId;
-        public int first;   // 起止篇序（0 起，含两端）
-        public int last;
+        public final List<Playlist.Item> items = new ArrayList<>(); // 可跨书，按说的先后
         public int times;
         public Playlist.Order order;
     }
@@ -149,7 +147,7 @@ public final class AiPassPlanner {
         public final List<PlannedOp> ops = new ArrayList<>();
         public String question;        // CLARIFY 时的反问
         public String message;         // UNPARSABLE 时的说明
-        public PlannedList playlist;   // PLAYLIST 时
+        public final List<PlannedList> playlists = new ArrayList<>(); // PLAYLIST 时，至少一个
         public String listKind;        // LIST 时："book" / "chapter"
         public String listBookId;      // LIST 且 listKind=chapter 时：摆哪本书的篇目
         public String invalidReason;   // INVALID 时的内部原因（只进日志/测试，不展示原文）
@@ -211,7 +209,7 @@ public final class AiPassPlanner {
             }
             root.put("catalog", cat);
             // 声明本版认得「建播放列表」：云端只对带这一项的请求开放该动作，旧版不受影响
-            root.put("features", new JSONArray().put("playlist"));
+            root.put("features", new JSONArray().put("playlist").put("playlist_ranges"));
             int stickyRef = refs.bookRefOf(stickyBookId);
             if (stickyRef > 0) root.put("stickyBookRef", stickyRef);
             return root.toString();
@@ -340,26 +338,45 @@ public final class AiPassPlanner {
         return r;
     }
 
+    private static final int MAX_LISTS_PER_TURN = 20;
+
+    /** 一次可以提几个列表；任一个不合法整单丢弃 */
     private static Result planPlaylist(JSONObject root, Catalog catalog) {
         if (catalog == null) return Result.invalid("本地目录为空");
-        JSONObject p = root.optJSONObject("proposal");
-        if (p == null) return Result.invalid("make_playlist 缺 proposal");
-        RefMap refs = new RefMap(catalog);
-        int bookRef = p.optInt("bookRef", -1);
-        Book book = refs.bookOfRef(bookRef);
-        if (book == null) return Result.invalid("列表 bookRef 不在目录");
-        PlannedList out = new PlannedList();
-        out.bookId = book.bookId;
-        out.first = refs.chapterIndexOf(bookRef, p.optInt("fromChapterRef", -1));
-        out.last = refs.chapterIndexOf(bookRef, p.optInt("toChapterRef", -1));
-        if (out.first < 0 || out.last < out.first) return Result.invalid("列表起止篇不合法");
-        out.times = p.optInt("times", 0);
-        if (out.times < 1 || out.times > Playlist.MAX_TIMES) return Result.invalid("列表遍数越界");
-        out.order = Playlist.Order.fromWire(p.optString("order", ""));
-        if (out.order == null) return Result.invalid("列表顺序不认识");
+        JSONObject proposal = root.optJSONObject("proposal");
+        JSONArray lists = proposal == null ? null : proposal.optJSONArray("lists");
+        if (lists == null || lists.length() == 0 || lists.length() > MAX_LISTS_PER_TURN) {
+            return Result.invalid("make_playlist 缺 lists 或个数越界");
+        }
         Result r = new Result();
         r.kind = Result.Kind.PLAYLIST;
-        r.playlist = out;
+        RefMap refs = new RefMap(catalog);
+        for (int n = 0; n < lists.length(); n++) {
+            JSONObject p = lists.optJSONObject(n);
+            if (p == null) return Result.invalid("lists[" + n + "] 不是对象");
+            PlannedList out = new PlannedList();
+            JSONArray ranges = p.optJSONArray("ranges");
+            if (ranges == null || ranges.length() == 0) return Result.invalid("列表缺 ranges");
+            java.util.LinkedHashSet<Playlist.Item> picked = new java.util.LinkedHashSet<>();
+            for (int i = 0; i < ranges.length(); i++) {
+                JSONObject g = ranges.optJSONObject(i);
+                if (g == null) return Result.invalid("ranges[" + i + "] 不是对象");
+                int bookRef = g.optInt("bookRef", -1);
+                Book book = refs.bookOfRef(bookRef);
+                if (book == null) return Result.invalid("列表 bookRef 不在目录");
+                int from = refs.chapterIndexOf(bookRef, g.optInt("fromChapterRef", -1));
+                int to = refs.chapterIndexOf(bookRef, g.optInt("toChapterRef", -1));
+                if (from < 0 || to < from) return Result.invalid("列表起止篇不合法");
+                for (int c = from; c <= to; c++) picked.add(new Playlist.Item(book.bookId, c));
+            }
+            if (picked.size() > Playlist.MAX_ITEMS) return Result.invalid("列表篇数越界");
+            out.items.addAll(picked);
+            out.times = p.optInt("times", 0);
+            if (out.times < 1 || out.times > Playlist.MAX_TIMES) return Result.invalid("列表遍数越界");
+            out.order = Playlist.Order.fromWire(p.optString("order", ""));
+            if (out.order == null) return Result.invalid("列表顺序不认识");
+            r.playlists.add(out);
+        }
         return r;
     }
 

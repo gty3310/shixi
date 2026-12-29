@@ -1,3 +1,4 @@
+import java.util.Arrays;
 import com.ti.songdu.SpeedControl;
 
 /**
@@ -30,13 +31,17 @@ public class SpeedControlHarness {
         return Math.abs(a - b) < tol;
     }
 
+    static boolean eq(float a, float b, float tol) {
+        return Math.abs(a - b) < tol;
+    }
+
     public static void main(String[] args) {
         int S = SpeedControl.SLIDER_STEPS;
 
         // 范围与刻度表（用户 2026-12-26 定版：删 1.25 与 2.5）
-        check("范围 0.5–8.0", eq(SpeedControl.MIN, 0.5f) && eq(SpeedControl.MAX, 8.0f));
-        check("刻度 11 个", SpeedControl.TICKS.length == 11
-                && SpeedControl.TICK_LABELS.length == 11);
+        check("范围 0.5–10", eq(SpeedControl.MIN, 0.5f) && eq(SpeedControl.MAX, 10.0f));
+        check("刻度 12 个", SpeedControl.TICKS.length == 12
+                && SpeedControl.TICK_LABELS.length == 12);
         check("刻度无 1.25", !SpeedControl.isTickValue(1.25f));
         check("刻度无 2.5", !SpeedControl.isTickValue(2.5f));
         check("刻度含 0.75/3/8", SpeedControl.isTickValue(0.75f)
@@ -47,80 +52,49 @@ public class SpeedControlHarness {
         }
         check("刻度递增", tickSorted);
 
-        // 锚点精确穿过：0%=0.5、1/3=1.0、1/2=1.5、2/3=2.0、100%=8.0
-        check("锚 0→0.5", eqd(SpeedControl.posToSpeed(0.0), 0.5, 1e-9));
-        check("锚 1/3→1.0", eqd(SpeedControl.posToSpeed(1.0 / 3.0), 1.0, 1e-9));
-        check("锚 1/2→1.5", eqd(SpeedControl.posToSpeed(0.5), 1.5, 1e-9));
-        check("锚 2/3→2.0", eqd(SpeedControl.posToSpeed(2.0 / 3.0), 2.0, 1e-9));
-        check("锚 1→8.0", eqd(SpeedControl.posToSpeed(1.0), 8.0, 1e-9));
-        check("逆锚 1.0→1/3", eqd(SpeedControl.speedToPos(1.0), 1.0 / 3.0, 1e-9));
-        check("逆锚 1.5→1/2", eqd(SpeedControl.speedToPos(1.5), 0.5, 1e-9));
-        check("逆锚 2.0→2/3", eqd(SpeedControl.speedToPos(2.0), 2.0 / 3.0, 1e-9));
-
-        // 刻度格位（定版位置表）：1.0 在 100 格、1.5 在 150 格、2.0 在 200 格
-        check("SLIDER_STEPS=300", S == 300);
-        check("tickProgress(1.0)=100", SpeedControl.tickProgress(1.0f) == 100);
-        check("tickProgress(1.5)=150", SpeedControl.tickProgress(1.5f) == 150);
-        check("tickProgress(2.0)=200", SpeedControl.tickProgress(2.0f) == 200);
-        check("tickProgress(0.5)=0", SpeedControl.tickProgress(0.5f) == 0);
-        check("tickProgress(8.0)=300", SpeedControl.tickProgress(8.0f) == 300);
-        // 2.5 已删档，但其曲线位置可由 posToSpeed 反查：3.0 应在约 76.4%
-        check("pos(3.0)≈0.764", eqd(SpeedControl.speedToPos(3.0), 0.7643, 0.001));
-        check("pos(4.0)≈0.833", eqd(SpeedControl.speedToPos(4.0), 5.0 / 6.0, 0.001));
-
-        // 段内对数：同一段内等距两点的速度比恒定（抽查 2–8 段）
-        double r1 = SpeedControl.posToSpeed(0.75) / SpeedControl.posToSpeed(2.0 / 3.0);
-        double r2 = SpeedControl.posToSpeed(1.0) / SpeedControl.posToSpeed(11.0 / 12.0);
-        check("2–8 段等距等比", eqd(r1, r2, 1e-9));
-        // 段内中点＝几何平均（抽查 0.5–1 段：杆长 1/6 处应为 sqrt(0.5)≈0.7071）
-        check("0.5–1 段中点=√0.5", eqd(SpeedControl.posToSpeed(1.0 / 6.0), Math.sqrt(0.5), 1e-9));
-
-        // fromProgress：锚点格位精确、单调不减、两端对齐
-        check("fromProgress(0)=0.5", eq(SpeedControl.fromProgress(0), 0.5f));
-        check("fromProgress(100)=1.0", eq(SpeedControl.fromProgress(100), 1.0f));
-        check("fromProgress(150)=1.5", eq(SpeedControl.fromProgress(150), 1.5f));
-        check("fromProgress(200)=2.0", eq(SpeedControl.fromProgress(200), 2.0f));
-        check("fromProgress(300)=8.0", eq(SpeedControl.fromProgress(300), 8.0f));
-        boolean mono = true;
-        float prev = SpeedControl.fromProgress(0);
-        for (int p = 1; p <= S; p++) {
-            float v = SpeedControl.fromProgress(p);
-            if (v < prev - 0.0001f) mono = false;
-            prev = v;
+        int lo = SpeedControl.LOW, hi = SpeedControl.HIGH;
+        // 两根杆：各自的端点与刻度
+        check("日常杆刻度 0.5–3", Arrays.equals(SpeedControl.ticks(lo), new float[]{0.5f, 0.75f, 1f, 1.5f, 2f, 3f}));
+        check("高速杆刻度 3–10", Arrays.equals(SpeedControl.ticks(hi), new float[]{3f, 4f, 5f, 6f, 7f, 8f, 10f}));
+        check("日常杆两端", eq(SpeedControl.fromProgress(0, lo), 0.5f)
+                && eq(SpeedControl.fromProgress(S - SpeedControl.DOTS_STEPS, lo), 3f));
+        check("高速杆两端", eq(SpeedControl.fromProgress(SpeedControl.DOTS_STEPS, hi), 3f)
+                && eq(SpeedControl.fromProgress(S, hi), 10f));
+        // 「⋯」：差一点停在 3×，拖进去才换杆
+        check("日常杆「⋯」", !SpeedControl.wantsFlip(S - SpeedControl.FLIP_STEPS - 1, lo)
+                && SpeedControl.wantsFlip(S - SpeedControl.FLIP_STEPS, lo) && !SpeedControl.wantsFlip(0, lo)
+                && eq(SpeedControl.fromProgress(S - SpeedControl.FLIP_STEPS - 1, lo), 3f));
+        check("高速杆「⋯」", !SpeedControl.wantsFlip(SpeedControl.FLIP_STEPS + 1, hi)
+                && SpeedControl.wantsFlip(SpeedControl.FLIP_STEPS, hi) && !SpeedControl.wantsFlip(S, hi)
+                && eq(SpeedControl.fromProgress(SpeedControl.FLIP_STEPS + 1, hi), 3f));
+        check("换杆落点不会立刻又换", !SpeedControl.wantsFlip(SpeedControl.toProgress(3f, lo), lo)
+                && !SpeedControl.wantsFlip(SpeedControl.toProgress(3f, hi), hi));
+        check("按速度选杆，3× 留在原处", SpeedControl.pageFor(2f, hi) == lo && SpeedControl.pageFor(7f, lo) == hi
+                && SpeedControl.pageFor(3f, lo) == lo && SpeedControl.pageFor(3f, hi) == hi);
+        for (int page : new int[]{lo, hi}) {
+            boolean mono = true, roundTrip = true;
+            float prev = SpeedControl.fromProgress(0, page);
+            for (int p = 1; p <= S; p++) {
+                float v = SpeedControl.fromProgress(p, page);
+                if (v < prev - 0.0001f) mono = false;
+                prev = v;
+            }
+            for (float t : SpeedControl.ticks(page)) {
+                if (!eq(SpeedControl.fromProgress(SpeedControl.toProgress(t, page), page), t)) roundTrip = false;
+            }
+            check("单调不减 " + page, mono);
+            check("刻度往返精确 " + page, roundTrip);
         }
-        check("fromProgress 全程单调不减", mono);
-        check("fromProgress 越界夹紧", eq(SpeedControl.fromProgress(-3), 0.5f)
-                && eq(SpeedControl.fromProgress(999), 8.0f));
-
-        // 弱磁吸：刻度 ±3 格内吸住、窗口外自由
-        int tp3 = SpeedControl.tickProgress(3.0f);
-        check("磁吸 窗口内 +3 格→3.0", eq(SpeedControl.fromProgress(tp3 + SpeedControl.SNAP_STEPS), 3.0f));
-        check("磁吸 窗口内 -3 格→3.0", eq(SpeedControl.fromProgress(tp3 - SpeedControl.SNAP_STEPS), 3.0f));
-        float outside = SpeedControl.fromProgress(tp3 + SpeedControl.SNAP_STEPS + 1);
-        check("磁吸 窗口外 +4 格不吸", !eq(outside, 3.0f) && outside > 3.0f);
+        // 弱磁吸
+        int tp2 = SpeedControl.tickProgress(2.0f, lo);
+        check("磁吸窗口内吸住", eq(SpeedControl.fromProgress(tp2 + SpeedControl.SNAP_STEPS, lo), 2f)
+                && eq(SpeedControl.fromProgress(tp2 - SpeedControl.SNAP_STEPS, lo), 2f));
+        check("磁吸窗口外不吸", SpeedControl.fromProgress(tp2 + SpeedControl.SNAP_STEPS + 1, lo) > 2f);
         check("snap(2.99)→3.0", eq(SpeedControl.snap(2.99f), 3.0f));
-        check("snap(2.8) 不吸", eq(SpeedControl.snap(2.8f), 2.8f));
-        check("snap 越界夹 8.0", eq(SpeedControl.snap(9.5f), 8.0f));
-
-        // 互转往返：刻度值精确往返；自由值往返误差 ≤1 格
-        boolean rtTick = true;
-        for (float t : SpeedControl.TICKS) {
-            if (!eq(SpeedControl.fromProgress(SpeedControl.toProgress(t)), t)) rtTick = false;
-        }
-        check("刻度值往返精确", rtTick);
-        boolean rtFree = true;
-        float[] frees = {0.6f, 0.9f, 1.35f, 1.8f, 2.8f, 4.4f, 6.3f, 7.4f};
-        for (float v : frees) {
-            int p = SpeedControl.toProgress(v);
-            float back = SpeedControl.fromProgress(p);
-            if (SpeedControl.toProgress(back) != p) rtFree = false;
-        }
-        check("自由值往返格位一致", rtFree);
-        // 7.7 的格位距 8.0 刻度仅 3 格、落在磁吸窗口内：按设计吸到 8.0（窗口按格位判，不按值差）
-        check("7.7 格位入 8.0 磁吸窗口（按设计）",
-                eq(SpeedControl.fromProgress(SpeedControl.toProgress(7.7f)), 8.0f));
-        check("toProgress(1.35) 在 1 与 1.5 之间",
-                SpeedControl.toProgress(1.35f) > 100 && SpeedControl.toProgress(1.35f) < 150);
+        check("snap(2.5) 不吸", eq(SpeedControl.snap(2.5f), 2.5f));
+        check("snap 越界夹 10", eq(SpeedControl.snap(12f), 10.0f));
+        check("自由值往返误差很小", eq(SpeedControl.fromProgress(SpeedControl.toProgress(1.35f, lo), lo), 1.35f, 0.02f)
+                && eq(SpeedControl.fromProgress(SpeedControl.toProgress(9f, hi), hi), 9f, 0.05f));
 
         // －/＋ 跳格：逐刻度走、跳过已删档、端点停住、自由值找最近的下一刻度
         check("step 1.0→1.5", eq(SpeedControl.stepTarget(1.0f, 1), 1.5f));
@@ -128,15 +102,12 @@ public class SpeedControlHarness {
         check("step 2.0→3.0（跳过 2.5）", eq(SpeedControl.stepTarget(2.0f, 1), 3.0f));
         check("step 1.5→1.0（反向）", eq(SpeedControl.stepTarget(1.5f, -1), 1.0f));
         check("step 1.0→0.75（跳过 1.25）", eq(SpeedControl.stepTarget(1.0f, -1), 0.75f));
-        check("step 8.0 再 + 停 8.0", eq(SpeedControl.stepTarget(8.0f, 1), 8.0f));
+        check("step 8.0 再 + 到 10、再 + 停 10", eq(SpeedControl.stepTarget(8.0f, 1), 10.0f) && eq(SpeedControl.stepTarget(10.0f, 1), 10.0f));
         check("step 0.5 再 - 停 0.5", eq(SpeedControl.stepTarget(0.5f, -1), 0.5f));
         check("step 自由值 1.35→1.5", eq(SpeedControl.stepTarget(1.35f, 1), 1.5f));
         check("step 自由值 1.35→1.0", eq(SpeedControl.stepTarget(1.35f, -1), 1.0f));
 
-        // 旧存量兼容：v1.49 以前存的 5.0 自定义值在新范围内、格位在 7 与 8 之间偏 7 侧
-        check("旧值 5.0 可定位", SpeedControl.toProgress(5.0f) > SpeedControl.tickProgress(5.0f) - 1
-                && eq(SpeedControl.fromProgress(SpeedControl.tickProgress(5.0f)), 5.0f));
-        check("clamp 9→8、0.2→0.5", eq(SpeedControl.clamp(9f), 8f) && eq(SpeedControl.clamp(0.2f), 0.5f));
+        check("clamp 12→10、0.2→0.5", eq(SpeedControl.clamp(12f), 10f) && eq(SpeedControl.clamp(0.2f), 0.5f));
 
         // 显示格式
         check("format 1.35", "1.35×".equals(SpeedControl.format(1.35f)));

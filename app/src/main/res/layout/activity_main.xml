@@ -151,7 +151,7 @@
                                 android:textSize="12sp" />
                         </LinearLayout>
 
-                        <!-- 播放列表卡（至多 5 张），书目上方；没有列表时整块隐藏 -->
+                        <!-- 播放列表卡，书目上方；没有列表时整块隐藏 -->
                         <LinearLayout
                             android:id="@+id/playlistContainer"
                             android:layout_width="match_parent"

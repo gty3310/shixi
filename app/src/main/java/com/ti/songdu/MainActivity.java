@@ -1120,24 +1120,22 @@ public class MainActivity extends Activity implements PlayerService.Listener {
      * 无组曲目与旧版完全一致。拖动排序以「组」为整体（见拖拽辅助方法）。
      */
     // ---------- 播放列表卡 ----------
-    private final java.util.Set<String> foldedLists = new java.util.HashSet<>();
+    /** 用户手动点开／收起过的列表；没点过的：只有一张或正在播的展开，其余收起 */
+    private final java.util.Map<String, Boolean> listFold = new java.util.HashMap<>();
 
     private void buildPlaylists() {
         LinearLayout box = findViewById(R.id.playlistContainer);
         box.removeAllViews();
         java.util.List<Playlist> lists = PlaylistStore.all(this);
         box.setVisibility(lists.isEmpty() ? View.GONE : View.VISIBLE);
-        for (Playlist p : lists) box.addView(buildPlaylistCard(p));
+        for (Playlist p : lists) box.addView(buildPlaylistCard(p, lists.size() == 1));
     }
 
-    private View buildPlaylistCard(Playlist p) {
+    private View buildPlaylistCard(Playlist p, boolean only) {
         Playlist.Totals totals = PlaylistStore.totals(this);
-        PlanBooks.BookInfo info = PlanBooks.infoOf(p.bookId);
-        String unit = info != null ? info.unitName : "篇";
-        ContentRepo.Book book = ContentRepo.load(this, p.bookId);
         PlayerService svc = PlayerService.instance;
-        int playingChapter = svc != null && p.id.equals(svc.playingListId())
-                && svc.isSessionPlaying() ? svc.playingListChapter() : -1;
+        int playing = svc != null && p.id.equals(svc.playingListId())
+                && svc.isSessionPlaying() ? svc.playingListIndex() : -1;
 
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
@@ -1148,7 +1146,8 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         clp.bottomMargin = dp(8);
         card.setLayoutParams(clp);
 
-        boolean folded = foldedLists.contains(p.id);
+        Boolean chosen = listFold.get(p.id);
+        boolean folded = chosen != null ? chosen : !(only || playing >= 0);
         LinearLayout head = new LinearLayout(this);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(android.view.Gravity.CENTER_VERTICAL);
@@ -1170,31 +1169,39 @@ public class MainActivity extends Activity implements PlayerService.Listener {
                 .show());
         head.addView(del);
         head.setOnClickListener(v -> {
-            if (!foldedLists.remove(p.id)) foldedLists.add(p.id);
+            listFold.put(p.id, !folded);
             buildPlaylists();
         });
         card.addView(head);
         if (folded) return card;
 
-        for (int c = p.first; c <= p.last; c++) {
-            final int chapter = c;
+        boolean mixed = p.mixed();
+        for (int i = 0; i < p.size(); i++) {
+            final int index = i;
+            Playlist.Item item = p.item(i);
+            int c = item.chapter;
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(android.view.Gravity.CENTER_VERTICAL);
             row.setPadding(0, dp(6), 0, 0);
+            ContentRepo.Book book = ContentRepo.load(this, item.bookId);
+            PlanBooks.BookInfo info = PlanBooks.infoOf(item.bookId);
+            String unit = info != null ? info.unitName : "篇";
             String title = book != null && c < book.chapters.size() ? book.chapters.get(c).title : null;
             if (title == null || title.trim().isEmpty()) title = "第" + (c + 1) + unit;
-            int done = p.done(c, totals);
+            // 混着几本书时，每行带书名
+            if (mixed && book != null) title = "《" + book.title + "》" + title.trim();
+            int done = p.done(i, totals);
             TextView label = new TextView(this);
             label.setText(title.trim() + "　" + done + "/" + p.times + (done >= p.times ? " ✓" : ""));
             label.setTextSize(14);
-            label.setTextColor(getColor(playingChapter == c ? R.color.accent : R.color.ink));
+            label.setTextColor(getColor(playing == index ? R.color.accent : R.color.ink));
             row.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-            TextView play = headerActionBtn(playingChapter == c ? "暂停" : "播放");
+            TextView play = headerActionBtn(playing == index ? "暂停" : "播放");
             play.setOnClickListener(v -> startService(new Intent(this, PlayerService.class)
                     .setAction(PlayerService.ACTION_PLAY_PLAYLIST)
                     .putExtra(PlayerService.EXTRA_LIST_ID, p.id)
-                    .putExtra(PlayerService.EXTRA_LIST_CHAPTER, chapter)));
+                    .putExtra(PlayerService.EXTRA_LIST_INDEX, index)));
             row.addView(play);
             card.addView(row);
         }
