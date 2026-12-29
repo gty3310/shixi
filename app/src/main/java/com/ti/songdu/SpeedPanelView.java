@@ -2,10 +2,9 @@ package com.ti.songdu;
 
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
-import android.os.Handler;
-import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -14,24 +13,20 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 
 /**
- * 倍速面板（v1.33.0）：主页播放条与阅读页播放条共用同一实现、同一口径——
- * 预设排（0.75/1.0/1.25/1.5/2.0/3.0）＋「自定义」钮＋就地展开的调速滑杆。
- * 状态表为用户 2026-11-26 冻结，逐条对应如下：
+ * 倍速面板（主页播放条与阅读页播放条共用同一实现、同一口径）。
  *
- * 1) 滑杆 0.5–5.0×（v1.37.0 放开上限；范围真源在 SpeedControl）、步进 0.05、−/＋ 微调钮（每点 ±0.05）、整档微吸附
- *    （SpeedControl.snap）；拖动即时生效——拖动中走 live 通道直改播放参数、
- *    不落盘、不走改速内部重启（逐格重启会抖），松手定版才走 commit 通道
- *    （PlayerService.setSpeed，含内部重启的干净改速）；松手/微调/展开后
- *    3 秒无操作自动收起，拖动中不计时（从最后一次触碰起算）。
- * 2) 自定义钮三态：未设过→「自定义」；自定义生效中→数值本身（如 1.35×）
- *    ＋选中态；改用预设后→变回「自定义」，已设数值保留在 Store.customSpeed。
- * 3) 滑杆展开起点＝当前生效速度；「↺ 回到上次自定义值」小钮仅当已存
- *    自定义值且与当前速度不同时显示，点它跳回该值并即时定版。
- * 4) 拖值恰等于某预设档按自定义算：亮哪个钮只认来源标记
- *    Store.speedCustom、不认数值，绝不双亮。
- * 5) 切篇/切书/锁屏回来：宿主在 onPause/切页时调 collapse() 收起滑杆。
- * 6) 自定义值与来源标记随 settings.json 持久化（Store），关机重开还在。
- * 7) 不显示任何字/分换算数字（用户亲否）。
+ * v1.50.0 一把杆版（用户 2026-12-26 定版，UI 小样逐项核过）：
+ *  - 点宿主的「速度」钮一次，整块面板弹出：当前速度大字＋刻度一溜＋
+ *    滑杆＋－/＋，没有预设按钮排、没有「自定义」钮，不用点第二次。
+ *  - 映射真源在 SpeedControl（分段对数、锚点、刻度、弱磁吸）。
+ *  - 拖动即时生效：拖动中走 live 通道直改播放参数、不落盘、不走改速
+ *    内部重启（逐格重启会抖）；松手定版走 commit 通道（干净改速）。
+ *  - －/＋ 按刻度逐格跳（SpeedControl.stepTarget），点下即定版。
+ *  - 面板收起由宿主控制（点速度钮再收、切页/锁屏时宿主调 collapse）；
+ *    本面板不再有 3 秒自动收起——杆一直都在，收起是宿主的显隐。
+ *  - Store.speedCustom 标记新义：当前值不在刻度上＝true（自由值），
+ *    落在刻度上＝false；commit 时统一落位，持久化随 settings.json。
+ *  - 不显示任何字/分换算数字（用户亲否）。
  */
 public final class SpeedPanelView extends LinearLayout {
 
@@ -42,88 +37,63 @@ public final class SpeedPanelView extends LinearLayout {
         void liveSpeed(float v);
     }
 
-    private static final long AUTO_COLLAPSE_MS = 3000;
     private static final int ACCENT = 0xFFF0CDA0;
+    private static final int TEXT = 0xFFDDD6CB;
+    private static final int FAINT = 0xFF9A927F;
 
     private final Store store;
     private final Applier applier;
-    private final TextView[] presetChips = new TextView[SpeedControl.PRESETS.length];
-    private TextView customChip;
-    private LinearLayout sliderRow;
-    private SeekBar seek;
     private TextView valueLabel;
-    private TextView restoreBtn;
-    private boolean sliderOpen = false;
+    private TickLabelsView tickLabels;
+    private SeekBar seek;
     private boolean dragging = false;
     private float dragValue;
-
-    private final Handler handler = new Handler(Looper.getMainLooper());
-    private final Runnable autoCollapse = this::collapse;
 
     public SpeedPanelView(Context ctx, Store store, Applier applier) {
         super(ctx);
         this.store = store;
         this.applier = applier;
         setOrientation(VERTICAL);
-        buildChips(ctx);
-        buildSlider(ctx);
+        build(ctx);
         refresh();
     }
 
     // ---------- 构建 ----------
 
-    private void buildChips(Context ctx) {
+    private void build(Context ctx) {
+        valueLabel = new TextView(ctx);
+        valueLabel.setTextSize(17);
+        valueLabel.setTextColor(ACCENT);
+        valueLabel.setTypeface(null, Typeface.BOLD);
+        valueLabel.setGravity(Gravity.CENTER);
+        addView(valueLabel, new LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        tickLabels = new TickLabelsView(ctx);
+        LayoutParams tickLp = new LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(18));
+        tickLp.topMargin = dp(6);
+        // 刻度与滑杆同宽对齐：滑杆行有 －/＋ 两钮，刻度行左右留出同样的边距
+        tickLp.leftMargin = dp(44);
+        tickLp.rightMargin = dp(44);
+        tickLabels.setLayoutParams(tickLp);
+        addView(tickLabels);
+
         LinearLayout row = new LinearLayout(ctx);
         row.setOrientation(HORIZONTAL);
-        row.setLayoutParams(new LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        for (int i = 0; i < SpeedControl.PRESETS.length; i++) {
-            final float val = SpeedControl.PRESETS[i];
-            TextView chip = makeChip(ctx, SpeedControl.PRESET_LABELS[i], i == 0);
-            chip.setOnClickListener(v -> onPreset(val));
-            presetChips[i] = chip;
-            row.addView(chip);
-        }
-        customChip = makeChip(ctx, "自定义", false);
-        customChip.setOnClickListener(v -> {
-            if (sliderOpen) collapse();
-            else expand();
-        });
-        row.addView(customChip);
-        addView(row);
-    }
-
-    private TextView makeChip(Context ctx, String text, boolean first) {
-        TextView chip = new TextView(ctx);
-        chip.setText(text);
-        chip.setTextSize(12);
-        chip.setGravity(Gravity.CENTER);
-        chip.setPadding(dp(6), dp(6), dp(6), dp(6));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
-        if (!first) lp.leftMargin = dp(6);
-        chip.setLayoutParams(lp);
-        return chip;
-    }
-
-    private void buildSlider(Context ctx) {
-        sliderRow = new LinearLayout(ctx);
-        sliderRow.setOrientation(HORIZONTAL);
-        sliderRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        LayoutParams rowLp = new LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rowLp.topMargin = dp(8);
-        sliderRow.setLayoutParams(rowLp);
-        sliderRow.setVisibility(GONE);
+        rowLp.topMargin = dp(2);
+        row.setLayoutParams(rowLp);
 
         TextView minus = stepButton(ctx, "−");
-        minus.setOnClickListener(v -> stepBy(-SpeedControl.STEP));
-        sliderRow.addView(minus);
+        minus.setOnClickListener(v -> stepBy(-1));
+        row.addView(minus);
 
         seek = new SeekBar(ctx);
         seek.setMax(SpeedControl.SLIDER_STEPS);
-        LinearLayout.LayoutParams seekLp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        LayoutParams seekLp = new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
         seekLp.leftMargin = dp(4);
         seekLp.rightMargin = dp(4);
         seek.setLayoutParams(seekLp);
@@ -135,168 +105,124 @@ public final class SpeedPanelView extends LinearLayout {
                 if (!fromUser) return;
                 dragValue = SpeedControl.fromProgress(progress);
                 applier.liveSpeed(dragValue);
-                valueLabel.setText(SpeedControl.format(dragValue));
-                customChip.setText(SpeedControl.format(dragValue));
+                showValue(dragValue);
             }
 
             @Override
             public void onStartTrackingTouch(SeekBar sb) {
                 dragging = true;
-                handler.removeCallbacks(autoCollapse);
             }
 
             @Override
             public void onStopTrackingTouch(SeekBar sb) {
                 dragging = false;
-                commitCustom(dragValue);
-                resetTimer();
+                commit(dragValue);
             }
         });
-        sliderRow.addView(seek);
+        row.addView(seek);
 
         TextView plus = stepButton(ctx, "＋");
-        plus.setOnClickListener(v -> stepBy(SpeedControl.STEP));
-        sliderRow.addView(plus);
+        plus.setOnClickListener(v -> stepBy(1));
+        row.addView(plus);
 
-        valueLabel = new TextView(ctx);
-        valueLabel.setTextSize(14);
-        valueLabel.setTextColor(ACCENT);
-        valueLabel.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams valLp = new LinearLayout.LayoutParams(dp(52),
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        valLp.leftMargin = dp(6);
-        valueLabel.setLayoutParams(valLp);
-        sliderRow.addView(valueLabel);
-        addView(sliderRow);
-
-        restoreBtn = new TextView(ctx);
-        restoreBtn.setTextSize(12);
-        restoreBtn.setTextColor(ACCENT);
-        restoreBtn.setPadding(0, dp(6), 0, 0);
-        restoreBtn.setVisibility(GONE);
-        restoreBtn.setOnClickListener(v -> {
-            float target = store.customSpeed;
-            seek.setProgress(SpeedControl.toProgress(target));
-            commitCustom(target);
-            resetTimer();
-        });
-        addView(restoreBtn);
+        addView(row);
     }
 
     private TextView stepButton(Context ctx, String text) {
         TextView b = new TextView(ctx);
         b.setText(text);
         b.setTextSize(18);
-        b.setTextColor(0xFFDDD6CB);
+        b.setTextColor(TEXT);
         b.setGravity(Gravity.CENTER);
         b.setPadding(dp(10), dp(4), dp(10), dp(4));
+        // 与刻度行边距（dp44）对齐：钮宽 36＋左右内边距≈44 的近似由固定宽承担
+        b.setLayoutParams(new LayoutParams(dp(36), ViewGroup.LayoutParams.WRAP_CONTENT));
         return b;
     }
 
     // ---------- 状态与动作 ----------
 
-    /** 按 Store 现行值重渲全部钮面（宿主在外部改速后调用） */
+    /** 按 Store 现行值重渲（宿主展开面板/外部改速后调用） */
     public void refresh() {
-        for (int i = 0; i < presetChips.length; i++) {
-            boolean sel = !store.speedCustom
-                    && Math.abs(SpeedControl.PRESETS[i] - store.speed) < 0.01f;
-            styleChip(presetChips[i], sel);
-        }
-        customChip.setText(store.speedCustom
-                ? SpeedControl.format(store.speed) : "自定义");
-        styleChip(customChip, store.speedCustom);
-        if (sliderOpen && !dragging) {
-            valueLabel.setText(SpeedControl.format(store.speed));
-            refreshRestore();
-        }
+        if (dragging) return;
+        seek.setProgress(SpeedControl.toProgress(store.speed));
+        showValue(store.speed);
     }
 
-    private void styleChip(TextView chip, boolean sel) {
-        GradientDrawable g = new GradientDrawable();
-        g.setCornerRadius(dp(999));
-        if (sel) {
-            g.setColor(0xFFFFFFFF);
-            chip.setTextColor(0xFF26221C);
-            chip.setTypeface(null, Typeface.BOLD);
-        } else {
-            g.setColor(0x00000000);
-            g.setStroke(dp(1), 0xFF6F675C);
-            chip.setTextColor(0xFFDDD6CB);
-            chip.setTypeface(null, Typeface.NORMAL);
-        }
-        chip.setBackground(g);
-    }
-
-    private void onPreset(float val) {
-        // 来源标记先落位，commit 内部的 saveSettings 才会把标记一并存下
-        store.speedCustom = false;
-        applier.commitSpeed(val);
-        collapse();
+    /** 宿主收起面板时调用：结束未定版的拖动态（宿主负责自身容器显隐） */
+    public void collapse() {
+        dragging = false;
         refresh();
     }
 
-    private void commitCustom(float v) {
-        store.customSpeed = v;
-        store.speedCustom = true;
+    private void showValue(float v) {
+        // 选的和实际在放的不一样（手机收不下、退了档）时两个都写出来
+        PlayerService svc = PlayerService.instance;
+        float real = svc == null || dragging ? v : svc.playingSpeed();
+        valueLabel.setText(real < v
+                ? SpeedControl.format(v) + "（手机放不了，现在是 " + SpeedControl.format(real) + "）"
+                : SpeedControl.format(v));
+        tickLabels.setActive(v);
+    }
+
+    private void commit(float v) {
+        // 标记先落位，commit 内部的 saveSettings 才会把标记一并存下
+        store.speedCustom = !SpeedControl.isTickValue(v);
         applier.commitSpeed(v);
         refresh();
     }
 
-    private void stepBy(float delta) {
+    private void stepBy(int dir) {
         float base = SpeedControl.fromProgress(seek.getProgress());
-        float v = SpeedControl.fromSlider(base + delta);
+        float v = SpeedControl.stepTarget(base, dir);
         seek.setProgress(SpeedControl.toProgress(v));
         dragValue = v;
-        commitCustom(v);
-        resetTimer();
-    }
-
-    private void expand() {
-        sliderOpen = true;
-        sliderRow.setVisibility(VISIBLE);
-        dragValue = store.speed;
-        seek.setProgress(SpeedControl.toProgress(store.speed));
-        valueLabel.setText(SpeedControl.format(store.speed));
-        refreshRestore();
-        resetTimer();
-    }
-
-    /** 收起滑杆（状态表 5：切篇/切书/锁屏由宿主调；内部自动收起亦走此处） */
-    public void collapse() {
-        sliderOpen = false;
-        handler.removeCallbacks(autoCollapse);
-        if (sliderRow != null) sliderRow.setVisibility(GONE);
-        if (restoreBtn != null) restoreBtn.setVisibility(GONE);
-        refresh();
-    }
-
-    public boolean isSliderOpen() {
-        return sliderOpen;
-    }
-
-    private void refreshRestore() {
-        boolean show = sliderOpen && store.customSpeed > 0
-                && Math.abs(store.customSpeed - store.speed) > 0.01f;
-        restoreBtn.setVisibility(show ? VISIBLE : GONE);
-        if (show) {
-            restoreBtn.setText("↺ 回到上次自定义值 " + SpeedControl.format(store.customSpeed));
-        }
-    }
-
-    private void resetTimer() {
-        handler.removeCallbacks(autoCollapse);
-        if (sliderOpen && !dragging) {
-            handler.postDelayed(autoCollapse, AUTO_COLLAPSE_MS);
-        }
-    }
-
-    @Override
-    protected void onDetachedFromWindow() {
-        handler.removeCallbacks(autoCollapse);
-        super.onDetachedFromWindow();
+        commit(v);
     }
 
     private int dp(int v) {
         return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
+    }
+
+    /** 刻度标注一溜：按 SpeedControl 的刻度格位把数字印在杆上方，
+     *  首刻度左对齐、末刻度右对齐防出界；当前值正落在某刻度时该刻度亮起 */
+    private final class TickLabelsView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private float active = Float.NaN;
+
+        TickLabelsView(Context ctx) {
+            super(ctx);
+            paint.setTextSize(dp(11));
+            paint.setTypeface(Typeface.DEFAULT);
+        }
+
+        void setActive(float v) {
+            active = v;
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0) return;
+            float baseline = h * 0.78f;
+            for (int i = 0; i < SpeedControl.TICKS.length; i++) {
+                float t = SpeedControl.TICKS[i];
+                String s = SpeedControl.TICK_LABELS[i];
+                boolean hot = !Float.isNaN(active) && Math.abs(active - t) < 0.001f;
+                paint.setColor(hot ? ACCENT : FAINT);
+                paint.setTypeface(hot ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+                float tw = paint.measureText(s);
+                float cx = SpeedControl.tickProgress(t)
+                        / (float) SpeedControl.SLIDER_STEPS * w;
+                float x = cx - tw / 2f;
+                if (i == 0) x = 0;
+                if (i == SpeedControl.TICKS.length - 1) x = w - tw;
+                x = Math.max(0, Math.min(x, w - tw));
+                canvas.drawText(s, x, baseline, paint);
+            }
+        }
     }
 }

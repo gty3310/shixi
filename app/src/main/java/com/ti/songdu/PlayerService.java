@@ -8,6 +8,8 @@ import android.app.Service;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.media.AudioAttributes;
+import android.media.AudioDeviceCallback;
+import android.media.AudioDeviceInfo;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.AudioRecordingConfiguration;
@@ -163,10 +165,14 @@ public class PlayerService extends Service {
     private int attachMode = ATTACH_NEW;
     /**
      * 这一遍已经在章采样里记过并做过回绕/停下。紧接着的播完回调只是同一遍的回声，
-     * 不能再记一次，也不能再去决定播哪一首。
+     * 不能再记一次，也不能再去决定播哪一首。怎么认回声见 BoundaryEcho。
      */
-    private boolean boundaryHandled;
-    private long boundaryHandledAt;
+    private final BoundaryEcho boundaryEcho = new BoundaryEcho();
+    /** 当前装载的音频已经自然播完、播放器停在末尾。此后再要出声必须重新装载：
+     *  播完状态下 seek＋start 有竞速（见文件头 v1.0 的教训），读到的位置也只是末尾。 */
+    private boolean mpEnded;
+    /** 最近一次确知「在放」的位置：播放器出错后读不到位置，靠它接着放 */
+    private long lastGoodPos;
     private int passSavedRev = -1;
     private String chapterBookId = null;
     /** 当前曲目内容包章界（音频轴、已按 scale 缩放）与全局章序号偏移（论语单篇曲目 = 篇序） */
@@ -432,11 +438,6 @@ public class PlayerService extends Service {
         persistPass();
     }
 
-    private void markBoundaryHandled() {
-        boundaryHandled = true;
-        boundaryHandledAt = SystemClock.uptimeMillis();
-    }
-
     private void persistPass() {
         if (passCounter == null) return;
         passMonitor.stampDate(LocalDate.now().toString());
@@ -494,10 +495,7 @@ public class PlayerService extends Service {
         pendingAdvanceTarget = target;
         pendingAdvanceTargetTrackId = target != null ? target.id : null;
         pendingAdvanceChapterLocal = chapterLocal;
-        if (mp != null && prepared) {
-            try { mp.pause(); } catch (Exception ignored) {
-            }
-        }
+        pauseMain();
         playing = false;
         saveCurrentPosition();
         updateNotification();
@@ -570,14 +568,18 @@ public class PlayerService extends Service {
      * 但不在这里回绕。识读是用户领读，不喂。
      */
     private void chapterStep() {
-        if (mp == null || !prepared || preparing || restarting) return;
-        if (speedRestarter.isRestarting()) return;
+        if (mp == null || !prepared || preparing || restarting || mpEnded) return;
+        if (speedRestarter.isRestarting() || starter.isWarming()) return;
         if (current == null || !current.id.equals(chTrackId)) {
             if (current != null) setupChapterMonitor();
             if (chEnds.length == 0) return;
         }
         long pos;
         try { pos = mp.getCurrentPosition(); } catch (Exception e) { return; }
+        if (playing) {
+            lastGoodPos = pos;
+            boundaryEcho.onSample(pos);
+        }
         // v1.40.0 周期落盘：播放中每 ≥5s（且位置确有前进）把待播位置存一次，
         // 进程被杀/重启手机最多丢 5 秒；节流判定在 PositionCheckpoint，
         // 落盘走 saveCurrentPosition 唯一写路径。暂停支路由 pausePlayer 等
@@ -606,14 +608,14 @@ public class PlayerService extends Service {
         }
         if (isCpChapter) {
             // 遍数已经落账。念注只押后回绕/停下，取消念注也不会把账撤掉。
-            markBoundaryHandled();
+            boundaryEcho.held();
             if (deferChapterForNote(localIdx, true, pos)) return;
             if (act == CompletionPolicy.ChapterAction.WRAP_CHAPTER) wrapToChapterStart(localIdx);
             else stopAtChapterEnd();
             return;
         }
         if (!chapterPlayback && act == CompletionPolicy.ChapterAction.WRAP_CHAPTER) {
-            markBoundaryHandled();
+            boundaryEcho.held();
             if (deferChapterForNote(localIdx, false, pos)) return;
             wrapToChapterStart(localIdx);
         }
@@ -634,23 +636,25 @@ public class PlayerService extends Service {
     private void wrapToChapterStart(int localIdx) {
         if (localIdx < 0 || localIdx >= chStarts.length || mp == null) return;
         long start = chStarts[localIdx];
+        boolean ended = playing && !rawPlaying(); // 须在 seek 之前看：播完的播放器 seek 后不会自己响
         try {
             mp.seekTo((int) start, MediaPlayer.SEEK_CLOSEST_SYNC);
         } catch (Exception ignored) {
         }
         if (current != null) current.positionMs = start;
+        lastGoodPos = start;
         passMonitor.rewindTo(localIdx, start); // 回绕是明确的下一遍
         persistPass();
+        boundaryEcho.wrapped(start, chEnds[localIdx]);
+        if (ended) loadCurrentAt(start, false);
+        else if (playing) watchMain(start);
         resyncNoteCues(start); // v1.31.0：回绕后念注指针按新落点重定（本章注重新待发）
         updateNotification();
         notifyState();
     }
 
     private void stopAtChapterEnd() {
-        if (mp != null) {
-            try { mp.pause(); } catch (Exception ignored) {
-            }
-        }
+        pauseMain();
         playing = false;
         if (current != null && cpEndMs > 0) current.positionMs = cpEndMs;
         chapterPlayback = false;
@@ -715,9 +719,8 @@ public class PlayerService extends Service {
      *  依据用户真机实测（v1.8.5 读数）：平均过冲 1 倍速约 25ms、2 倍速约 50ms、3 倍速
      *  约 85ms——过冲在真实时间里恒定约 25ms（50ms 轮询的半个间隔），换算到音频
      *  时间轴才随倍速放大。提前量＝基数（每倍速）25ms × 当前倍速 ＋ 固定余量 25ms
-     *  （补 App 测不到的输出延迟）。foStop 只存未提前的原值，判定经 effStop() 现算 */
-    private static final long FOLLOW_STOP_EARLY_PER_SPEED_MS = 25;
-    private static final long FOLLOW_STOP_EARLY_MARGIN_MS = 25;
+     *  （补 App 测不到的输出延迟），公式在 FollowTiming。foStop 只存未提前的原值，
+     *  判定经 effStop() 现算 */
     /** 当前句这一段是从哪个媒体位置开始播的；gap＝(句末−段始)/倍速，即实际听到的时长 */
     private long followSegFrom = 0;
     /** watcher 已接管最后一句的完成处理时置真，防 onCompletion 再走旧路径重复计数 */
@@ -762,7 +765,7 @@ public class PlayerService extends Service {
         public void run() {
             followStep();
             if (followEnabled) {
-                handler.postDelayed(this, 50);
+                handler.postDelayed(this, FollowTiming.TICK_MS);
             } else {
                 followLoopPosted = false;
             }
@@ -866,7 +869,7 @@ public class PlayerService extends Service {
         public void run() {
             noteStep();
             if (noteCuesEnabled) {
-                handler.postDelayed(this, 50);
+                handler.postDelayed(this, FollowTiming.TICK_MS);
             } else {
                 noteLoopPosted = false;
             }
@@ -985,7 +988,7 @@ public class PlayerService extends Service {
     private void tick() {
         // 重播重建中（restarting）或准备中不写位置：防止把上一遍末尾位置写回，
         // 与重播竞速（这也是 v1.0 的隐患之一）
-        if (restarting || preparing) return;
+        if (restarting || preparing || mpEnded || starter.isWarming()) return;
         if (mp != null && prepared && current != null) {
             try {
                 long pos = mp.getCurrentPosition();
@@ -1185,13 +1188,11 @@ public class PlayerService extends Service {
     /** v1.8.6 有效停止点（运行时现算、不缓存进数组）：最后一段恒为未提前的原值
      *  （靠自然播完走完成计数，不提前防切书末）；其余段＝原值 −（基数 25ms × 当前
      *  倍速 ＋ 固定余量 25ms），下限钳到本段起点（极短段防有效停止点 < 起点倒挂）。
-     *  倍速取 store.speed 的现行值，每次调用现算——倍速中途改动，下一段即按新值 */
+     *  倍速取实际在放的 playingSpeed()，每次调用现算——倍速中途改动，下一段即按新值 */
     private long effStop(int i) {
         if (foStop == null || i < 0 || i >= foStop.length) return Long.MAX_VALUE;
         if (i >= foStop.length - 1) return foStop[i];
-        long early = Math.round(FOLLOW_STOP_EARLY_PER_SPEED_MS * (double) store.speed)
-                + FOLLOW_STOP_EARLY_MARGIN_MS;
-        return Math.max(foStart[i], foStop[i] - early);
+        return Math.max(foStart[i], foStop[i] - FollowTiming.earlyMs(playingSpeed()));
     }
 
     /** 位置 → 当前句：最后一个 start<=pos 的句子；已过其句末（句间停顿/章题秒数）归下一句，
@@ -1225,6 +1226,7 @@ public class PlayerService extends Service {
             return;
         }
         if (current == null || mp == null || !playing || !prepared || preparing || restarting) return;
+        if (mpEnded || starter.isWarming()) return;
         if (!ensureFollowTimeline()) {
             // 正在播的曲目没有原文时间轴：跟读不可用，自动关（切到无内容曲目同理）
             setFollowEnabled(false);
@@ -1267,7 +1269,9 @@ public class PlayerService extends Service {
         // 若还按 foEnd+300 判越界，同节句间停顿 >300ms 时会在延长区被误判 seek 而跳段。
         // v1.8.6 判定点改经 effStop() 现算（原值 −按倍速公式的提前量），容差基准同步
         long stop = effStop(followIndex);
-        if (pos < foStart[followIndex] - 300 || pos > stop + 300) {
+        // 越过停止点多少才算被拖走：随倍速放宽（FollowTiming），写死 300ms 在 7、8 倍会漏停
+        if (pos < foStart[followIndex] - 300
+                || pos > stop + FollowTiming.toleranceMs(playingSpeed())) {
             // 位置被外部 seek 拉出当前句范围（seek 入口已同步过，这里是兜底）：重新同步
             int idx = followIndexForPosition(pos);
             if (idx < 0) {
@@ -1317,7 +1321,7 @@ public class PlayerService extends Service {
             return;
         }
         long stopAt = (foStop != null && idx < foStop.length) ? effStop(idx) : foEnd[idx];
-        long gapMs = (long) ((stopAt - followSegFrom) / store.speed * FOLLOW_GAP_FACTOR);
+        long gapMs = (long) ((stopAt - followSegFrom) / playingSpeed() * FOLLOW_GAP_FACTOR);
         if (gapMs < 300) gapMs = 300;
         pausePlayer();
         followPhase = FOLLOW_GAP;
@@ -1342,15 +1346,7 @@ public class PlayerService extends Service {
         followSegFrom = foStart[next];
         if (mp != null && prepared) {
             seekToPosition(foStart[next]); // 内部会按落点再同步一次（结果与此处一致）
-            if (!playing) {
-                requestFocus();
-                applySpeed();
-                try {
-                    mp.start();
-                } catch (Exception ignored) {
-                }
-                playing = true;
-            }
+            if (!playing) startMain();
             // v1.8.5 调试采样（旁路）：记下本次恢复的目标起点，followStep 的
             // 首个位置样本与它作差得落点误差（只记目标，不改 seek/start 行为）
             foDbgSeekTarget = foStart[next];
@@ -1592,7 +1588,7 @@ public class PlayerService extends Service {
 
     /** 念注触发提前量：与跟读停止点同公式（25ms×倍速＋25ms 余量），按当前倍速现算 */
     private long noteEarlyMs() {
-        return Math.round(25.0 * (double) store.speed) + 25;
+        return FollowTiming.earlyMs(playingSpeed());
     }
 
     /** 念注 watcher 一拍（50ms）：前导推进、触发判定、下一条预取。
@@ -1612,6 +1608,7 @@ public class PlayerService extends Service {
         }
         if (noteState != NOTE_IDLE) return; // SPEAKING 由 noteMp 自己的完成回调收尾
         if (current == null || mp == null || !playing || !prepared || preparing || restarting) return;
+        if (mpEnded || starter.isWarming()) return;
         if (followEnabled || chapterSuspended) return;
         if (!noteEngineReady()) return;
         if (!ensureNoteCues()) return;
@@ -1728,22 +1725,19 @@ public class PlayerService extends Service {
             // 此前 noteMp 独缺唤醒模式，息屏念注无锁可依（缺陷 2）。
             configurePlayer(noteMp);
             noteMp.setDataSource(noteAudioFile.getAbsolutePath());
+            noteStarter.onLoad();
             noteMp.setOnPreparedListener(p -> {
-                try {
-                    p.setPlaybackParams(p.getPlaybackParams().setSpeed(store.speed));
-                } catch (Exception ignored) {
-                }
                 noteState = NOTE_SPEAKING;
                 ncTracker.markSpeaking();
-                try {
-                    p.start();
-                } catch (Exception ignored) {
-                    handler.post(this::concludeNote);
-                }
+                // 与正文同一条起播路；速度取正文实际在放的，正文退到几倍注也跟着几倍
+                noteStarter.begin(playingSpeed(), 0, SystemClock.uptimeMillis());
+                postStarterTick();
                 notifyState();
             });
             noteMp.setOnCompletionListener(p -> handler.post(this::concludeNote));
             noteMp.setOnErrorListener((p, what, extra) -> {
+                PassDiagLog.log(this, "NOTE_ERROR what=" + what + " extra=" + extra
+                        + " speed=" + playingSpeed());
                 handler.post(this::concludeNote);
                 return true;
             });
@@ -1754,6 +1748,7 @@ public class PlayerService extends Service {
     }
 
     private void releaseNotePlayer() {
+        noteStarter.onLoad();
         if (noteMp != null) {
             try {
                 noteMp.stop();
@@ -1767,17 +1762,12 @@ public class PlayerService extends Service {
         }
     }
 
-    /** 念注后把正文接上：与 resume() 的起播原语同款（取焦点＋重应用倍速＋start），
-     *  不走 resume() 本身——那里有跟读 gap 与「念注中跳过」的分支，会绕回来 */
+    /** 念注后把正文接上：起播走 startMain，不走 resume() 本身——那里有跟读 gap 与「念注中跳过」的分支，会绕回来 */
     private void resumeMainAfterNote() {
         if (mp != null && prepared && current != null) {
-            requestFocus();
-            applySpeed();
-            try {
-                mp.start();
-            } catch (Exception ignored) {
-            }
-            playing = true;
+            startMain();
+        } else if (current != null && !preparing) {
+            loadCurrentAt(current.positionMs, false); // 正文在念注期间出过错：重装再接上
         }
     }
 
@@ -1908,6 +1898,11 @@ public class PlayerService extends Service {
         passCounter = PassCounter.get(this);
         passCounter.settleSavedSession(); // 上次死在章尾区的那一遍，打开就补上
         passMonitor.setSession(passCounter.sessionId());
+        try {
+            audioManager = getSystemService(AudioManager.class);
+            if (audioManager != null) audioManager.registerAudioDeviceCallback(deviceCallback, handler);
+        } catch (Exception ignored) {
+        }
         startMicWatch(); // 麦克风占用监视：别的 App 用麦克风即停播、空出即续播（2026-12-08 定）
         // v1.4.3：恢复跟读开关态（只恢复开关，冷启动不自动开播、不进 gap）
         followEnabled = getSharedPreferences(FOLLOW_PREFS, MODE_PRIVATE)
@@ -2112,7 +2107,7 @@ public class PlayerService extends Service {
                         ? PlaybackState.STATE_PAUSED : PlaybackState.STATE_STOPPED);
         session.setPlaybackState(new PlaybackState.Builder()
                 .setActions(actions)
-                .setState(state, currentPosition(), store.speed)
+                .setState(state, currentPosition(), playingSpeed())
                 .build());
     }
 
@@ -2135,6 +2130,21 @@ public class PlayerService extends Service {
                 .build());
     }
 
+    /** 每次重新装载前的唯一一处 reset：连同起播编排一起归零。
+     *  reset 后重新设置唤醒模式与音频属性，保证息屏续播不失效 */
+    private void resetPlayer() {
+        loadGen++;
+        starter.onLoad();
+        try {
+            mp.reset();
+            configurePlayer(mp);
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** 每次装载加一：出错后排队的自动重装据此发现「用户已经换了别的」 */
+    private int loadGen;
+
     private void ensurePlayer() {
         if (mp != null) return;
         mp = new MediaPlayer();
@@ -2142,6 +2152,9 @@ public class PlayerService extends Service {
         mp.setOnPreparedListener(p -> {
             prepared = true;
             preparing = false;
+            mpEnded = false;
+            boundaryEcho.clear();
+            starter.onLoad();
             boolean wasRestart = restarting;
             restarting = false;
             // v1.17.0：存量位置若属于另一声音的时间轴（切过声、或换声后冷启），
@@ -2180,6 +2193,7 @@ public class PlayerService extends Service {
             pendingSeekTrackId = null;
             setupChapterMonitor(); // 装载完成：章界表 + 把这一遍接到 PassMonitor
             if (chapterPlayback && cpSetupArmed) cpSetupArmed = false;
+            lastGoodPos = current == null ? 0 : current.positionMs;
             if (holdAfterPrepare) {
                 // v1.17.0：切声前是暂停态——装载就位但不开播，位置停在映射后的句首
                 holdAfterPrepare = false;
@@ -2188,14 +2202,13 @@ public class PlayerService extends Service {
                 notifyState();
                 return;
             }
-            requestFocus();
-            applySpeed(); // 每次 start 前重新应用倍速（completion/reset 后参数会失效）
-            p.start();
-            playing = true;
+            startMain();
             updateNotification();
             notifyState();
         });
         mp.setOnCompletionListener(p -> {
+            mpEnded = true;
+            starter.cancel();
             // v1.4.3 跟读介入时，整曲完成归状态机：watcher 已接管（guard）则直接忽略；
             // 自然播完先到（只可能在最后一句）则由 finishFollowPass 统一计数，
             // 两条路只会走一条，不重复计数、也不漏计。
@@ -2208,24 +2221,328 @@ public class PlayerService extends Service {
                 return;
             }
             // 章采样已经记过并回绕/停下时，这声播完是同一遍的回声。
-            if (boundaryHandled) {
-                boundaryHandled = false;
-                // 回绕之后马上送来的播完是同一遍的回声。下一遍真正播完会晚得多，照常记。
-                if (SystemClock.uptimeMillis() - boundaryHandledAt < 1200) return;
+            BoundaryEcho.Verdict echo = boundaryEcho.onCompletion();
+            if (echo != BoundaryEcho.Verdict.REAL) {
+                PassDiagLog.log(this, "TRACK_END echo=" + echo + " speed=" + playingSpeed());
+                // 回绕了却已经播完：播放器停了，不重新装载就再也不响（1200ms 旧窗的病灶）
+                if (echo == BoundaryEcho.Verdict.REPLAY && playing && current != null) {
+                    loadCurrentAt(current.positionMs, false);
+                }
+                return;
             }
             // 先落账，再问念注。注可以押后「接下来播哪」，不能押后「这一遍算不算」。
             handleTrackCompletion();
         });
         mp.setOnErrorListener((p, what, extra) -> {
-            prepared = false;
-            preparing = false;
-            restarting = false;
-            playing = false;
-            updateNotification();
-            notifyState();
+            onMainPlayerDead("what=" + what + " extra=" + extra,
+                    what != MediaPlayer.MEDIA_ERROR_SERVER_DIED);
             return true;
         });
     }
+
+    // ---------- 起播、定速、出错恢复：正文播放器只有这一条路 ----------
+    // 编排在纯逻辑类 PlaybackStarter（为什么要先开声再提速也写在那里）。各入口只管
+    // 把播放器就位到 current.positionMs，然后调 startMain()；不许再自己 setPlaybackParams
+    // 或 start。播放器死了一律走 onMainPlayerDead：记下现场、存好位置、换更稳的走法重装。
+
+    /** 播放器原语：正文与念注两只播放器共用同一套落地 */
+    private abstract class PlayerOps implements PlaybackStarter.Ops {
+        abstract MediaPlayer player();
+
+        @Override
+        public boolean start() {
+            try {
+                player().start();
+                return true;
+            } catch (Exception e) {
+                PassDiagLog.log(PlayerService.this, "START_FAIL ex=" + e.getClass().getSimpleName());
+                return false;
+            }
+        }
+
+        @Override
+        public float applySpeed(float v) {
+            String why;
+            try {
+                MediaPlayer p = player();
+                p.setPlaybackParams(p.getPlaybackParams().setSpeed(v));
+                float got = p.getPlaybackParams().getSpeed();
+                if (Math.abs(got - v) <= 0.02f * v) return v;
+                why = "readback=" + got;
+            } catch (Exception e) {
+                why = "ex=" + e.getClass().getSimpleName();
+            }
+            PassDiagLog.log(PlayerService.this, "SPEED_REJECT speed=" + v + " " + why
+                    + " out=" + outputKind());
+            return -1;
+        }
+
+        @Override
+        public void setMuted(boolean muted) {
+            try {
+                float g = muted ? 0f : 1f;
+                player().setVolume(g, g);
+            } catch (Exception ignored) {
+            }
+        }
+
+        @Override
+        public long positionMs() {
+            try {
+                return player().getCurrentPosition();
+            } catch (Exception e) {
+                return -1;
+            }
+        }
+
+        @Override
+        public void seekTo(long posMs) {
+            try {
+                player().seekTo(posMs, MediaPlayer.SEEK_CLOSEST_SYNC);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private final PlaybackStarter starter = new PlaybackStarter(new PlayerOps() {
+        @Override
+        MediaPlayer player() {
+            return mp;
+        }
+    }, new PlaybackStarter.Listener() {
+        @Override
+        public void onSettled(float want, float got) {
+            // 每次装载、每种落定只记一行：跟读逐段起播不刷屏
+            String key = loadGen + "|" + want + "|" + got;
+            if (!key.equals(settledLogged)) {
+                settledLogged = key;
+                PassDiagLog.log(PlayerService.this, "PLAY_SPEED want=" + want + " got=" + got
+                        + " out=" + outputKind() + " track=" + (current == null ? "-" : current.id));
+            }
+            noticeSpeed(want, got);
+        }
+
+        @Override
+        public void onFailed(String why) {
+            onMainPlayerDead(why, true);
+        }
+    });
+
+    private final PlaybackStarter noteStarter = new PlaybackStarter(new PlayerOps() {
+        @Override
+        MediaPlayer player() {
+            return noteMp;
+        }
+    }, new PlaybackStarter.Listener() {
+        @Override
+        public void onSettled(float want, float got) {
+        }
+
+        @Override
+        public void onFailed(String why) {
+            handler.post(PlayerService.this::concludeNote); // 念注坏掉不许拖住正文
+        }
+    });
+
+    private boolean starterTickPosted = false;
+    private final Runnable starterTick = new Runnable() {
+        @Override
+        public void run() {
+            starterTickPosted = false;
+            long now = SystemClock.uptimeMillis();
+            starter.tick(now);
+            noteStarter.tick(now);
+            postStarterTick();
+        }
+    };
+
+    private void postStarterTick() {
+        if (starterTickPosted || !(starter.isActive() || noteStarter.isActive())) return;
+        starterTickPosted = true;
+        handler.postDelayed(starterTick, PlaybackStarter.TICK_MS);
+    }
+
+    /** 正文开播的唯一入口：从 current.positionMs 起放。调用前播放器须已装载。 */
+    private void startMain() {
+        if (mp == null || !prepared || current == null) return;
+        requestFocus();
+        if (mpEnded) {
+            // 上一遍已自然播完：重新装载。回到开头的是新的一遍，拖到中间的接着这一遍
+            if (current.positionMs <= 0) attachMode = ATTACH_REPLAY;
+            loadCurrentAt(current.positionMs, false);
+            return;
+        }
+        playing = true;
+        boundaryEcho.clear();
+        lastGoodPos = current.positionMs;
+        starter.begin(store.speed, current.positionMs, SystemClock.uptimeMillis());
+        postStarterTick();
+    }
+
+    /** 正文没停、但动过位置或速度（回绕、改速重启）：确认它真的还在走 */
+    private void watchMain(long pos) {
+        starter.watch(pos, SystemClock.uptimeMillis());
+        postStarterTick();
+    }
+
+    private void pauseMain() {
+        starter.cancel();
+        if (mp == null || !prepared) return;
+        try {
+            mp.pause();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private boolean rawPlaying() {
+        try {
+            return mp != null && mp.isPlaying();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** 实际在放的倍速：平时就是用户选的；手机收不下、退了档时是退到的那一档。
+     *  凡是按「真实时间」换算的（跟读停顿、播放条时间、通知）都用它 */
+    public float playingSpeed() {
+        return readAloudActive() ? store.speed : starter.effective(store.speed);
+    }
+
+    private String speedNoticed = "";
+    private String settledLogged = "";
+
+    /** 退了档就说一声；同一个退法只说一次，不每篇都弹 */
+    private void noticeSpeed(float want, float got) {
+        if (got >= want) {
+            speedNoticed = "";
+            return;
+        }
+        String key = want + ">" + got;
+        if (key.equals(speedNoticed)) return;
+        speedNoticed = key;
+        PassDiagLog.log(this, "SPEED_DOWN want=" + want + " got=" + got + " out=" + outputKind());
+        Toast.makeText(this, "手机现在放不了 " + SpeedControl.format(want) + "，先按 "
+                + SpeedControl.format(got) + " 播", Toast.LENGTH_LONG).show();
+        if (listener != null) listener.onStateChanged();
+    }
+
+    /** 正文播放器不能用了（系统报错，或开播后一直不走） */
+    private void onMainPlayerDead(String why, boolean speedRelated) {
+        boolean wasPrepared = prepared;
+        boolean wasPlaying = playing;
+        PassDiagLog.log(this, "MP_ERROR " + why + " speed=" + playingSpeed()
+                + " want=" + store.speed + " pos=" + lastGoodPos + " prepared=" + wasPrepared
+                + " out=" + outputKind());
+        starter.onLoad();
+        prepared = false;
+        preparing = false;
+        restarting = false;
+        playing = false;
+        if (wasPrepared && current != null) {
+            // 位置先存好：之后不管是自动重装还是用户再点播放，都从这里接着
+            if (wasPlaying && !mpEnded) current.positionMs = lastGoodPos;
+            store.saveTracks();
+            BookPosition.touchTrack(this, current, current.positionMs);
+            if (wasPlaying) {
+                final int gen = loadGen;
+                if (starter.onError(speedRelated, SystemClock.uptimeMillis())) {
+                    holdAwakeForReload();
+                    // 出错回调还没返回，别在里面 reset 它自己
+                    preparing = true;
+                    handler.post(() -> {
+                        if (gen == loadGen && current != null) {
+                            loadCurrentAt(current.positionMs, false);
+                        }
+                    });
+                } else {
+                    Toast.makeText(this, "这一篇放不出声音，已停在原处。可以把倍速调低再试",
+                            Toast.LENGTH_LONG).show();
+                }
+            }
+        } else if (current != null && !holdAfterPrepare) {
+            Toast.makeText(this, "这一篇打不开，已停下", Toast.LENGTH_LONG).show();
+        }
+        updateNotification();
+        notifyState();
+    }
+
+    /** 出错会让播放器放掉唤醒锁；息屏时撑住重装这几秒，否则重装到一半 CPU 就睡了 */
+    private void holdAwakeForReload() {
+        try {
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            if (pm != null) {
+                pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "songdu:reload").acquire(8_000);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    /**
+     * 把当前曲目重新装载、停到 posMs：切声、出错恢复、播完后再起播共用。
+     * 不新开一遍（除非 attachMode 已指明是重播），不动听法、跟读与章级播放的状态。
+     */
+    private void loadCurrentAt(long posMs, boolean hold) {
+        if (current == null) return;
+        if (attachMode != ATTACH_REPLAY) attachMode = ATTACH_KEEP;
+        pendingSeekMs = Math.max(0, posMs);
+        pendingSeekTrackId = current.id;
+        holdAfterPrepare = hold;
+        ensurePlayer();
+        restarting = false;
+        resetPlayer();
+        prepared = false;
+        preparing = true;
+        playing = false;
+        try {
+            setDataSourceFor(mp, current);
+            mp.prepareAsync();
+        } catch (Exception e) {
+            preparing = false;
+            holdAfterPrepare = false;
+            PassDiagLog.log(this, "LOAD_FAIL ex=" + e.getClass().getSimpleName());
+        }
+        updateNotification();
+        notifyState();
+    }
+
+    /** 声音从哪儿出（只记类别，不记设备名）：倍速收不收得下与它有关 */
+    private String outputKind() {
+        try {
+            if (Build.VERSION.SDK_INT >= 28 && mp != null) {
+                AudioDeviceInfo d = mp.getRoutedDevice();
+                if (d != null) return outputKind(d.getType());
+            }
+        } catch (Exception ignored) {
+        }
+        return "?";
+    }
+
+    private static String outputKind(int type) {
+        switch (type) {
+            case AudioDeviceInfo.TYPE_BUILTIN_SPEAKER: return "speaker";
+            case AudioDeviceInfo.TYPE_BLUETOOTH_A2DP:
+            case AudioDeviceInfo.TYPE_BLUETOOTH_SCO: return "bluetooth";
+            case AudioDeviceInfo.TYPE_WIRED_HEADPHONES:
+            case AudioDeviceInfo.TYPE_WIRED_HEADSET:
+            case AudioDeviceInfo.TYPE_USB_HEADSET: return "wired";
+            default: return "type" + type;
+        }
+    }
+
+    /** 换了出声设备：每种输出收得下的倍速不同，忘掉旧上限，下次起播按用户选的重试 */
+    private final AudioDeviceCallback deviceCallback = new AudioDeviceCallback() {
+        @Override
+        public void onAudioDevicesAdded(AudioDeviceInfo[] added) {
+            starter.forgetLimit();
+            noteStarter.forgetLimit();
+        }
+
+        @Override
+        public void onAudioDevicesRemoved(AudioDeviceInfo[] removed) {
+            starter.forgetLimit();
+            noteStarter.forgetLimit();
+        }
+    };
 
     /**
      * 整轨自然播完。记账在最前面，而且只做一次；念注最多押后「接下来播哪」。
@@ -2266,8 +2583,29 @@ public class PlayerService extends Service {
         return tracks;
     }
 
+    /**
+     * 单章循环、多章曲目，末章是随整轨一起播完的：回末章章首，与章采样抓到章尾时同一去向。
+     * 采样抓不抓得到只看末章之后剩的那点尾巴够不够一拍（250ms×倍速）：《大学》原声剩 340ms，
+     * 1 倍总能抓到，8 倍六次里五次抓不到——旧版那时会从整本开头放起。
+     */
+    private boolean wrapChapterAfterTrackEnd() {
+        if (current == null || chEnds.length < 2 || CompletionPolicy.chapterBoundary(
+                loopEnabled, loopScopeChapter, chapterPlayback)
+                != CompletionPolicy.ChapterAction.WRAP_CHAPTER) return false;
+        int idx = chEnds.length - 1;
+        while (idx > 0 && chEnds[idx] <= chStarts[idx]) idx--; // 无时间轴的占位章
+        long start = chStarts[idx];
+        current.positionMs = start;
+        passMonitor.rewindTo(idx, start); // 回绕是明确的下一遍（账在播完时已记）
+        persistPass();
+        resyncNoteCues(start);
+        loadCurrentAt(start, false);
+        return true;
+    }
+
     /** 整轨结束之后的去向（章级播放 / 循环 / 接下一首）。调用前遍数已经落账。 */
     private void navigateAfterTrackEnd() {
+        if (wrapChapterAfterTrackEnd()) return;
         if (chapterPlayback) {
             CompletionPolicy.ChapterAction act = CompletionPolicy.chapterBoundary(
                     loopEnabled, loopScopeChapter, true);
@@ -2403,7 +2741,7 @@ public class PlayerService extends Service {
         activeVoice = voice;
         VoicePref.setPosVoice(this, bookId, voice);
         current.positionMs = newPos;
-        attachMode = ATTACH_KEEP; // 同一遍换时间轴，不新开一遍
+        attachMode = ATTACH_KEEP; // 同一遍换时间轴，不新开一遍（loadCurrentAt 同口径）
         // 跟读段轴失效（保留开关态），状态机下个 tick 按新时间轴重建并接上
         foTrackId = null;
         foStart = null;
@@ -2421,29 +2759,8 @@ public class PlayerService extends Service {
         cancelNoteCue();
         ncTrackId = null;
         ncCues = null;
-        pendingSeekMs = newPos;
-        pendingSeekTrackId = t.id;
-        holdAfterPrepare = !wasPlaying;
-        ensurePlayer();
-        restarting = false;
-        try {
-            mp.reset();
-            configurePlayer(mp);
-        } catch (Exception ignored) {
-        }
-        prepared = false;
-        preparing = true;
-        playing = false;
-        try {
-            setDataSourceFor(mp, t);
-            mp.prepareAsync();
-        } catch (Exception e) {
-            preparing = false;
-            holdAfterPrepare = false;
-        }
+        loadCurrentAt(newPos, !wasPlaying);
         store.saveTracks();
-        updateNotification();
-        notifyState();
     }
 
     /** v1.20.7：播完重播的一次性兜底标记——重播装载失败时只许再走一次完整
@@ -2464,9 +2781,9 @@ public class PlayerService extends Service {
         prepared = false;
         preparing = true;
         playing = false;
+        current.positionMs = 0; // 起播以它为准，不能留着上一遍的停点
         try {
-            mp.reset();
-            configurePlayer(mp);
+            resetPlayer();
             setDataSourceFor(mp, current);
             mp.prepareAsync();
         } catch (Exception e) {
@@ -2510,12 +2827,7 @@ public class PlayerService extends Service {
             return;
         }
         if (current != null && current.id.equals(t.id) && prepared) {
-            if (!playing) {
-                requestFocus();
-                applySpeed();
-                mp.start();
-                playing = true;
-            }
+            if (!playing) startMain();
             updateNotification();
             notifyState();
             return;
@@ -2527,12 +2839,7 @@ public class PlayerService extends Service {
         attachMode = ATTACH_NEW;
         ensurePlayer();
         restarting = false;
-        try {
-            mp.reset();
-            // reset 后重新设置唤醒模式与音频属性，保证息屏续播不失效
-            configurePlayer(mp);
-        } catch (Exception ignored) {
-        }
+        resetPlayer();
         prepared = false;
         preparing = true;
         current = t;
@@ -2640,15 +2947,7 @@ public class PlayerService extends Service {
             if (mp != null) {
                 if (!cpSetupArmed) chapterPlayback = false; // v1.21.0 点句起读退出章级播放态
                 seekToPosition(posMs);
-                if (!playing) {
-                    requestFocus();
-                    applySpeed();
-                    try {
-                        mp.start();
-                    } catch (Exception ignored) {
-                    }
-                    playing = true;
-                }
+                if (!playing) startMain();
                 updateNotification();
                 notifyState();
             }
@@ -2694,10 +2993,7 @@ public class PlayerService extends Service {
     /** 真正暂停播放器（用户暂停与跟读状态机内部暂停共用，本身不带跟读语义） */
     private void pausePlayer() {
         if (mp != null && prepared && playing) {
-            try {
-                mp.pause();
-            } catch (Exception ignored) {
-            }
+            pauseMain();
             playing = false;
         }
         saveCurrentPosition();
@@ -2741,14 +3037,12 @@ public class PlayerService extends Service {
             return;
         }
         if (mp != null && prepared && !playing) {
-            requestFocus();
-            applySpeed();
-            mp.start();
-            playing = true;
+            startMain();
             updateNotification();
             notifyState();
         } else if (!prepared && !preparing) {
-            playTrack(current);
+            // 出过错的曲目从停下的地方接着放。旧版走 playTrack，会从头放并把上次位置写成 0
+            loadCurrentAt(current.positionMs, false);
         }
     }
 
@@ -2795,6 +3089,8 @@ public class PlayerService extends Service {
         prepared = false;
         preparing = false;
         restarting = false;
+        starter.onLoad();
+        boundaryEcho.clear();
         // v1.4.3：停止播放只复位跟读阶段，开关态保留（下次开播仍可跟读）
         followPhase = FOLLOW_IDLE;
         followIndex = -1;
@@ -2818,6 +3114,9 @@ public class PlayerService extends Service {
         try {
             mp.seekTo((int) target);
             current.positionMs = target;
+            lastGoodPos = target;
+            boundaryEcho.clear();
+            starter.onSeek(target, SystemClock.uptimeMillis());
             passMonitor.onSeek(target);
             persistPass();
             store.saveTracks();
@@ -2855,23 +3154,19 @@ public class PlayerService extends Service {
     public void setSpeed(float s) {
         store.speed = s;
         store.saveSettings();
+        starter.forgetLimit(); // 用户重新选了速度：之前退过的档不作数，按新选的再试
+        noteStarter.forgetLimit();
         if (readAloudActive()) readAloud.setSpeed(s); // 朗读源：下一句起按新速合成
+        if (starter.isWarming()) {
+            starter.changeSpeed(s); // 正在静音预热：预热完按新速度提
+            return;
+        }
         // v1.20.2：播放中改速走内部重启（暂停→定速→回原位→重播），治中途改
         // PlaybackParams 的毛刺（用户真机定位：暂停后以同样速度重播则干净，
         // 素材高频丰富只是让毛刺更明显）。暂停/未就绪时 SpeedRestarter 只放行
-        // 记录参数——各起播入口在 start 前本就会 applySpeed，起播即定速。
-        if (speedRestarter.onSpeedChanged(speedOps)) {
-            // 内部重启已完成，playing 全程未翻转；兜底：万一重播没真正起来
-            // （设备异常），把状态如实落回暂停，免得界面假装还在播
-            try {
-                if (!mp.isPlaying()) {
-                    playing = false;
-                    updateNotification();
-                    notifyState();
-                }
-            } catch (Exception ignored) {
-            }
-        }
+        // 记录参数——起播走 startMain，那时再定速。
+        // 重播有没有真正起来由 watchMain 盯：一直不走就按出错处理，不假装还在播。
+        if (speedRestarter.onSpeedChanged(speedOps)) watchMain(current.positionMs);
     }
 
     public float getSpeed() {
@@ -2880,22 +3175,25 @@ public class PlayerService extends Service {
 
     /** v1.33.0 自定义滑杆拖动预览：只改播放参数与 store.speed 现行值，不落盘、
      *  不走改速内部重启（拖动中逐格重启会抖）；松手定版由 setSpeed 正式提交
-     *  （落盘＋内部重启的干净改速）。跟读判定等一律读 store.speed 现行值，
+     *  （落盘＋内部重启的干净改速）。跟读判定等一律读 playingSpeed() 现行值，
      *  拖动中自然跟随，无需额外同步 */
     public void applySpeedLive(float s) {
         store.speed = s;
         if (readAloudActive()) readAloud.setSpeed(s);
-        applySpeed();
-    }
-
-    private void applySpeed() {
-        if (mp != null && prepared) {
-            try {
-                mp.setPlaybackParams(mp.getPlaybackParams().setSpeed(store.speed));
-            } catch (Exception ignored) {
-            }
+        // 只在真的在播时预览：暂停中给播放器设倍速等于开播（官方文档），会自己响起来。
+        // 拖动中收不下就先不变，松手定版时再逐档退并提示
+        if (mp != null && prepared && playing && !mpEnded && !starter.isWarming()) {
+            starter.forgetLimit();
+            liveOps.applySpeed(s);
         }
     }
+
+    private final PlayerOps liveOps = new PlayerOps() {
+        @Override
+        MediaPlayer player() {
+            return mp;
+        }
+    };
 
     // v1.20.2 改速内部重启的播放器落地（编排在纯逻辑类 SpeedRestarter）：
     // 全程只碰播放器原语——不翻转 playing 字段、不走 pausePlayer/resume 的
@@ -2932,7 +3230,7 @@ public class PlayerService extends Service {
 
         @Override
         public void applyParams() {
-            applySpeed();
+            starter.changeSpeed(store.speed);
         }
 
         @Override
@@ -2963,7 +3261,8 @@ public class PlayerService extends Service {
     private void saveCurrentPosition() {
         if (mp != null && prepared && current != null) {
             try {
-                current.positionMs = mp.getCurrentPosition();
+                // 播完之后播放器读数是末尾、预热中是静音那一小段，都不是待播位置
+                if (!mpEnded && !starter.isWarming()) current.positionMs = mp.getCurrentPosition();
                 store.saveTracks();
                 // v1.37.0 上次位置：进度随暂停/切曲落盘（只更新曲目+进度，
                 // 书/篇/句由阅读页维护）
@@ -3346,6 +3645,11 @@ public class PlayerService extends Service {
             overlay = null;
         }
         handler.removeCallbacks(ticker);
+        handler.removeCallbacks(starterTick);
+        try {
+            if (audioManager != null) audioManager.unregisterAudioDeviceCallback(deviceCallback);
+        } catch (Exception ignored) {
+        }
         stopMicWatch();
         stopReadAloud();
         persistPass();

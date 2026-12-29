@@ -270,7 +270,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
                 if (!fromUser) return;
                 PlayerService svc = PlayerService.instance;
                 if (svc != null && svc.current != null && svc.effDurationMs() > 0) {
-                    nowPos.setText(Store.fmtTimeAt(svc.effDurationMs() * progress / 1000, store.speed));
+                    nowPos.setText(Store.fmtTimeAt(svc.effDurationMs() * progress / 1000, svc.playingSpeed()));
                 }
             }
 
@@ -3523,7 +3523,9 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         boolean loopOn = loopMode.loopOn();
         ToggleChip.apply(nowLoop, loopMode.chipLabel(), loopOn);
         nowLoop.setContentDescription(loopMode.toast());
-        btnSpeed.setText(SpeedControl.labelOf(store.speed));
+        // 实际在放的速度：手机收不下、退了档时写退到的那一档（与播放条时间同一口径）
+        float barSpeed = svc == null ? store.speed : svc.playingSpeed();
+        btnSpeed.setText(SpeedControl.labelOf(barSpeed));
         // v1.46.1：章监测状态行（服务不在时只留一行「未开启」，兜底钮收起）
         if (txtMonitorState != null) {
             txtMonitorState.setText(svc == null ? "自动记遍：未开启" : svc.monitorStatusLine());
@@ -3567,10 +3569,10 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         btnBarToggle.setText(svc.isSessionPlaying() ? "❚❚" : "▶");
         // v1.17.0：总时长/进度按当前声音口径（AI 音轨时长与原声不同）
         long effDur = svc.effDurationMs();
-        nowDur.setText(Store.fmtTimeAt(effDur, store.speed));
+        nowDur.setText(Store.fmtTimeAt(effDur, barSpeed));
         long pos = svc.currentPosition();
         if (!userSeeking) {
-            nowPos.setText(Store.fmtTimeAt(pos, store.speed));
+            nowPos.setText(Store.fmtTimeAt(pos, barSpeed));
             if (effDur > 0)
                 playerSeek.setProgress((int) Math.min(1000, pos * 1000 / effDur));
         }
@@ -3787,6 +3789,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         runOnUiThread(() -> {
             buildTrackList();
             refreshPlayerBar();
+            if (speedPanel != null) speedPanel.refresh(); // 退档时调速板上要写明
         });
     }
 
