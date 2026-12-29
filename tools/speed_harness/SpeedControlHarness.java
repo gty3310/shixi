@@ -109,7 +109,7 @@ public class SpeedControlHarness {
         }
         check("刻度值往返精确", rtTick);
         boolean rtFree = true;
-        float[] frees = {0.6f, 0.9f, 1.35f, 1.8f, 2.8f, 4.4f, 6.3f, 9.0f};
+        float[] frees = {0.6f, 0.9f, 1.35f, 1.8f, 2.8f, 4.4f, 6.5f, 9.0f};
         for (float v : frees) {
             int p = SpeedControl.toProgress(v);
             float back = SpeedControl.fromProgress(p);
