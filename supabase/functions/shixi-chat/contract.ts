@@ -140,6 +140,15 @@ export function extractTimes(text: string): Set<number> {
   return out;
 }
 
+/**
+ * 原话是在安排接下来要读的，而不是记已经读过的：明说列表／整轮／循环，或「读／听……从哪到哪」，
+ * 且没有任何已经发生、或改账的说法。这种话不许当记账。
+ */
+export function isPlanUtterance(text: string): boolean {
+  if (/了|记|記|刚|剛|昨|前天|加|减|減|改/.test(text)) return false;
+  return /列表|清单|清單|整轮|整輪|循环|循環/.test(text) || /[读讀听聽].*[到至]|[到至].*[读讀听聽]/.test(text);
+}
+
 function validatePlaylist(raw: unknown, ctx: ChatContext, reply: string, userText?: string): ValidateResult {
   if (!isObj(raw)) return { ok: false, errors: ["make_playlist 必须给 playlist 对象"] };
   const book = ctx.books.find((b) => b.bookRef === raw.bookRef);
@@ -209,7 +218,7 @@ export function buildSystemPrompt(ctx: ChatContext): string {
   lines.push("8. 任一部分拿不准，整单走 clarify 或 show_list，不出半张卡。reply 只写一句话，不复述 ops 字段。");
   lines.push("9. 原话点到的篇名必须对到目录里同名那一篇的序号，不许记到前后相邻篇；原话点名了某一篇，就不许整本记账。");
   if (ctx.playlist) {
-    lines.push("10. 另有一个动作 make_playlist（建播放列表）：用户在安排接下来要读／听哪几篇（如「读《论语》第一到第五篇，每篇三遍」「给我排一个学而、为政各两遍的列表」）→ make_playlist，给 playlist：同一本书里连续的起止篇、每篇几遍、顺序。说的是已经读过的（读了、读完了、加、记上）仍是 record。分不清是安排还是记账、篇目不连续、跨两本书、或没说几遍 → clarify。顺序：说「整轮」「全部读完一遍再从头」给 rounds，否则 per_chapter。");
+    lines.push("10. 另有一个动作 make_playlist（建播放列表）：用户在安排接下来要读／听哪几篇（如「读《论语》第一到第五篇，每篇三遍」「给我排一个学而、为政各两遍的列表」）→ make_playlist，给 playlist：同一本书里连续的起止篇、每篇几遍、顺序。说的是已经读过的（读了、读完了、加、记上）仍是 record。像「读《论语》第一篇到第三篇，每篇两遍」这样没有「了／记／加」的话是安排，不是记账。分不清是安排还是记账、篇目不连续、跨两本书、或没说几遍 → clarify。顺序：说「整轮」「全部读完一遍再从头」给 rounds，否则 per_chapter。");
   }
   const sticky = ctx.books.find((b) => b.bookRef === ctx.stickyBookRef);
   if (sticky) {
@@ -443,6 +452,13 @@ export function validateArgs(raw: unknown, ctx: ChatContext, userText?: string):
     return { ok: true, errors: [], action: "show_list", reply, proposal: { listKind: "chapter", bookRef: book.bookRef } };
   }
   // record
+  if (ctx.playlist && userText && isPlanUtterance(userText)) {
+    return {
+      ok: false,
+      errors: ["原话是在安排接下来要读的（列表／循环／从哪篇读到哪篇），还没读，不许 record，应走 make_playlist；缺起止篇或遍数走 clarify"],
+      fallback: { action: "clarify", reply: "你是要建播放列表吗？说一下从哪篇到哪篇、每篇几遍" },
+    };
+  }
   const opsRaw = a.ops;
   if (!Array.isArray(opsRaw) || opsRaw.length === 0) {
     return { ok: false, errors: ["record 必须给非空的 ops 数组"] };

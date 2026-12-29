@@ -6,6 +6,7 @@ import {
   buildSystemPrompt,
   extractNumbers,
   extractTimes,
+  isPlanUtterance,
   TOOL,
   toolFor,
   matchChapterLock,
@@ -354,4 +355,18 @@ test("播放列表：遍数只认跟「遍/次/轮」连着说的数字", () => 
   const v = validateArgs(list({ times: 1 }), pctx, "读《论语》第一篇到第五篇");
   assert.equal(v.ok, false);
   assert.equal(v.fallback?.action, "clarify");
+});
+
+test("播放列表：明说列表／循环且没读过的话，不许落成记账", () => {
+  const rec = { ...blank, action: "record", ops: [op({ chapterRef: 37, value: 3 })] };
+  const v = validateArgs(rec, pctx, "论语学而整轮循环读三遍");
+  assert.equal(v.ok, false);
+  assert.equal(v.fallback?.action, "clarify");
+  assert.ok(validateArgs(rec, pctx, "学而循环听了三遍").ok);
+  assert.ok(validateArgs(rec, ctx, "论语学而整轮循环读三遍").ok); // 旧版请求行为不变
+});
+
+test("播放列表：「读第几篇到第几篇」没说读过，就是安排", () => {
+  for (const t of ["读《论语》第一篇到第三篇，每篇两遍", "论语学而到里仁听三遍"]) assert.equal(isPlanUtterance(t), true, t);
+  for (const t of ["学而到里仁读了三遍", "昨天读学而到里仁三遍", "论语学而读两遍", "学而加到五遍"]) assert.equal(isPlanUtterance(t), false, t);
 });
