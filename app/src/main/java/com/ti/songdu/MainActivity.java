@@ -1120,17 +1120,18 @@ public class MainActivity extends Activity implements PlayerService.Listener {
      * 无组曲目与旧版完全一致。拖动排序以「组」为整体（见拖拽辅助方法）。
      */
     // ---------- 播放列表卡 ----------
-    private final java.util.Set<String> foldedLists = new java.util.HashSet<>();
+    /** 用户手动点开／收起过的列表；没点过的：只有一张或正在播的展开，其余收起 */
+    private final java.util.Map<String, Boolean> listFold = new java.util.HashMap<>();
 
     private void buildPlaylists() {
         LinearLayout box = findViewById(R.id.playlistContainer);
         box.removeAllViews();
         java.util.List<Playlist> lists = PlaylistStore.all(this);
         box.setVisibility(lists.isEmpty() ? View.GONE : View.VISIBLE);
-        for (Playlist p : lists) box.addView(buildPlaylistCard(p));
+        for (Playlist p : lists) box.addView(buildPlaylistCard(p, lists.size() == 1));
     }
 
-    private View buildPlaylistCard(Playlist p) {
+    private View buildPlaylistCard(Playlist p, boolean only) {
         Playlist.Totals totals = PlaylistStore.totals(this);
         PlanBooks.BookInfo info = PlanBooks.infoOf(p.bookId);
         String unit = info != null ? info.unitName : "篇";
@@ -1148,7 +1149,8 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         clp.bottomMargin = dp(8);
         card.setLayoutParams(clp);
 
-        boolean folded = foldedLists.contains(p.id);
+        Boolean chosen = listFold.get(p.id);
+        boolean folded = chosen != null ? chosen : !(only || playingChapter >= 0);
         LinearLayout head = new LinearLayout(this);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(android.view.Gravity.CENTER_VERTICAL);
@@ -1170,14 +1172,15 @@ public class MainActivity extends Activity implements PlayerService.Listener {
                 .show());
         head.addView(del);
         head.setOnClickListener(v -> {
-            if (!foldedLists.remove(p.id)) foldedLists.add(p.id);
+            listFold.put(p.id, !folded);
             buildPlaylists();
         });
         card.addView(head);
         if (folded) return card;
 
-        for (int c = p.first; c <= p.last; c++) {
-            final int chapter = c;
+        for (int i = 0; i < p.size(); i++) {
+            final int chapter = p.chapter(i);
+            final int c = chapter;
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(android.view.Gravity.CENTER_VERTICAL);

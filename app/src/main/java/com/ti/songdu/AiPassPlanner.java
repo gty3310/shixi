@@ -136,8 +136,7 @@ public final class AiPassPlanner {
     /** 「建播放列表」提案（还没建，等用户在确认卡上点确认） */
     public static final class PlannedList {
         public String bookId;
-        public int first;   // 起止篇序（0 起，含两端）
-        public int last;
+        public int[] chapters;   // 篇序（0 起），升序不重复，可不连续
         public int times;
         public Playlist.Order order;
     }
@@ -211,7 +210,7 @@ public final class AiPassPlanner {
             }
             root.put("catalog", cat);
             // 声明本版认得「建播放列表」：云端只对带这一项的请求开放该动作，旧版不受影响
-            root.put("features", new JSONArray().put("playlist"));
+            root.put("features", new JSONArray().put("playlist").put("playlist_ranges"));
             int stickyRef = refs.bookRefOf(stickyBookId);
             if (stickyRef > 0) root.put("stickyBookRef", stickyRef);
             return root.toString();
@@ -350,9 +349,18 @@ public final class AiPassPlanner {
         if (book == null) return Result.invalid("列表 bookRef 不在目录");
         PlannedList out = new PlannedList();
         out.bookId = book.bookId;
-        out.first = refs.chapterIndexOf(bookRef, p.optInt("fromChapterRef", -1));
-        out.last = refs.chapterIndexOf(bookRef, p.optInt("toChapterRef", -1));
-        if (out.first < 0 || out.last < out.first) return Result.invalid("列表起止篇不合法");
+        JSONArray ranges = p.optJSONArray("ranges");
+        if (ranges == null || ranges.length() == 0) return Result.invalid("列表缺 ranges");
+        java.util.TreeSet<Integer> picked = new java.util.TreeSet<>();
+        for (int i = 0; i < ranges.length(); i++) {
+            JSONObject g = ranges.optJSONObject(i);
+            if (g == null) return Result.invalid("ranges[" + i + "] 不是对象");
+            int from = refs.chapterIndexOf(bookRef, g.optInt("fromChapterRef", -1));
+            int to = refs.chapterIndexOf(bookRef, g.optInt("toChapterRef", -1));
+            if (from < 0 || to < from) return Result.invalid("列表起止篇不合法");
+            for (int c = from; c <= to; c++) picked.add(c);
+        }
+        out.chapters = picked.stream().mapToInt(Integer::intValue).toArray();
         out.times = p.optInt("times", 0);
         if (out.times < 1 || out.times > Playlist.MAX_TIMES) return Result.invalid("列表遍数越界");
         out.order = Playlist.Order.fromWire(p.optString("order", ""));

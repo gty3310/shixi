@@ -29,13 +29,13 @@ public final class PlaylistStore {
         return stats::chapterTotal;
     }
 
-    /** 建一个列表；已满 5 个或参数不合法返回 null。新建的排最前。 */
+    /** 建一个列表；已满上限或参数不合法返回 null。新建的排最前。 */
     public static Playlist add(Context c, String bookTitle, String unit, String bookId,
-                               int first, int last, int times, Playlist.Order order) {
+                               int[] chapters, int times, Playlist.Order order) {
         List<Playlist> lists = all(c);
         if (lists.size() >= Playlist.MAX_LISTS) return null;
         Playlist p = Playlist.create(UUID.randomUUID().toString(), bookTitle, unit, bookId,
-                first, last, times, order, totals(c));
+                chapters, times, order, totals(c));
         if (p == null) return null;
         lists.add(0, p);
         save(c, lists);

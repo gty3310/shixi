@@ -31,7 +31,9 @@ public class PlaylistHarness {
     }
 
     static Playlist make(int first, int last, int times, Playlist.Order order) {
-        return Playlist.create("id1", "论语", "篇", "lunyu", first, last, times, order, TOTALS);
+        if (last < first) return null;
+        return Playlist.create("id1", "论语", "篇", "lunyu",
+                java.util.stream.IntStream.rangeClosed(first, last).toArray(), times, order, TOTALS);
     }
 
     static String order(Playlist p) {
@@ -102,13 +104,25 @@ public class PlaylistHarness {
         ledger.clear();
         ledger.put(1, 4);
         Playlist s = make(1, 3, 2, Playlist.Order.ROUNDS);
-        List<Playlist> back = Playlist.parseAll(Playlist.toJsonAll(Arrays.asList(s, s, s, s, s, s)));
-        check("存取最多 5 个", back.size() == 5);
+        List<Playlist> back = Playlist.parseAll(Playlist.toJsonAll(java.util.Collections.nCopies(103, s)));
+        check("存取最多 100 个", back.size() == 100);
         Playlist s2 = back.get(0);
         check("存取保真", s2.name.equals(s.name) && s2.order == s.order && s2.times == 2
-                && s2.first == 1 && s2.last == 3 && s2.done(1, TOTALS) == 0);
+                && s2.size() == 3 && s2.chapter(0) == 1 && s2.chapter(2) == 3 && s2.done(1, TOTALS) == 0);
         check("坏数据不炸", Playlist.parseAll("oops").isEmpty()
                 && Playlist.parseAll("[{}, 1, {\"id\":\"x\"}]").isEmpty());
+
+        ledger.clear();
+        Playlist gap = Playlist.create("g", "论语", "篇", "lunyu", new int[]{8, 5, 7, 8},
+                2, Playlist.Order.ROUNDS, TOTALS);
+        check("不连续：排序去重", order(gap).equals("[5, 7, 8, 5, 7, 8]") && !gap.contains(6));
+        check("不连续起名", gap.name.equals("《论语》第6、8–9篇 ×2"));
+        check("不连续播放", run(gap, 7).equals("[7, 8, 5, 7, 8]") && !gap.finished(TOTALS));
+        check("不连续存取", order(Playlist.parseAll(Playlist.toJsonAll(Arrays.asList(gap))).get(0))
+                .equals(order(gap)));
+        List<Playlist> old = Playlist.parseAll("[{\"id\":\"o\",\"name\":\"旧\",\"bookId\":\"lunyu\","
+                + "\"first\":5,\"last\":6,\"times\":1,\"order\":\"rounds\",\"base\":[0,0]}]");
+        check("读得出 1.51.0 的列表", old.size() == 1 && order(old.get(0)).equals("[5, 6]"));
 
         planner();
 
@@ -122,13 +136,13 @@ public class PlaylistHarness {
         cat.books.add(new AiPassPlanner.Book("lunyu", "论语", Arrays.asList("学而", "为政", "八佾")));
         LocalDate today = LocalDate.of(2026, 1, 2);
         String req = AiPassPlanner.buildRequestJson("读论语", today, cat, null, null);
-        check("请求声明 features", req.contains("\"features\":[\"playlist\"]"));
+        check("请求声明 features", req.contains("\"features\":[\"playlist\",\"playlist_ranges\"]"));
 
         String ok = "{\"ok\":true,\"action\":\"make_playlist\",\"reply\":\"好\",\"proposal\":"
-                + "{\"bookRef\":2,\"fromChapterRef\":3,\"toChapterRef\":5,\"times\":2,\"order\":\"rounds\"}}";
+                + "{\"bookRef\":2,\"ranges\":[{\"fromChapterRef\":3,\"toChapterRef\":3},{\"fromChapterRef\":5,\"toChapterRef\":5}],\"times\":2,\"order\":\"rounds\"}}";
         AiPassPlanner.Result r = AiPassPlanner.plan(ok, cat, today, (b, c, d) -> 0);
         check("提案解析", r.kind == AiPassPlanner.Result.Kind.PLAYLIST
-                && r.playlist.bookId.equals("lunyu") && r.playlist.first == 0 && r.playlist.last == 2
+                && r.playlist.bookId.equals("lunyu") && Arrays.equals(r.playlist.chapters, new int[]{0, 2})
                 && r.playlist.times == 2 && r.playlist.order == Playlist.Order.ROUNDS);
         String[] bad = {
                 ok.replace("\"fromChapterRef\":3", "\"fromChapterRef\":1"), // 别书的篇

@@ -5,10 +5,12 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.stream.IntStream;
 
 /**
- * 播放列表（纯逻辑，桌面 harness 直驱）：一本书的连续若干篇、每篇读几遍、按什么顺序。
+ * 播放列表（纯逻辑，桌面 harness 直驱）：一本书里的若干篇（可不连续）、每篇读几遍、按什么顺序。
  *
  * 进度不另记账：建列表时抄下各篇当时的累计遍数（底数），此后
  * 「已读几遍＝现在的累计 − 底数」，累计来自唯一账本（ChapterStatsStore）。
@@ -16,7 +18,7 @@ import java.util.List;
  */
 public final class Playlist {
 
-    public static final int MAX_LISTS = 5;
+    public static final int MAX_LISTS = 100;
     public static final int MAX_TIMES = 99;
 
     public enum Order {
@@ -49,59 +51,84 @@ public final class Playlist {
     public final String id;
     public final String name;
     public final String bookId;
-    /** 起止篇（0 起，含两端） */
-    public final int first;
-    public final int last;
     public final int times;
     public final Order order;
+    /** 列表里的篇序（0 起），升序不重复；可以是不连续的几段 */
+    private final int[] chapters;
+    /** 与 chapters 一一对应的建表时累计遍数 */
     private final int[] base;
 
-    private Playlist(String id, String name, String bookId, int first, int last,
+    private Playlist(String id, String name, String bookId, int[] chapters,
                      int times, Order order, int[] base) {
         this.id = id;
         this.name = name;
         this.bookId = bookId;
-        this.first = first;
-        this.last = last;
+        this.chapters = chapters;
         this.times = times;
         this.order = order;
         this.base = base;
     }
 
-    /** 参数不合法返回 null */
+    /** 参数不合法返回 null。chapters 会按篇序排好、去重 */
     public static Playlist create(String id, String bookTitle, String unit, String bookId,
-                                  int first, int last, int times, Order order, Totals totals) {
+                                  int[] chapters, int times, Order order, Totals totals) {
         if (id == null || bookId == null || order == null || totals == null) return null;
-        if (first < 0 || last < first || times < 1 || times > MAX_TIMES) return null;
-        int[] base = new int[last - first + 1];
-        for (int i = 0; i < base.length; i++) base[i] = totals.total(bookId, first + i);
-        return new Playlist(id, autoName(bookTitle, unit, first, last, times),
-                bookId, first, last, times, order, base);
+        int[] cs = normalize(chapters);
+        if (cs == null || times < 1 || times > MAX_TIMES) return null;
+        int[] base = new int[cs.length];
+        for (int i = 0; i < base.length; i++) base[i] = totals.total(bookId, cs[i]);
+        return new Playlist(id, autoName(bookTitle, unit, cs, times),
+                bookId, cs, times, order, base);
     }
 
-    public static String autoName(String bookTitle, String unit, int first, int last, int times) {
-        String range = first == last ? "第" + (first + 1) + unit
-                : "第" + (first + 1) + "–" + (last + 1) + unit;
-        return "《" + bookTitle + "》" + range + " ×" + times;
+    private static int[] normalize(int[] chapters) {
+        if (chapters == null || chapters.length == 0) return null;
+        int[] cs = Arrays.stream(chapters).sorted().distinct().toArray();
+        return cs[0] < 0 ? null : cs;
+    }
+
+    /** 「《论语》第6、8–20篇 ×20」：连续的篇并成一段写 */
+    public static String autoName(String bookTitle, String unit, int[] chapters, int times) {
+        StringBuilder range = new StringBuilder("第");
+        for (int i = 0; i < chapters.length; i++) {
+            int j = i;
+            while (j + 1 < chapters.length && chapters[j + 1] == chapters[j] + 1) j++;
+            if (i > 0) range.append('、');
+            range.append(chapters[i] + 1);
+            if (j > i) range.append('–').append(chapters[j] + 1);
+            i = j;
+        }
+        return "《" + bookTitle + "》" + range + unit + " ×" + times;
     }
 
     public int size() {
-        return last - first + 1;
+        return chapters.length;
+    }
+
+    /** 列表里第 i 篇（按篇序）的篇序号 */
+    public int chapter(int i) {
+        return chapters[i];
+    }
+
+    private int indexOf(int chapterIndex) {
+        int i = Arrays.binarySearch(chapters, chapterIndex);
+        return i < 0 ? -1 : i;
     }
 
     public boolean contains(int chapterIndex) {
-        return chapterIndex >= first && chapterIndex <= last;
+        return indexOf(chapterIndex) >= 0;
     }
 
     /** 某篇在本列表里已读几遍（0..times） */
     public int done(int chapterIndex, Totals totals) {
-        if (!contains(chapterIndex)) return 0;
-        int d = totals.total(bookId, chapterIndex) - base[chapterIndex - first];
+        int i = indexOf(chapterIndex);
+        if (i < 0) return 0;
+        int d = totals.total(bookId, chapterIndex) - base[i];
         return Math.max(0, Math.min(times, d));
     }
 
     public boolean finished(Totals totals) {
-        for (int c = first; c <= last; c++) if (done(c, totals) < times) return false;
+        for (int c : chapters) if (done(c, totals) < times) return false;
         return true;
     }
 
@@ -112,7 +139,7 @@ public final class Playlist {
     }
 
     public int chapterAt(int step) {
-        return first + (order == Order.PER_CHAPTER ? step / times : step % size());
+        return chapters[order == Order.PER_CHAPTER ? step / times : step % size()];
     }
 
     /** 这一步是该篇的第几遍（0 起） */
@@ -155,8 +182,10 @@ public final class Playlist {
     public JSONObject toJson() throws JSONException {
         JSONArray b = new JSONArray();
         for (int v : base) b.put(v);
+        JSONArray c = new JSONArray();
+        for (int v : chapters) c.put(v);
         return new JSONObject().put("id", id).put("name", name).put("bookId", bookId)
-                .put("first", first).put("last", last).put("times", times)
+                .put("chapters", c).put("times", times)
                 .put("order", order.wire()).put("base", b);
     }
 
@@ -164,17 +193,31 @@ public final class Playlist {
         if (o == null) return null;
         String id = o.optString("id", "");
         String bookId = o.optString("bookId", "");
-        int first = o.optInt("first", -1);
-        int last = o.optInt("last", -1);
         int times = o.optInt("times", 0);
         Order order = Order.fromWire(o.optString("order", ""));
         JSONArray b = o.optJSONArray("base");
-        if (id.isEmpty() || bookId.isEmpty() || order == null || b == null) return null;
-        if (first < 0 || last < first || times < 1 || times > MAX_TIMES
-                || b.length() != last - first + 1) return null;
+        int[] cs = readChapters(o);
+        if (id.isEmpty() || bookId.isEmpty() || order == null || b == null || cs == null) return null;
+        if (times < 1 || times > MAX_TIMES || b.length() != cs.length) return null;
         int[] base = new int[b.length()];
         for (int i = 0; i < base.length; i++) base[i] = b.optInt(i, 0);
-        return new Playlist(id, o.optString("name", ""), bookId, first, last, times, order, base);
+        return new Playlist(id, o.optString("name", ""), bookId, cs, times, order, base);
+    }
+
+    /** v1.51.0 存的是起止篇（first/last），读成同样的篇序表；base 本就按篇对齐 */
+    private static int[] readChapters(JSONObject o) {
+        JSONArray c = o.optJSONArray("chapters");
+        if (c != null) {
+            int[] cs = new int[c.length()];
+            for (int i = 0; i < cs.length; i++) cs[i] = c.optInt(i, -1);
+            int[] n = normalize(cs);
+            // 必须本就升序不重复，否则与 base 对不上
+            return n != null && Arrays.equals(n, cs) ? cs : null;
+        }
+        int first = o.optInt("first", -1);
+        int last = o.optInt("last", -1);
+        if (first < 0 || last < first || last - first >= 2000) return null;
+        return IntStream.rangeClosed(first, last).toArray();
     }
 
     /** 整表解析：坏条目丢弃，最多 MAX_LISTS 个 */

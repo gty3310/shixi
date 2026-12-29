@@ -191,7 +191,8 @@ function cleanContext(b: Record<string, unknown>): ChatContext | null {
     ? b.stickyBookRef as number
     : null;
   const playlist = Array.isArray(b.features) && b.features.includes("playlist");
-  return { books, stickyBookRef, today, playlist };
+  const playlistRanges = playlist && (b.features as unknown[]).includes("playlist_ranges");
+  return { books, stickyBookRef, today, playlist, playlistRanges };
 }
 
 // ---------- 上游调用 ----------
@@ -663,7 +664,12 @@ Deno.serve(async (req: Request) => {
         console.log(JSON.stringify({ stage: "no_tool", model }));
         break; // tool_choice 强制下仍不调 → 这条线不可靠，换线
       }
-      const v = validateArgs(res.args, ctx, String(history[history.length - 1].content ?? ""));
+      const v = validateArgs(
+        res.args,
+        ctx,
+        String(history[history.length - 1].content ?? ""),
+        history as unknown as { role: string; content: string }[],
+      );
       if (v.ok) {
         console.log(JSON.stringify({ stage: "ok", model, action: v.action, attempts }));
         return json({

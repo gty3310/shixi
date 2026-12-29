@@ -339,7 +339,8 @@ public final class AiChatPanel {
                 break;
             }
             case PLAYLIST:
-                appendContext("assistant", "已解析出一个播放列表，请核对确认卡");
+                // 把卡上的内容记进上下文：下一句「改成30遍」「再加第7篇」才接得上
+                appendContext("assistant", "已给出播放列表确认卡（还没建）：" + playlistName(r.playlist));
                 addPlaylistCard(r.playlist);
                 break;
             case LIST:
@@ -460,6 +461,12 @@ public final class AiChatPanel {
 
     // ---------------- 播放列表确认卡 ----------------
 
+    private String playlistName(AiPassPlanner.PlannedList p) {
+        PlanBooks.BookInfo info = PlanBooks.infoOf(p.bookId);
+        return Playlist.autoName(bookTitle(p.bookId), info != null ? info.unitName : "篇",
+                p.chapters, p.times);
+    }
+
     /** 与记账确认卡共用「未决卡」位：新一句话会把它作废；点「确认创建」才建。 */
     private void addPlaylistCard(AiPassPlanner.PlannedList p) {
         PlanBooks.BookInfo info = PlanBooks.infoOf(p.bookId);
@@ -484,8 +491,8 @@ public final class AiChatPanel {
         card.addView(head);
 
         TextView line = new TextView(ctx);
-        line.setText(Playlist.autoName(title, unit, p.first, p.last, p.times)
-                + "\n共 " + (p.last - p.first + 1) + " " + unit + "，每" + unit + " " + p.times + " 遍");
+        line.setText(playlistName(p)
+                + "\n共 " + p.chapters.length + " " + unit + "，每" + unit + " " + p.times + " 遍");
         line.setTextSize(14);
         line.setTextColor(ctx.getColor(R.color.ink));
         line.setPadding(0, dp(5), 0, 0);
@@ -553,12 +560,12 @@ public final class AiChatPanel {
         confirm.setOnClickListener(v -> {
             confirm.setEnabled(false);
             Playlist made = PlaylistStore.add(ctx, title, unit, p.bookId,
-                    p.first, p.last, p.times, order[0]);
+                    p.chapters, p.times, order[0]);
             if (made == null) {
                 close.accept("没建成：播放列表最多 " + Playlist.MAX_LISTS + " 个，先在首页删一个");
                 return;
             }
-            appendContext("assistant", "已建播放列表");
+            appendContext("assistant", "已建播放列表：" + made.name);
             close.accept("建好了（" + order[0].label() + "），在首页书目上方");
             if (host != null) host.onAiPassRecorded(); // 宿主重画页面
         });
