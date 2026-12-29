@@ -184,7 +184,7 @@ public final class ReadAloudSource {
     }
 
     private static float clampSpeed(float s) {
-        // v1.50.0：倍速口径单一出处——与滑杆同一范围（SpeedControl 0.5–8×），
+        // v1.50.0：倍速口径单一出处——与滑杆同一范围（SpeedControl 0.5–10×），
         // 不再自立 3× 上限；旧版朗读源到 3× 就夹住、与播放源口径分叉
         if (Float.isNaN(s) || s <= 0) return 1f;
         return SpeedControl.clamp(s);
