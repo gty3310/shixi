@@ -15,7 +15,8 @@ import android.widget.TextView;
 /**
  * 倍速面板（主页播放条与阅读页播放条共用同一实现、同一口径）。
  *
- * v1.50.0 一把杆版（用户 2026-12-26 定版，UI 小样逐项核过）：
+ * v1.52.0 两根杆（用户 2026-12-29 定版）：日常 0.5–3×，拖到最右「⋯」换成 3–10×，
+ * 高速杆拖到最左「⋯」换回。其余沿用 v1.50.0：
  *  - 点宿主的「速度」钮一次，整块面板弹出：当前速度大字＋刻度一溜＋
  *    滑杆＋－/＋，没有预设按钮排、没有「自定义」钮，不用点第二次。
  *  - 映射真源在 SpeedControl（分段对数、锚点、刻度、弱磁吸）。
@@ -48,6 +49,10 @@ public final class SpeedPanelView extends LinearLayout {
     private SeekBar seek;
     private boolean dragging = false;
     private float dragValue;
+    /** 现在显示哪根杆 */
+    private int page = SpeedControl.LOW;
+    /** 这一下拖动里刚换过杆：手指还按着，后面的移动不算数，抬手再拖 */
+    private boolean flipped = false;
 
     public SpeedPanelView(Context ctx, Store store, Applier applier) {
         super(ctx);
@@ -103,7 +108,19 @@ public final class SpeedPanelView extends LinearLayout {
             @Override
             public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
                 if (!fromUser) return;
-                dragValue = SpeedControl.fromProgress(progress);
+                if (flipped) {
+                    // 换杆后手指多半还停在另一头，不能让它立刻拖出个 10× 来
+                    sb.setProgress(SpeedControl.toProgress(SpeedControl.SPLIT, page));
+                    return;
+                }
+                if (SpeedControl.wantsFlip(progress, page)) {
+                    flipped = true;
+                    showPage(page == SpeedControl.LOW ? SpeedControl.HIGH : SpeedControl.LOW);
+                    dragValue = SpeedControl.SPLIT;
+                    sb.setProgress(SpeedControl.toProgress(dragValue, page));
+                } else {
+                    dragValue = SpeedControl.fromProgress(progress, page);
+                }
                 applier.liveSpeed(dragValue);
                 showValue(dragValue);
             }
@@ -111,11 +128,14 @@ public final class SpeedPanelView extends LinearLayout {
             @Override
             public void onStartTrackingTouch(SeekBar sb) {
                 dragging = true;
+                flipped = false;
+                dragValue = store.speed; // 只点一下没移动时，不沿用上回的值
             }
 
             @Override
             public void onStopTrackingTouch(SeekBar sb) {
                 dragging = false;
+                flipped = false;
                 commit(dragValue);
             }
         });
@@ -145,14 +165,21 @@ public final class SpeedPanelView extends LinearLayout {
     /** 按 Store 现行值重渲（宿主展开面板/外部改速后调用） */
     public void refresh() {
         if (dragging) return;
-        seek.setProgress(SpeedControl.toProgress(store.speed));
+        showPage(SpeedControl.pageFor(store.speed, page));
+        seek.setProgress(SpeedControl.toProgress(store.speed, page));
         showValue(store.speed);
     }
 
     /** 宿主收起面板时调用：结束未定版的拖动态（宿主负责自身容器显隐） */
     public void collapse() {
         dragging = false;
+        flipped = false;
         refresh();
+    }
+
+    private void showPage(int next) {
+        page = next;
+        tickLabels.setPage(next);
     }
 
     private void showValue(float v) {
@@ -173,9 +200,9 @@ public final class SpeedPanelView extends LinearLayout {
     }
 
     private void stepBy(int dir) {
-        float base = SpeedControl.fromProgress(seek.getProgress());
-        float v = SpeedControl.stepTarget(base, dir);
-        seek.setProgress(SpeedControl.toProgress(v));
+        float v = SpeedControl.stepTarget(store.speed, dir);
+        showPage(SpeedControl.pageFor(v, page));
+        seek.setProgress(SpeedControl.toProgress(v, page));
         dragValue = v;
         commit(v);
     }
@@ -184,11 +211,12 @@ public final class SpeedPanelView extends LinearLayout {
         return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
     }
 
-    /** 刻度标注一溜：按 SpeedControl 的刻度格位把数字印在杆上方，
-     *  首刻度左对齐、末刻度右对齐防出界；当前值正落在某刻度时该刻度亮起 */
+    /** 刻度标注一溜：按这根杆的刻度格位把数字印在杆上方，「⋯」印在换杆的那一头；
+     *  当前值正落在某刻度时该刻度亮起 */
     private final class TickLabelsView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private float active = Float.NaN;
+        private int shown = SpeedControl.LOW;
 
         TickLabelsView(Context ctx) {
             super(ctx);
@@ -201,6 +229,11 @@ public final class SpeedPanelView extends LinearLayout {
             invalidate();
         }
 
+        void setPage(int p) {
+            shown = p;
+            invalidate();
+        }
+
         @Override
         protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
@@ -208,21 +241,21 @@ public final class SpeedPanelView extends LinearLayout {
             int h = getHeight();
             if (w <= 0) return;
             float baseline = h * 0.78f;
-            for (int i = 0; i < SpeedControl.TICKS.length; i++) {
-                float t = SpeedControl.TICKS[i];
-                String s = SpeedControl.TICK_LABELS[i];
+            for (float t : SpeedControl.ticks(shown)) {
+                String s = SpeedControl.tickLabel(t);
                 boolean hot = !Float.isNaN(active) && Math.abs(active - t) < 0.001f;
                 paint.setColor(hot ? ACCENT : FAINT);
                 paint.setTypeface(hot ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
                 float tw = paint.measureText(s);
-                float cx = SpeedControl.tickProgress(t)
+                float cx = SpeedControl.tickProgress(t, shown)
                         / (float) SpeedControl.SLIDER_STEPS * w;
-                float x = cx - tw / 2f;
-                if (i == 0) x = 0;
-                if (i == SpeedControl.TICKS.length - 1) x = w - tw;
-                x = Math.max(0, Math.min(x, w - tw));
-                canvas.drawText(s, x, baseline, paint);
+                canvas.drawText(s, Math.max(0, Math.min(cx - tw / 2f, w - tw)), baseline, paint);
             }
+            paint.setColor(TEXT);
+            paint.setTypeface(Typeface.DEFAULT_BOLD);
+            String dots = "⋯";
+            float x = shown == SpeedControl.LOW ? w - paint.measureText(dots) : 0;
+            canvas.drawText(dots, x, baseline, paint);
         }
     }
 }
