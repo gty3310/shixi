@@ -5,6 +5,9 @@ import {
   buildSuggestPrompt,
   buildSystemPrompt,
   extractNumbers,
+  extractTimes,
+  TOOL,
+  toolFor,
   matchChapterLock,
   PARAMETERS_SCHEMA,
   parseArgs,
@@ -306,4 +309,49 @@ test("buildSuggestPrompt：摘要拼装、无原话时无风格段、有原话�
   const p2 = buildSuggestPrompt("2026-12-05", reading, ["哎，我今天又读了《论语》的后十章"]);
   assert.match(p2, /学说法风格/);
   assert.match(p2, /后十章/);
+});
+
+// ---------------- 播放列表动作（v1.51.0） ----------------
+
+const pctx = { ...ctx, playlist: true };
+const list = (over: Record<string, unknown> = {}) => ({
+  ...blank,
+  action: "make_playlist",
+  playlist: { bookRef: 3, fromChapterRef: 37, toChapterRef: 41, times: 3, order: "per_chapter", ...over },
+});
+const said = "读《论语》第一篇到第五篇，每篇三遍";
+
+test("旧版请求：工具与提示词里都没有播放列表", () => {
+  assert.equal(toolFor(ctx), TOOL);
+  assert.ok(!buildSystemPrompt(ctx).includes("make_playlist"));
+  assert.ok(!validateArgs(list(), ctx, said).ok);
+});
+
+test("新版请求：开放 make_playlist，strict schema 全字段 required", () => {
+  const p = toolFor(pctx).function.parameters;
+  assert.ok((p.properties.action.enum as string[]).includes("make_playlist"));
+  assert.deepEqual([...p.required].sort(), Object.keys(p.properties).sort());
+  assert.ok(buildSystemPrompt(pctx).includes("make_playlist"));
+});
+
+test("播放列表：合规提案原样带出", () => {
+  const v = validateArgs(list(), pctx, said);
+  assert.equal(v.ok, true);
+  assert.equal(v.action, "make_playlist");
+  assert.deepEqual(v.proposal, { bookRef: 3, fromChapterRef: 37, toChapterRef: 41, times: 3, order: "per_chapter" });
+});
+
+test("播放列表：跨书、倒序、遍数越界、顺序不认识都拒", () => {
+  for (const bad of [{ fromChapterRef: 1 }, { toChapterRef: 99 }, { fromChapterRef: 41, toChapterRef: 37 },
+    { times: 0 }, { times: 100 }, { order: "shuffle" }, { bookRef: 9 }]) {
+    assert.equal(validateArgs(list(bad), pctx, said).ok, false, JSON.stringify(bad));
+  }
+});
+
+test("播放列表：遍数只认跟「遍/次/轮」连着说的数字", () => {
+  assert.deepEqual([...extractTimes("第一篇到第五篇，读两遍")], [2]);
+  assert.deepEqual([...extractTimes("整轮读 3 轮")], [3]);
+  const v = validateArgs(list({ times: 1 }), pctx, "读《论语》第一篇到第五篇");
+  assert.equal(v.ok, false);
+  assert.equal(v.fallback?.action, "clarify");
 });

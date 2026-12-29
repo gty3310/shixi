@@ -77,6 +77,103 @@ export const TOOL = {
 
 // ---------------- 请求上下文 ----------------
 
+// ---------------- 播放列表动作（v1.51.0） ----------------
+//
+// 只对请求里声明 features 含 "playlist" 的 App 开放：旧版不认得这个动作，
+// 给了它只会显示「服务回的东西不对劲」，所以旧版请求的工具与提示词一字不变。
+
+export const PLAYLIST_ACTION = "make_playlist";
+export const PLAYLIST_TIMES_MAX = 99;
+const PLAYLIST_ORDERS = ["per_chapter", "rounds"];
+
+const playlistSchema = {
+  type: ["object", "null"],
+  additionalProperties: false,
+  required: ["bookRef", "fromChapterRef", "toChapterRef", "times", "order"],
+  properties: {
+    bookRef: { type: "integer", description: "书的临时序号，只能从目录里选" },
+    fromChapterRef: { type: "integer", description: "起始篇的临时序号，必须属于 bookRef 那本书" },
+    toChapterRef: { type: "integer", description: "结束篇的临时序号（含），同一本书；只读一篇时与起始相同" },
+    times: { type: "integer", description: "每篇读几遍 1..99，必须出自原话" },
+    order: {
+      type: "string",
+      enum: PLAYLIST_ORDERS,
+      description: "per_chapter=一篇连读几遍再下一篇（默认）；rounds=全部读完一遍再来下一轮",
+    },
+  },
+};
+
+/** 本次请求用的工具定义。 */
+export function toolFor(ctx: ChatContext): typeof TOOL {
+  if (!ctx.playlist) return TOOL;
+  const p = PARAMETERS_SCHEMA;
+  return {
+    type: "function",
+    function: {
+      ...TOOL.function,
+      description: "把用户这句话变成一个记遍数提案（记账/反问/摆清单）或一个播放列表提案，或判定两者都不是（none）。提案要用户在确认卡上点确认才生效。",
+      parameters: {
+        ...p,
+        required: [...p.required, "playlist"],
+        properties: {
+          ...p.properties,
+          action: {
+            ...p.properties.action,
+            enum: [...ACTIONS, PLAYLIST_ACTION],
+            description: p.properties.action.description +
+              "；make_playlist=安排接下来要读哪几篇、读几遍（还没读），给 playlist，出确认卡",
+          },
+          playlist: { ...playlistSchema, description: "只在 make_playlist 时给；其余 action 填 null" },
+        },
+      },
+    },
+  } as typeof TOOL;
+}
+
+/** 原话里跟「遍／次／轮」连着说的数字：列表遍数只认这些（「第一到第五篇」里的一和五不算）。 */
+export function extractTimes(text: string): Set<number> {
+  const out = new Set<number>();
+  for (const m of text.matchAll(/(\d+|[零〇一二两兩三四五六七八九十拾百佰]+)\s*[遍次轮輪]/g)) {
+    const v = /^\d+$/.test(m[1]) ? parseInt(m[1], 10) : parseChineseNumber(m[1]);
+    if (v !== null) out.add(v);
+  }
+  return out;
+}
+
+function validatePlaylist(raw: unknown, ctx: ChatContext, reply: string, userText?: string): ValidateResult {
+  if (!isObj(raw)) return { ok: false, errors: ["make_playlist 必须给 playlist 对象"] };
+  const book = ctx.books.find((b) => b.bookRef === raw.bookRef);
+  if (!isInt(raw.bookRef) || !book) return { ok: false, errors: ["playlist.bookRef 必须是目录里的书序号"] };
+  const has = (ref: unknown) => isInt(ref) && book.chapters.some((c) => c.chapterRef === ref);
+  if (!has(raw.fromChapterRef) || !has(raw.toChapterRef)) {
+    return { ok: false, errors: [`playlist 的起止篇序号都必须属于书${book.bookRef}《${book.title}》`] };
+  }
+  const from = raw.fromChapterRef as number;
+  const to = raw.toChapterRef as number;
+  if (to < from) return { ok: false, errors: ["playlist.toChapterRef 不能在 fromChapterRef 之前"] };
+  const times = raw.times;
+  if (!isInt(times) || times < 1 || times > PLAYLIST_TIMES_MAX) {
+    return { ok: false, errors: [`playlist.times 必须是 1..${PLAYLIST_TIMES_MAX} 的整数`] };
+  }
+  if (!PLAYLIST_ORDERS.includes(raw.order as string)) {
+    return { ok: false, errors: ["playlist.order 只能是 per_chapter/rounds"] };
+  }
+  if (userText && !extractTimes(userText).has(times)) {
+    return {
+      ok: false,
+      errors: [`playlist.times=${times} 没有出处：原话里没说每篇读 ${times} 遍，没说遍数应改走 clarify`],
+      fallback: { action: "clarify", reply: "每篇要读几遍？把篇目和遍数一起再说一次" },
+    };
+  }
+  return {
+    ok: true,
+    errors: [],
+    action: PLAYLIST_ACTION,
+    reply,
+    proposal: { bookRef: book.bookRef, fromChapterRef: from, toChapterRef: to, times, order: raw.order },
+  };
+}
+
 export interface CatalogChapter {
   chapterRef: number;
   title: string;
@@ -92,6 +189,8 @@ export interface ChatContext {
   books: CatalogBook[];
   stickyBookRef: number | null;
   today: string; // YYYY-MM-DD
+  /** 请求方认得播放列表动作 */
+  playlist?: boolean;
 }
 
 /** 短规矩（只讲判断，字段含义已在 schema description 里）＋带序号的目录清单。 */
@@ -109,6 +208,9 @@ export function buildSystemPrompt(ctx: ChatContext): string {
   lines.push("7. 篇名简繁互认（陽貨＝阳货）；「第 N 篇/节」按下面目录的顺序从 1 数起；「最后一篇」是该书末篇；大学/中庸口头说的「节/章」与「篇」同义。");
   lines.push("8. 任一部分拿不准，整单走 clarify 或 show_list，不出半张卡。reply 只写一句话，不复述 ops 字段。");
   lines.push("9. 原话点到的篇名必须对到目录里同名那一篇的序号，不许记到前后相邻篇；原话点名了某一篇，就不许整本记账。");
+  if (ctx.playlist) {
+    lines.push("10. 另有一个动作 make_playlist（建播放列表）：用户在安排接下来要读／听哪几篇（如「读《论语》第一到第五篇，每篇三遍」「给我排一个学而、为政各两遍的列表」）→ make_playlist，给 playlist：同一本书里连续的起止篇、每篇几遍、顺序。说的是已经读过的（读了、读完了、加、记上）仍是 record。分不清是安排还是记账、篇目不连续、跨两本书、或没说几遍 → clarify。顺序：说「整轮」「全部读完一遍再从头」给 rounds，否则 per_chapter。");
+  }
   const sticky = ctx.books.find((b) => b.bookRef === ctx.stickyBookRef);
   if (sticky) {
     lines.push(`用户没说哪本书时，先考虑书${sticky.bookRef}《${sticky.title}》（他刚才在看的那本），再结合对话上下文；还定不下走 show_list 或 clarify。`);
@@ -314,6 +416,9 @@ export function validateArgs(raw: unknown, ctx: ChatContext, userText?: string):
   if (!isObj(raw)) return { ok: false, errors: ["参数必须是 JSON 对象"] };
   const a = raw;
   const action = a.action;
+  if (ctx.playlist && action === PLAYLIST_ACTION) {
+    return validatePlaylist(a.playlist, ctx, typeof a.reply === "string" ? a.reply.trim() : "", userText);
+  }
   if (!(ACTIONS as readonly unknown[]).includes(action)) {
     return { ok: false, errors: [`action 只能是 ${ACTIONS.join("/")}`] };
   }

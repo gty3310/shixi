@@ -1119,7 +1119,90 @@ public class MainActivity extends Activity implements PlayerService.Listener {
      * 先放一行组头（书名＋篇数＋今日合计＋展开/收起箭头），展开时才逐篇放缩进小卡。
      * 无组曲目与旧版完全一致。拖动排序以「组」为整体（见拖拽辅助方法）。
      */
+    // ---------- 播放列表卡 ----------
+    private final java.util.Set<String> foldedLists = new java.util.HashSet<>();
+
+    private void buildPlaylists() {
+        LinearLayout box = findViewById(R.id.playlistContainer);
+        box.removeAllViews();
+        java.util.List<Playlist> lists = PlaylistStore.all(this);
+        box.setVisibility(lists.isEmpty() ? View.GONE : View.VISIBLE);
+        for (Playlist p : lists) box.addView(buildPlaylistCard(p));
+    }
+
+    private View buildPlaylistCard(Playlist p) {
+        Playlist.Totals totals = PlaylistStore.totals(this);
+        PlanBooks.BookInfo info = PlanBooks.infoOf(p.bookId);
+        String unit = info != null ? info.unitName : "篇";
+        ContentRepo.Book book = ContentRepo.load(this, p.bookId);
+        PlayerService svc = PlayerService.instance;
+        int playingChapter = svc != null && p.id.equals(svc.playingListId())
+                && svc.isSessionPlaying() ? svc.playingListChapter() : -1;
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackgroundResource(R.drawable.card_bg);
+        card.setPadding(dp(14), dp(10), dp(10), dp(10));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.bottomMargin = dp(8);
+        card.setLayoutParams(clp);
+
+        boolean folded = foldedLists.contains(p.id);
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        TextView name = new TextView(this);
+        name.setText((folded ? "▼ " : "▲ ") + p.name + "\n" + p.order.label()
+                + (p.finished(totals) ? " · 已读完" : ""));
+        name.setTextSize(15);
+        name.setTextColor(getColor(R.color.ink));
+        head.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        TextView del = headerActionBtn("删除");
+        del.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle("删除这个播放列表？")
+                .setMessage(p.name + "\n只删列表，遍数记录不受影响。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("删除", (d, w) -> {
+                    PlaylistStore.remove(this, p.id);
+                    buildPlaylists();
+                })
+                .show());
+        head.addView(del);
+        head.setOnClickListener(v -> {
+            if (!foldedLists.remove(p.id)) foldedLists.add(p.id);
+            buildPlaylists();
+        });
+        card.addView(head);
+        if (folded) return card;
+
+        for (int c = p.first; c <= p.last; c++) {
+            final int chapter = c;
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            row.setPadding(0, dp(6), 0, 0);
+            String title = book != null && c < book.chapters.size() ? book.chapters.get(c).title : null;
+            if (title == null || title.trim().isEmpty()) title = "第" + (c + 1) + unit;
+            int done = p.done(c, totals);
+            TextView label = new TextView(this);
+            label.setText(title.trim() + "　" + done + "/" + p.times + (done >= p.times ? " ✓" : ""));
+            label.setTextSize(14);
+            label.setTextColor(getColor(playingChapter == c ? R.color.accent : R.color.ink));
+            row.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            TextView play = headerActionBtn(playingChapter == c ? "暂停" : "播放");
+            play.setOnClickListener(v -> startService(new Intent(this, PlayerService.class)
+                    .setAction(PlayerService.ACTION_PLAY_PLAYLIST)
+                    .putExtra(PlayerService.EXTRA_LIST_ID, p.id)
+                    .putExtra(PlayerService.EXTRA_LIST_CHAPTER, chapter)));
+            row.addView(play);
+            card.addView(row);
+        }
+        return card;
+    }
+
     private void buildTrackList() {
+        buildPlaylists();
         listContainer.removeAllViews();
         cardViews.clear();
         groupHeaderViews.clear();
