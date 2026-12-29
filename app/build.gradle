@@ -10,8 +10,8 @@ android {
         applicationId 'com.ti.songdu'
         minSdk 26
         targetSdk 34
-        versionCode 60
-        versionName "1.36.0"
+        versionCode 81
+        versionName "1.51.0"
     }
 
     buildTypes {

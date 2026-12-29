@@ -133,13 +133,23 @@ public final class AiPassPlanner {
         public int after;                // 落账后同口径的值（逐篇钳 0 后求和）
     }
 
+    /** 「建播放列表」提案（还没建，等用户在确认卡上点确认） */
+    public static final class PlannedList {
+        public String bookId;
+        public int first;   // 起止篇序（0 起，含两端）
+        public int last;
+        public int times;
+        public Playlist.Order order;
+    }
+
     public static final class Result {
-        public enum Kind {OK, CLARIFY, UNPARSABLE, LIST, INVALID}
+        public enum Kind {OK, CLARIFY, UNPARSABLE, LIST, PLAYLIST, INVALID}
 
         public Kind kind;
         public final List<PlannedOp> ops = new ArrayList<>();
         public String question;        // CLARIFY 时的反问
         public String message;         // UNPARSABLE 时的说明
+        public PlannedList playlist;   // PLAYLIST 时
         public String listKind;        // LIST 时："book" / "chapter"
         public String listBookId;      // LIST 且 listKind=chapter 时：摆哪本书的篇目
         public String invalidReason;   // INVALID 时的内部原因（只进日志/测试，不展示原文）
@@ -200,6 +210,8 @@ public final class AiPassPlanner {
                 }
             }
             root.put("catalog", cat);
+            // 声明本版认得「建播放列表」：云端只对带这一项的请求开放该动作，旧版不受影响
+            root.put("features", new JSONArray().put("playlist"));
             int stickyRef = refs.bookRefOf(stickyBookId);
             if (stickyRef > 0) root.put("stickyBookRef", stickyRef);
             return root.toString();
@@ -240,6 +252,7 @@ public final class AiPassPlanner {
             return r;
         }
         if ("show_list".equals(action)) return planList(root, catalog);
+        if ("make_playlist".equals(action)) return planPlaylist(root, catalog);
         if (!"record".equals(action)) return Result.invalid("action 不认识：" + action);
         if (catalog == null) return Result.invalid("本地目录为空");
         JSONObject proposal = root.optJSONObject("proposal");
@@ -324,6 +337,29 @@ public final class AiPassPlanner {
         r.kind = Result.Kind.LIST;
         r.listKind = "chapter";
         r.listBookId = book.bookId;
+        return r;
+    }
+
+    private static Result planPlaylist(JSONObject root, Catalog catalog) {
+        if (catalog == null) return Result.invalid("本地目录为空");
+        JSONObject p = root.optJSONObject("proposal");
+        if (p == null) return Result.invalid("make_playlist 缺 proposal");
+        RefMap refs = new RefMap(catalog);
+        int bookRef = p.optInt("bookRef", -1);
+        Book book = refs.bookOfRef(bookRef);
+        if (book == null) return Result.invalid("列表 bookRef 不在目录");
+        PlannedList out = new PlannedList();
+        out.bookId = book.bookId;
+        out.first = refs.chapterIndexOf(bookRef, p.optInt("fromChapterRef", -1));
+        out.last = refs.chapterIndexOf(bookRef, p.optInt("toChapterRef", -1));
+        if (out.first < 0 || out.last < out.first) return Result.invalid("列表起止篇不合法");
+        out.times = p.optInt("times", 0);
+        if (out.times < 1 || out.times > Playlist.MAX_TIMES) return Result.invalid("列表遍数越界");
+        out.order = Playlist.Order.fromWire(p.optString("order", ""));
+        if (out.order == null) return Result.invalid("列表顺序不认识");
+        Result r = new Result();
+        r.kind = Result.Kind.PLAYLIST;
+        r.playlist = out;
         return r;
     }
 

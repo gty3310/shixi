@@ -62,8 +62,8 @@ import {
   parseArgs,
   SUGGEST_TOOL,
   SUGGEST_TOOL_NAME,
-  TOOL,
   TOOL_NAME,
+  toolFor,
   validateArgs,
   validateSuggestions,
 } from "./contract.ts";
@@ -190,7 +190,8 @@ function cleanContext(b: Record<string, unknown>): ChatContext | null {
       books.some((bk) => bk.bookRef === b.stickyBookRef)
     ? b.stickyBookRef as number
     : null;
-  return { books, stickyBookRef, today };
+  const playlist = Array.isArray(b.features) && b.features.includes("playlist");
+  return { books, stickyBookRef, today, playlist };
 }
 
 // ---------- 上游调用 ----------
@@ -651,7 +652,7 @@ Deno.serve(async (req: Request) => {
     // 每条模型线：首调＋校验失败回喂重试 1 次
     for (let round = 0; round < 2; round++) {
       attempts++;
-      const res = await callModel(model, messages, TOOL, TOOL_NAME);
+      const res = await callModel(model, messages, toolFor(ctx), TOOL_NAME);
       if (res.kind === "http_error") {
         lastReason = `http_${res.status}`;
         console.log(JSON.stringify({ stage: "upstream", model, status: res.status, detail: res.detail }));
