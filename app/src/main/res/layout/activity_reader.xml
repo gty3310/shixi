@@ -453,6 +453,38 @@
                 android:textColor="#26221C"
                 android:textSize="15sp" />
 
+            <!-- 写着笔记时也能接着研究（v1.53.0）；全屏解读里不重复出现 -->
+            <LinearLayout
+                android:id="@+id/noteResearchRow"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/btnNoteWeb"
+                    android:layout_width="0dp"
+                    android:layout_height="40dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/pill_outline"
+                    android:gravity="center"
+                    android:text="查网页"
+                    android:textColor="@color/ink"
+                    android:textSize="14sp" />
+
+                <TextView
+                    android:id="@+id/btnNoteAsk"
+                    android:layout_width="0dp"
+                    android:layout_height="40dp"
+                    android:layout_weight="1.4"
+                    android:layout_marginLeft="8dp"
+                    android:background="@drawable/pill_outline"
+                    android:gravity="center"
+                    android:text="问 AI 深入研究"
+                    android:textColor="@color/ink"
+                    android:textSize="14sp" />
+            </LinearLayout>
+
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
@@ -708,6 +740,19 @@
                 android:paddingLeft="16dp"
                 android:paddingRight="16dp"
                 android:text="编辑"
+                android:textColor="@color/ink"
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/btnNoteResearch"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginLeft="8dp"
+                android:background="@drawable/pill_outline"
+                android:gravity="center"
+                android:paddingLeft="16dp"
+                android:paddingRight="16dp"
+                android:text="研究"
                 android:textColor="@color/ink"
                 android:textSize="14sp" />
 

@@ -119,6 +119,7 @@ final class ReaderQuery {
     private String openSource = "";
 
     // 笔记编辑区挪进解读页时记住原位
+    private final View noteRow, researchRow;
     private View editorRow;
     private ViewGroup editorHome;
     private int editorHomeIndex = -1;
@@ -135,6 +136,8 @@ final class ReaderQuery {
         this.host = host;
         this.prefs = prefs;
         queryRow = act.findViewById(R.id.queryRow);
+        noteRow = act.findViewById(R.id.sentNoteEditRow);
+        researchRow = act.findViewById(R.id.noteResearchRow);
         queryChips = act.findViewById(R.id.queryChips);
         queryAsk = act.findViewById(R.id.queryAsk);
         txtQueryHint = act.findViewById(R.id.txtQueryHint);
@@ -190,6 +193,10 @@ final class ReaderQuery {
 
     boolean isWeb() {
         return mode == Mode.WEB;
+    }
+
+    boolean webShowing() {
+        return mode == Mode.WEB && webSheet.getVisibility() == View.VISIBLE;
     }
 
     boolean isExplain() {
@@ -297,8 +304,8 @@ final class ReaderQuery {
     }
 
     private void closeExplain() {
-        if (host.isEditingNote()) return;
-        backToCompose();
+        if (host.isEditingNote()) close(); // 草稿留着，回到笔记
+        else backToCompose();
     }
 
     // ---------- 问 AI ----------
@@ -330,6 +337,7 @@ final class ReaderQuery {
         explainView.setVisibility(View.VISIBLE);
         explainActions.setVisibility(View.VISIBLE);
         explainScroll.scrollTo(0, 0);
+        if (host.isEditingNote()) onNoteEditStarted(noteRow); // 正写着笔记：编辑区跟进解读页下半屏
         host.renderSelection();
 
         final List<String> c = new ArrayList<>(chips);
@@ -673,6 +681,7 @@ final class ReaderQuery {
             if (quote != null) quote.setVisibility(View.GONE);
         }
         row.setVisibility(View.VISIBLE);
+        researchRow.setVisibility(View.GONE);
         explainActions.setVisibility(View.GONE);
         explainFollowRow.setVisibility(View.GONE);
         explainNoteHost.setVisibility(View.VISIBLE);
@@ -680,7 +689,7 @@ final class ReaderQuery {
 
     /** 阅读页结束写笔记（取消或保存）时调用 */
     void onNoteEditEnded(boolean saved) {
-        if (saved) {
+        if (saved || host.range() == null) { // 没有选区可依附了，解读页不能悬着
             reset();
             return;
         }
@@ -702,6 +711,7 @@ final class ReaderQuery {
         if (quote != null) quote.setVisibility(View.VISIBLE);
         editorHome.addView(editorRow, Math.min(editorHomeIndex, editorHome.getChildCount()));
         editorRow = null;
+        researchRow.setVisibility(View.VISIBLE);
         explainNoteHost.setVisibility(View.GONE);
         explainActions.setVisibility(View.VISIBLE);
     }
@@ -726,7 +736,7 @@ final class ReaderQuery {
         return SearchEngine.pick(enginePref(), net, sim, TimeZone.getDefault().getID());
     }
 
-    private void openWeb() {
+    void openWeb() {
         if (host.range() == null) return;
         hideKeyboard(queryAsk);
         mode = Mode.WEB;

@@ -363,7 +363,19 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
             if (query.mode() != ReaderQuery.Mode.NONE) query.close();
             else exitSelection();
         });
-        findViewById(R.id.btnSelDone).setOnClickListener(v -> exitSelection());
+        findViewById(R.id.btnSelDone).setOnClickListener(v -> {
+            // 写着笔记去研究时，「完成」只收起研究回到草稿，不能把草稿连同选区一起扔了
+            if (editFirst >= 0 && query.mode() != ReaderQuery.Mode.NONE) query.close();
+            else exitSelection();
+        });
+        findViewById(R.id.btnNoteAsk).setOnClickListener(v -> {
+            hideKeyboard();
+            query.openCompose();
+        });
+        findViewById(R.id.btnNoteWeb).setOnClickListener(v -> {
+            hideKeyboard();
+            query.openWeb();
+        });
         btnSentNote.setOnClickListener(v -> startNoteEdit(selection.first(), selection.last()));
         findViewById(R.id.btnSentNoteCancel).setOnClickListener(v -> cancelNoteEdit());
         findViewById(R.id.btnSentNoteSave).setOnClickListener(v -> saveNoteEdit());
@@ -452,6 +464,17 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
             int b = endFlatOf(it, a);
             closeNoteCard();
             startNoteEdit(a, b);
+        });
+        findViewById(R.id.btnNoteResearch).setOnClickListener(v -> {
+            NotesStore.Item it = cardItem();
+            if (it == null) return;
+            int a = cardFlat;
+            int b = endFlatOf(it, a);
+            closeNoteCard();
+            startNoteEdit(a, b); // 带着原笔记去研究，摘入的内容接在后面
+            if (editFirst < 0) return;
+            hideKeyboard();
+            query.openCompose();
         });
         findViewById(R.id.btnNoteDelete).setOnClickListener(v -> deleteCardNote());
         noteCardText.setMovementMethod(new android.text.method.ScrollingMovementMethod());
@@ -1937,21 +1960,21 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
             if (topBar != null) topBar.setVisibility(View.GONE);
             selTopBar.setVisibility(View.VISIBLE);
             if (bottomBar != null) bottomBar.setVisibility(View.GONE);
-            boolean composing = query.isComposing() && !editing;
-            boolean webOn = query.isWeb() && !editing;
+            boolean composing = query.isComposing();
+            boolean webOn = query.webShowing();
             // 半屏网页占操作面板的位置；写笔记、查询面板都在操作面板里
             sentPanel.setVisibility(webOn ? View.GONE : View.VISIBLE);
             int a = editing ? editFirst : selection.first();
             int b = editing ? editLast : selection.last();
-            txtSelCount.setText(editing ? "写笔记 · " + (b - a + 1) + " 句"
-                    : composing || webOn ? "查询这 " + (b - a + 1) + " 句"
+            txtSelCount.setText(composing || webOn ? "查询这 " + (b - a + 1) + " 句"
+                    : editing ? "写笔记 · " + (b - a + 1) + " 句"
                     : "已选 " + selection.count() + " 句");
             sentPanelText.setText(rangeShownText(a, b));
             sentPanelText.setVisibility(editing ? View.GONE : View.VISIBLE);
             selActionRow.setVisibility(editing || composing ? View.GONE : View.VISIBLE);
             selPlayRow.setVisibility(editing || composing ? View.GONE : View.VISIBLE);
             queryRow.setVisibility(composing ? View.VISIBLE : View.GONE);
-            sentNoteEditRow.setVisibility(editing ? View.VISIBLE : View.GONE);
+            sentNoteEditRow.setVisibility(editing && !composing ? View.VISIBLE : View.GONE);
             refreshSelectionButtons();
             web.evaluateJavascript("setSel(" + a + "," + b + ")", null);
         } else {
@@ -2183,6 +2206,8 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
 
     @Override
     public void onBackPressed() {
+        // 写着笔记去研究：返回键先回到草稿，再按一次才是取消写笔记
+        if (editFirst >= 0 && query.mode() != ReaderQuery.Mode.NONE) { query.close(); return; }
         if (editFirst >= 0) { cancelNoteEdit(); return; }
         if (query.onBack()) return;
         if (selection.active()) { exitSelection(); return; }
