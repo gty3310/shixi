@@ -454,6 +454,16 @@ public class SettingsActivity extends Activity {
         sugHint.setTextColor(getColor(R.color.muted));
         sugHint.setPadding(0, dp(2), 0, dp(2));
         root.addView(sugHint);
+        // 导入文章用哪种声音读（v1.53.0）：默认系统朗读
+        addSegRow(root, "导入文章朗读", new String[]{"系统", "本地模型"},
+                ReadAloudChoice.useLocal(this) ? 1 : 0,
+                idx -> ReadAloudChoice.setUseLocal(this, idx == 1));
+        TextView readHint = new TextView(this);
+        readHint.setText("系统朗读点了就读、倍速顺；本地模型声音更自然，但点句后要等。下次点播放起生效");
+        readHint.setTextSize(13);
+        readHint.setTextColor(getColor(R.color.muted));
+        readHint.setPadding(0, dp(2), 0, dp(2));
+        root.addView(readHint);
         // 本地语音（v1.45.0）：AI 回复的本地朗读——下载/删除/音色都在这一行进；
         // 普通设置行不出现模型真名（界面口径，与识读组一致）
         LinearLayout rowTts = rowLine();

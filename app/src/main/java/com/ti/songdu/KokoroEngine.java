@@ -78,7 +78,7 @@ public final class KokoroEngine {
                     .build();
             OfflineTtsModelConfig model = OfflineTtsModelConfig.builder()
                     .setKokoro(kokoro)
-                    .setNumThreads(2)
+                    .setNumThreads(Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors() / 2)))
                     .setProvider("cpu")
                     .build();
             OfflineTtsConfig config = OfflineTtsConfig.builder()

@@ -3261,7 +3261,7 @@ public class PlayerService extends Service {
         store.saveSettings();
         starter.forgetLimit(); // 用户重新选了速度：之前退过的档不作数，按新选的再试
         noteStarter.forgetLimit();
-        if (readAloudActive()) readAloud.setSpeed(s); // 朗读源：下一句起按新速合成
+        if (readAloudActive()) readAloud.setSpeed(s);
         if (starter.isWarming()) {
             starter.changeSpeed(s); // 正在静音预热：预热完按新速度提
             return;
@@ -3392,14 +3392,14 @@ public class PlayerService extends Service {
     // ---------- 导入阅读器第 4 步：朗读源（DESIGN §3.4 播放源抽象） ----------
     //
     // 服务里两种播放源：音频源（MediaPlayer，坐标毫秒，即上面的全部既有路径）与
-    // 朗读源（ReadAloudSource，Kokoro 逐句合成，坐标句序号）。一次只有一个源在出声：
+    // 朗读源（ReadAloudPlayer：系统朗读或本地模型，坐标句序号）。一次只有一个源在出声：
     // 起读文档先卸下音频源（releaseAudioSource，切走补记照旧），装载音频先卸下朗读源。
     // 播停、停止、上一首/下一首、倍速、音频焦点、通知与 MediaSession 都按「当前源」分派。
     // 朗读源的位置写同一个 BookPosition（单写组件），判定喂同一套 PassMonitor 逻辑
     // （ReadAloudPassFeed 只换坐标）。第 5 步起判定事件经 feedReadAloud 走 PassCounter
     // 章分支正式入账（不进 records.json，拍板 A）。
 
-    private ReadAloudSource readAloud;
+    private ReadAloudPlayer readAloud;
     private ReadAloudPassFeed readAloudFeed;
     /** 朗读中的文档伪曲目（只在内存，contentId＝ud_ id） */
     private Track readAloudTrack;
@@ -3415,7 +3415,7 @@ public class PlayerService extends Service {
         }
     };
 
-    private final ReadAloudSource.Listener readAloudListener = new ReadAloudSource.Listener() {
+    private final ReadAloudPlayer.Listener readAloudListener = new ReadAloudPlayer.Listener() {
         @Override
         public void onSentenceStart(int flat) {
             if (!readAloudActive()) return;
@@ -3470,11 +3470,13 @@ public class PlayerService extends Service {
             Toast.makeText(this, "这份文档已删除", Toast.LENGTH_SHORT).show();
             return;
         }
-        if (!TtsModelStore.isReady(this)) {
-            Toast.makeText(this, "朗读要用本地语音模型：请先在「设置」里下载", Toast.LENGTH_LONG).show();
-            return;
+        boolean local = ReadAloudChoice.useLocal(this);
+        if (local && !TtsModelStore.isReady(this)) {
+            Toast.makeText(this, "本地语音模型还没下载，先用系统朗读", Toast.LENGTH_LONG).show();
+            local = false;
         }
-        if (readAloudActive() && bookId.equals(readAloudFeed.bookId())) {
+        if (readAloudActive() && bookId.equals(readAloudFeed.bookId())
+                && local == (readAloud instanceof ReadAloudSource)) {
             readAloudJump(startFlat);
             if (!readAloud.isPlaying()) resume();
             return;
@@ -3491,7 +3493,8 @@ public class PlayerService extends Service {
         readAloudChapter = -1;
         readAloudFeed = new ReadAloudPassFeed();
         readAloudFeed.setSession(passMonitor.sessionId());
-        readAloud = new ReadAloudSource(this, b, readAloudListener);
+        readAloud = local ? new ReadAloudSource(this, b, readAloudListener)
+                : new SystemReadAloudSource(this, b, readAloudListener);
         readAloudFeed.load(bookId, readAloud.coord());
         readAloud.start(startFlat, store.speed);
         handler.removeCallbacks(readAloudTicker);

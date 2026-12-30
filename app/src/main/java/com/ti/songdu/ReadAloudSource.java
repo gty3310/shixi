@@ -4,6 +4,7 @@ import android.content.Context;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioTrack;
+import android.media.PlaybackParams;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -18,35 +19,44 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 导入阅读器第 4 步（DESIGN §3.4）：朗读源——Kokoro 端侧逐句合成、逐句播放。坐标是句序号。
+ * 导入阅读器第 4 步（DESIGN §3.4）：本地模型朗读源——Kokoro 端侧合成、边算边放。坐标是句序号。
  *
- * 只由 PlayerService 持有（前台服务、通知、音频焦点都在服务那一层），不挂在 AI 面板式的
- * 临时朗读上。本类只管「把这本书从第几句起读出来」：
- *  - 逐句：一句 ≤120 字（DocSentenceSplitter 的硬上限），合成单次输入再经
- *    {@link TtsSentenceChunker} 分成 60 字一块拼起来——断点粒度仍是句，与分块无关；
- *  - 预合成：当前句之外沿 {@link ReadAloudCursor} 的去向再合成 {@link ReadAloudCursor#PREFETCH} 句，
- *    句间不卡；
- *  - 语速：合成时取调用方给的全局倍速（sherpa 的 speed 参数），改速从下一句起生效，
- *    已预合成的按旧速的句子作废重合成；
- *  - 音色：每句合成时现读 {@link TtsModelStore#voiceSid}，与 AI 面板同一份设置；
- *  - 下一句去向由 {@link ReadAloudCursor} 按循环设置（LoopSettings）决定。
- *
- * 线程：一个合成线程、一个播放线程；回调一律投递到主线程。
- * 本类不记遍、不写位置——那些由服务经 ReadAloudPassFeed 与 BookPosition 做。
+ * 只由 PlayerService 持有。v1.53.0 起不是默认（默认 {@link SystemReadAloudSource}），
+ * 并按用户实测「点一句等 20 秒」改了三处：
+ *  - 一句按短段合成，头一段出来就开始放，不等整句；
+ *  - 合成线程每算完一段就回头看现在要哪句，跳句后旧句剩下的段立刻放下；
+ *  - 一律按 1 倍合成，倍速在播放端做（AudioTrack 变速不变调），改速即时生效、缓存不作废。
  */
-public final class ReadAloudSource {
-
-    /** 回调都在主线程 */
-    public interface Listener {
-        /** 某句开始出声 */
-        void onSentenceStart(int flat);
-        /** 某句读完，去向 next（-1＝书末读完） */
-        void onSentenceDone(int flat, int next);
-        /** 合成或播放失败（模型不全、原生层出错）；源已停 */
-        void onError(String message);
-    }
+public final class ReadAloudSource implements ReadAloudPlayer {
 
     private static final int CHUNK = 2048;
+    /** 一次合成的字数上限：越短，出声越快、放下旧句越快 */
+    private static final int SYNTH_CHARS = 30;
+
+    /** 一句的合成现场 */
+    private static final class Sentence {
+        final List<String> texts;
+        final List<float[]> parts = new ArrayList<>();
+        int samples;
+        int chars;
+        final int totalChars;
+
+        Sentence(List<String> texts) {
+            this.texts = texts;
+            int n = 0;
+            for (String t : texts) n += t.length();
+            totalChars = n;
+        }
+
+        boolean complete() {
+            return parts.size() >= texts.size();
+        }
+
+        /** 整句大约多少采样（没算完时按已算部分推） */
+        long estimate() {
+            return complete() || chars == 0 ? samples : (long) samples * totalChars / chars;
+        }
+    }
 
     private final Context ctx;
     private final ContentRepo.Book book;
@@ -56,12 +66,11 @@ public final class ReadAloudSource {
     private final KokoroEngine engine;
 
     private final Object lock = new Object();
-    /** 合成缓存：句号 → PCM（按 cacheSpeed 合成） */
-    private final Map<Integer, float[]> cache = new HashMap<>();
+    /** 合成缓存：句号 → 已算出的段（一律 1 倍速） */
+    private final Map<Integer, Sentence> cache = new HashMap<>();
     /** 想要的句（当前句在前，其后是预合成） */
     private final List<Integer> want = new ArrayList<>();
-    private float speed;
-    private float cacheSpeed;
+    private volatile float speed;
 
     private volatile boolean alive;
     private volatile boolean paused;
@@ -75,7 +84,7 @@ public final class ReadAloudSource {
     /** 已写入 AudioTrack 的采样总数；当前句在写入空间里的起点与长度（算句内进度） */
     private volatile long written;
     private volatile long sentStart;
-    private volatile long sentLen;
+    private volatile Sentence playingSentence;
 
     public ReadAloudSource(Context ctx, ContentRepo.Book book, Listener listener) {
         this.ctx = ctx.getApplicationContext();
@@ -94,8 +103,7 @@ public final class ReadAloudSource {
     /** 从 startFlat 起读 */
     public void start(int startFlat, float speed) {
         if (alive) return;
-        this.speed = clampSpeed(speed);
-        this.cacheSpeed = this.speed;
+        this.speed = SpeedControl.clamp(speed);
         this.flat = Math.max(0, Math.min(startFlat, coord.total() - 1));
         alive = true;
         paused = false;
@@ -115,7 +123,8 @@ public final class ReadAloudSource {
     /** 当前句读到几成（0–1；未开始出声为 0） */
     public double currentFrac() {
         AudioTrack t = track;
-        long len = sentLen;
+        Sentence cur = playingSentence;
+        long len = cur == null ? 0 : cur.estimate();
         if (t == null || len <= 0) return 0;
         try {
             long head = t.getPlaybackHeadPosition() & 0xffffffffL;
@@ -140,6 +149,7 @@ public final class ReadAloudSource {
         paused = false;
         AudioTrack t = track;
         if (t != null) {
+            applySpeed(t);
             try { t.play(); } catch (Exception ignored) { }
         }
         synchronized (lock) { lock.notifyAll(); }
@@ -158,18 +168,11 @@ public final class ReadAloudSource {
         synchronized (lock) { lock.notifyAll(); }
     }
 
-    /** 改速：下一句起生效；预合成的旧速句作废 */
+    /** 改速：播放端变速，正在读的这句当场生效 */
     public void setSpeed(float s) {
-        synchronized (lock) {
-            speed = clampSpeed(s);
-            if (speed != cacheSpeed) {
-                float[] cur = cache.get(flat);
-                cache.clear();
-                if (cur != null) cache.put(flat, cur); // 正在读的这句不打断
-                cacheSpeed = speed;
-            }
-            lock.notifyAll();
-        }
+        speed = SpeedControl.clamp(s);
+        AudioTrack t = track;
+        if (t != null) applySpeed(t);
     }
 
     public void stop() {
@@ -183,11 +186,19 @@ public final class ReadAloudSource {
         synchronized (lock) { lock.notifyAll(); }
     }
 
-    private static float clampSpeed(float s) {
-        // v1.50.0：倍速口径单一出处——与滑杆同一范围（SpeedControl 0.5–10×），
-        // 不再自立 3× 上限；旧版朗读源到 3× 就夹住、与播放源口径分叉
-        if (Float.isNaN(s) || s <= 0) return 1f;
-        return SpeedControl.clamp(s);
+    /** 变速不变调；手机不收的高倍速按刻度往下退 */
+    private void applySpeed(AudioTrack t) {
+        float v = speed;
+        while (true) {
+            try {
+                t.setPlaybackParams(new PlaybackParams().setSpeed(v).setPitch(1f)
+                        .allowDefaults());
+                return;
+            } catch (Exception e) {
+                if (v <= 1f) return;
+                v = Math.max(1f, SpeedControl.stepTarget(v, -1));
+            }
+        }
     }
 
     // ---------- 合成线程 ----------
@@ -195,21 +206,27 @@ public final class ReadAloudSource {
     private void synthLoop() {
         try {
             while (alive) {
-                int target = -1;
-                float sp;
+                Sentence target = null;
                 synchronized (lock) {
                     for (int f : want) {
-                        if (!cache.containsKey(f)) { target = f; break; }
+                        Sentence s = cache.get(f);
+                        if (s == null) {
+                            s = new Sentence(chunksOf(f));
+                            cache.put(f, s);
+                        }
+                        if (!s.complete()) { target = s; break; }
                     }
-                    sp = cacheSpeed;
-                    if (target < 0) {
+                    if (target == null) {
                         lock.wait(500);
                         continue;
                     }
                 }
-                float[] pcm = synthesize(target, sp);
+                // 只算一段就回头看 want：跳句后不再替旧句干活
+                float[] pcm = synthesize(target.texts.get(target.parts.size()));
                 synchronized (lock) {
-                    if (sp == cacheSpeed && want.contains(target)) cache.put(target, pcm);
+                    target.chars += target.texts.get(target.parts.size()).length();
+                    target.samples += pcm.length;
+                    target.parts.add(pcm);
                     lock.notifyAll();
                 }
             }
@@ -219,30 +236,25 @@ public final class ReadAloudSource {
         }
     }
 
-    private float[] synthesize(int f, float sp) {
-        OfflineTts tts = engine.tts(); // 模型不全抛异常 → 走失败口径
+    private List<String> chunksOf(int f) {
         String text = f >= 0 && f < book.flat.size() ? book.flat.get(f).textS : "";
-        List<String> chunks = TtsSentenceChunker.split(text == null ? "" : text);
-        int sid = TtsModelStore.voiceSid(ctx);
-        List<float[]> parts = new ArrayList<>();
-        int total = 0;
-        synchronized (engine) { // 与 AI 面板朗读串行，同 KokoroSpeaker 口径
-            for (String c : chunks) {
-                if (!alive) break;
-                GeneratedAudio a = tts.generate(c, sid, sp);
+        List<String> out = DocSentenceSplitter.split(text == null ? "" : text, SYNTH_CHARS);
+        // 无字可读的句也占一段（合成时给静音），流程照走
+        if (out.isEmpty()) out = java.util.Collections.singletonList("");
+        return out;
+    }
+
+    private float[] synthesize(String text) {
+        OfflineTts tts = engine.tts(); // 模型不全抛异常 → 走失败口径
+        if (!text.isEmpty()) {
+            synchronized (engine) { // 与 AI 面板朗读串行，同 KokoroSpeaker 口径
+                GeneratedAudio a = tts.generate(text, TtsModelStore.voiceSid(ctx), 1f);
                 if (a == null) throw new IllegalStateException("合成失败");
                 float[] s = a.getSamples();
-                if (s != null && s.length > 0) { parts.add(s); total += s.length; }
+                if (s != null && s.length > 0) return s;
             }
         }
-        if (total == 0) {
-            // 无字可读的句（纯符号）：给 0.2 秒静音，流程照走、不卡住
-            return new float[Math.max(1, tts.getSampleRate() / 5)];
-        }
-        float[] out = new float[total];
-        int off = 0;
-        for (float[] p : parts) { System.arraycopy(p, 0, out, off, p.length); off += p.length; }
-        return out;
+        return new float[Math.max(1, tts.getSampleRate() / 5)];
     }
 
     // ---------- 播放线程 ----------
@@ -264,15 +276,27 @@ public final class ReadAloudSource {
                 final int myGen = gen;
                 flat = f;
                 planWant(f);
-                float[] pcm = await(f, myGen);
-                if (pcm == null) continue; // 跳句或停止
-                sentStart = written;
-                sentLen = pcm.length;
-                final int started = f;
-                // 回调按代过滤：跳句/停止（gen++，同在主线程）之后到达的旧句事件作废，
-                // 不让作废的那一句再喂判定（否则旧句「读完」会被当成顺读越过）
-                main.post(() -> { if (alive && myGen == gen) listener.onSentenceStart(started); });
-                if (!writeAll(pcm, myGen)) continue;
+                Sentence sentence = null;
+                boolean whole = true;
+                for (int i = 0; ; i++) {
+                    float[] pcm = await(f, i, myGen);
+                    if (pcm == null) {
+                        whole = i > 0 && alive && myGen == gen; // null＝这句没有下一段了
+                        break;
+                    }
+                    if (i == 0) {
+                        synchronized (lock) { sentence = cache.get(f); }
+                        sentStart = written;
+                        playingSentence = sentence;
+                        final int started = f;
+                        // 回调按代过滤：跳句/停止（gen++）之后到达的旧句事件作废
+                        main.post(() -> {
+                            if (alive && myGen == gen) listener.onSentenceStart(started);
+                        });
+                    }
+                    if (!writeAll(pcm, myGen)) { whole = false; break; }
+                }
+                if (!whole) continue; // 跳句或停止
                 padIfShort(myGen);
                 if (!drain(myGen)) continue;
                 int next = ReadAloudCursor.next(coord, f, LoopSettings.mode(ctx));
@@ -310,10 +334,18 @@ public final class ReadAloudSource {
         }
     }
 
-    private float[] await(int f, int myGen) throws InterruptedException {
+    /** 第 f 句的第 i 段；这句没有第 i 段、跳句或停止时返回 null */
+    private float[] await(int f, int i, int myGen) throws InterruptedException {
         synchronized (lock) {
-            while (alive && myGen == gen && !cache.containsKey(f)) lock.wait(200);
-            return alive && myGen == gen ? cache.get(f) : null;
+            while (alive && myGen == gen) {
+                Sentence s = cache.get(f);
+                if (s != null) {
+                    if (i < s.parts.size()) return s.parts.get(i);
+                    if (s.complete()) return null;
+                }
+                lock.wait(200);
+            }
+            return null;
         }
     }
 
@@ -350,6 +382,8 @@ public final class ReadAloudSource {
             long head = t.getPlaybackHeadPosition() & 0xffffffffL;
             if (head >= written) return true;
             long now = SystemClock.uptimeMillis();
+            // 变速器可能扣着最后一点尾巴不放：停住不动且只差半秒以内，就算放完
+            if (now - movedAt > 400 && written - head < t.getSampleRate() / 2) return true;
             if (head != lastHead) {
                 lastHead = head;
                 movedAt = now;
@@ -376,7 +410,7 @@ public final class ReadAloudSource {
         }
         written = 0;
         sentStart = 0;
-        sentLen = 0;
+        playingSentence = null;
         track = newTrack(rate);
         if (!paused) track.play();
     }
@@ -394,7 +428,10 @@ public final class ReadAloudSource {
                         .setSampleRate(rate)
                         .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                         .build())
-                .setBufferSizeInBytes(Math.max(minBuf, rate * 4 / 2))
+                // 变速要求缓冲不小于「倍速×最小缓冲」
+                // 安卓 12 以前要写满整个缓冲才出声（padIfShort 补静音），缓冲只能小
+                .setBufferSizeInBytes(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                        ? Math.max(minBuf * 12, rate * 4) : Math.max(minBuf, rate * 2))
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build();
         // 新建的流默认要写满整个缓冲（约半秒）才开始出声，而本类是一句放完才写下一句：
@@ -403,6 +440,7 @@ public final class ReadAloudSource {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             try { t.setStartThresholdInFrames(Math.max(1, rate / 20)); } catch (Exception ignored) { }
         }
+        applySpeed(t);
         return t;
     }
 
