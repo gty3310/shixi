@@ -8,4 +8,6 @@
     <color name="accent_bg">#F6E9E2</color>
     <color name="border">#E5DED0</color>
     <color name="gold">#A97C2C</color>
+    <color name="sub">#6B6358</color>
+    <color name="line_strong">#CFC6B4</color>
 </resources>

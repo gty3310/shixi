@@ -248,12 +248,22 @@ public class OverlayController {
 
     // ---------- 显示 / 隐藏 ----------
 
+    /** 眼前的阅读页个数（阅读页 onStart／onStop 报告）；大于 0 时悬浮件让位 */
+    private static int readersShown = 0;
+
+    /** 阅读页出现／离开时调用：收起或重新挂上悬浮件，不改用户的显示意愿 */
+    static void readerShown(boolean shown) {
+        readersShown = Math.max(0, readersShown + (shown ? 1 : -1));
+        PlayerService svc = PlayerService.instance;
+        if (svc != null) svc.refreshOverlay();
+    }
+
     /** 拉起悬浮件：显示意愿为关或无悬浮窗权限时不显示。形态按持久化的
      *  mode 恢复（DOCK 半圆钮 / CARD 播放卡）。服务 onCreate 与
      *  ACTION_REFRESH_OVERLAY 都走这里，幂等。 */
     public void tryShow() {
         try {
-            if (!prefs.getBoolean(KEY_SHOW_WANTED, true)) {
+            if (readersShown > 0 || !prefs.getBoolean(KEY_SHOW_WANTED, true)) {
                 hide();
                 return;
             }

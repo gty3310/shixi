@@ -2036,6 +2036,11 @@ public class PlayerService extends Service {
         restoreLastTrackOnColdStart();
     }
 
+    /** 阅读页出现／离开时重新决定悬浮件要不要挂着（OverlayController.readerShown） */
+    void refreshOverlay() {
+        if (overlay != null) overlay.tryShow();
+    }
+
     /** MediaSession：让下拉通知栏 / 锁屏 / 快捷设置里的系统媒体控制能直接播放、暂停、切歌 */
     private void initSession() {
         session = new MediaSession(getApplicationContext(), "SongduSession");

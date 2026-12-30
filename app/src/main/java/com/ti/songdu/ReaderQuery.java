@@ -667,15 +667,26 @@ final class ReaderQuery {
             editorHome.removeView(row);
             explainNoteHost.addView(row, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            row.setPadding(dp(16), dp(10), dp(16), dp(12));
-            // 原文已在解读页顶上，笔记区里不再重复
-            View quote = row.findViewById(R.id.sentNoteQuote);
+            // 原文已在解读页顶上，笔记区里不再重复；下半屏按内容给高度
+            View quote = row.findViewById(R.id.sentNoteQuoteBlock);
             if (quote != null) quote.setVisibility(View.GONE);
+            sizeNoteEdit(row, false);
         }
         row.setVisibility(View.VISIBLE);
         explainActions.setVisibility(View.GONE);
         explainFollowRow.setVisibility(View.GONE);
         explainNoteHost.setVisibility(View.VISIBLE);
+    }
+
+    /** 整页时输入框占满剩下的高度；解读页下半屏里按内容长高（2–5 行） */
+    private void sizeNoteEdit(View row, boolean fill) {
+        android.widget.EditText e = row.findViewById(R.id.sentNoteEdit);
+        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) e.getLayoutParams();
+        lp.height = fill ? 0 : ViewGroup.LayoutParams.WRAP_CONTENT;
+        lp.weight = fill ? 1f : 0f;
+        e.setLayoutParams(lp);
+        e.setMinLines(fill ? 1 : 2);
+        e.setMaxLines(fill ? Integer.MAX_VALUE : 5);
     }
 
     /** 阅读页结束写笔记（取消或保存）时调用 */
@@ -697,10 +708,12 @@ final class ReaderQuery {
     private void detachEditor() {
         if (editorRow == null) return;
         explainNoteHost.removeView(editorRow);
-        editorRow.setPadding(0, 0, 0, 0);
-        View quote = editorRow.findViewById(R.id.sentNoteQuote);
+        View quote = editorRow.findViewById(R.id.sentNoteQuoteBlock);
         if (quote != null) quote.setVisibility(View.VISIBLE);
-        editorHome.addView(editorRow, Math.min(editorHomeIndex, editorHome.getChildCount()));
+        sizeNoteEdit(editorRow, true);
+        editorHome.addView(editorRow, Math.min(editorHomeIndex, editorHome.getChildCount()),
+                new android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT));
         editorRow = null;
         explainNoteHost.setVisibility(View.GONE);
         explainActions.setVisibility(View.VISIBLE);

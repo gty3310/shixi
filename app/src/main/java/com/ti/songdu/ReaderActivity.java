@@ -120,14 +120,21 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
     private ReciteSession reciteSession;
     private ReciteData reciteData;
     /** v1.16.0 点句面板与跳转定位 */
-    private View sentPanel, sentNoteEditRow;
+    private View sentPanel, sentNoteEditRow, noteView;
+    /** 写笔记页：原句下的注释预览 */
+    private TextView sentNoteMeta, btnNotePeek, sentNotePeekText, btnNotePlay;
+    private View sentNotePeek;
+    /** 打开编辑区时的原样（用来判断有没有没保存的改动） */
+    private String loadedNoteText = "";
+    private java.util.List<String> loadedNoteTags = new java.util.ArrayList<>();
+    private int loadedNoteVis = NotesStore.VIS_PRIVATE;
     private TextView sentPanelText;
     private android.widget.EditText sentNoteEdit;
     private TextView btnSentNote, btnMark1, btnMark2, btnMark3;
     /** 选句模式的选区（长按进入；规则见 SentenceSelection） */
     private final SentenceSelection selection = new SentenceSelection();
-    private View selTopBar, selActionRow, selPlayRow, noteCard;
-    private TextView txtSelCount, btnSelPlay, txtSelPlay, sentNoteQuote;
+    private View selTopBar, selActionRow, noteCard;
+    private TextView txtSelCount, btnSelPlay, sentNoteQuote;
     private TextView noteCardTitle, noteCardQuote, noteCardText;
     /** 选句「查询」（查询面板、全屏解读、半屏网页；查询一期） */
     private ReaderQuery query;
@@ -258,10 +265,14 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
         sentPanelText = findViewById(R.id.sentPanelText);
         selTopBar = findViewById(R.id.selTopBar);
         selActionRow = findViewById(R.id.selActionRow);
-        selPlayRow = findViewById(R.id.selPlayRow);
         txtSelCount = findViewById(R.id.txtSelCount);
         btnSelPlay = findViewById(R.id.btnSelPlay);
-        txtSelPlay = findViewById(R.id.txtSelPlay);
+        noteView = findViewById(R.id.noteView);
+        sentNoteMeta = findViewById(R.id.sentNoteMeta);
+        btnNotePeek = findViewById(R.id.btnNotePeek);
+        sentNotePeek = findViewById(R.id.sentNotePeek);
+        sentNotePeekText = findViewById(R.id.sentNotePeekText);
+        btnNotePlay = findViewById(R.id.btnNotePlay);
         sentNoteQuote = findViewById(R.id.sentNoteQuote);
         noteCard = findViewById(R.id.noteCard);
         noteCardTitle = findViewById(R.id.noteCardTitle);
@@ -357,13 +368,12 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
         });
         btnRFollowChars.setOnClickListener(v -> showChunkCharsDialog());
         btnRRecite.setOnClickListener(v -> toggleRecite());
-        // 选句模式（长按进入）：顶栏 ✕／完成、操作条三色＋笔记＋复制＋分享＋小播放钮
-        // ✕：开着查询（面板/网页/解读）时只收起查询，否则退出选句；「完成」总是退出选句
+        // 选句模式（长按进入）：顶栏 ✕＋播放钮、操作条三色＋写笔记＋查询＋更多
+        // ✕：开着查询（面板/网页/解读）时只收起查询，否则退出选句
         findViewById(R.id.btnSelExit).setOnClickListener(v -> {
             if (query.mode() != ReaderQuery.Mode.NONE) query.close();
             else exitSelection();
         });
-        findViewById(R.id.btnSelDone).setOnClickListener(v -> exitSelection());
         btnSentNote.setOnClickListener(v -> startNoteEdit(selection.first(), selection.last()));
         findViewById(R.id.btnSentNoteCancel).setOnClickListener(v -> cancelNoteEdit());
         findViewById(R.id.btnSentNoteSave).setOnClickListener(v -> saveNoteEdit());
@@ -371,9 +381,11 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
         btnMark2.setOnClickListener(v -> markSelection(NotesStore.MARK_GREEN));
         btnMark3.setOnClickListener(v -> markSelection(NotesStore.MARK_BLUE));
         queryRow = findViewById(R.id.queryRow);
-        noteMeta = new NoteMetaEditor(this, findViewById(R.id.noteTagRow),
-                findViewById(R.id.noteVisRow), findViewById(R.id.txtNoteVisHint),
-                findViewById(R.id.btnSentNoteSave));
+        noteMeta = new NoteMetaEditor(this, findViewById(R.id.btnNoteTags),
+                findViewById(R.id.btnNoteVis), findViewById(R.id.btnSentNoteSave),
+                this::showNoteKeyboard);
+        btnNotePlay.setOnClickListener(v -> onToggleThisTrack());
+        btnNotePeek.setOnClickListener(v -> setNotePeek(sentNotePeek.getVisibility() != View.VISIBLE));
         query = new ReaderQuery(this, new ReaderQuery.Host() {
             @Override
             public int[] range() {
@@ -1187,7 +1199,7 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
         if (!toggleLabel.equals(lastToggleLabel)) {
             lastToggleLabel = toggleLabel;
             btnRToggle.setText(toggleLabel);
-            if (inSelectionMode()) refreshSelectionButtons();
+            if (inSelectionMode() || editFirst >= 0) refreshSelectionButtons();
         }
         String speedLabel = speedLabelOf(store.speed);
         if (!speedLabel.equals(lastSpeedLabel)) {
@@ -1223,7 +1235,7 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
         if (!toggleLabel.equals(lastToggleLabel)) {
             lastToggleLabel = toggleLabel;
             btnRToggle.setText(toggleLabel);
-            if (inSelectionMode()) refreshSelectionButtons();
+            if (inSelectionMode() || editFirst >= 0) refreshSelectionButtons();
         }
         // 实际在放的速度：手机收不下、退了档时写退到的那一档
         String speedLabel = speedLabelOf(svc == null ? store.speed : svc.playingSpeed());
@@ -1921,7 +1933,10 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
     }
 
     private void exitSelection() {
-        if (editFirst >= 0) hideKeyboard();
+        if (editFirst >= 0) {
+            hideKeyboard();
+            noteMeta.dismiss();
+        }
         selection.clear();
         editFirst = editLast = -1;
         query.reset();
@@ -1939,25 +1954,28 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
             if (bottomBar != null) bottomBar.setVisibility(View.GONE);
             boolean composing = query.isComposing() && !editing;
             boolean webOn = query.isWeb() && !editing;
-            // 半屏网页占操作面板的位置；写笔记、查询面板都在操作面板里
-            sentPanel.setVisibility(webOn ? View.GONE : View.VISIBLE);
+            // 半屏网页占操作面板的位置；查询面板在操作面板里；写笔记是单独的整页
+            sentPanel.setVisibility(webOn || editing ? View.GONE : View.VISIBLE);
             int a = editing ? editFirst : selection.first();
             int b = editing ? editLast : selection.last();
             txtSelCount.setText(editing ? "写笔记 · " + (b - a + 1) + " 句"
                     : composing || webOn ? "查询这 " + (b - a + 1) + " 句"
                     : "已选 " + selection.count() + " 句");
             sentPanelText.setText(rangeShownText(a, b));
-            sentPanelText.setVisibility(editing ? View.GONE : View.VISIBLE);
+            // 原文只在查询面板里重复一行；选句时正文里已经高亮
+            sentPanelText.setVisibility(composing ? View.VISIBLE : View.GONE);
             selActionRow.setVisibility(editing || composing ? View.GONE : View.VISIBLE);
-            selPlayRow.setVisibility(editing || composing ? View.GONE : View.VISIBLE);
             queryRow.setVisibility(composing ? View.VISIBLE : View.GONE);
             sentNoteEditRow.setVisibility(editing ? View.VISIBLE : View.GONE);
+            // 解读页里写笔记时编辑区挪到解读页下半屏，不盖整页
+            noteView.setVisibility(editing && !query.isExplain() ? View.VISIBLE : View.GONE);
             refreshSelectionButtons();
             web.evaluateJavascript("setSel(" + a + "," + b + ")", null);
         } else {
             selTopBar.setVisibility(View.GONE);
             sentPanel.setVisibility(View.GONE);
             sentNoteEditRow.setVisibility(View.GONE);
+            noteView.setVisibility(View.GONE);
             queryRow.setVisibility(View.GONE);
             if (topBar != null) topBar.setVisibility(View.VISIBLE);
             if (bottomBar != null) bottomBar.setVisibility(View.VISIBLE);
@@ -1977,15 +1995,15 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
         for (int i = 0; i < btns.length; i++) {
             boolean on = mark == i + 1;
             btns[i].setText(on ? "✓" : "");
-            btns[i].setTextColor(0xFF4A4234);
+            btns[i].setTextColor(0xFF26221C);
             btns[i].setTypeface(null, on ? Typeface.BOLD : Typeface.NORMAL);
-            btns[i].setAlpha(on ? 1f : 0.55f);
+            btns[i].setSelected(on);
         }
         btnSentNote.setText(first != null && first.note != null && !first.note.trim().isEmpty()
-                ? "改笔记" : "笔记");
+                ? "改笔记" : "写笔记");
         String label = lastToggleLabel != null ? lastToggleLabel : "▶";
         btnSelPlay.setText(label);
-        txtSelPlay.setText(("❚❚".equals(label) ? "播放中" : "已暂停") + " · 选句时点句不会跳播放");
+        btnNotePlay.setText(label);
     }
 
     /** 整段标色：范围内每一句一起改色（各句笔记原样）；首句现色即所点色则整段取消 */
@@ -2024,16 +2042,75 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
         sentNoteEdit.setSelection(sentNoteEdit.getText().length());
         boolean hasNote = it != null && it.note != null && !it.note.trim().isEmpty();
         noteMeta.load(hasNote ? it.tags : null, hasNote ? it.visibility : NotesStore.VIS_PRIVATE);
+        loadedNoteText = sentNoteEdit.getText().toString();
+        loadedNoteTags = noteMeta.tags();
+        loadedNoteVis = noteMeta.visibility();
+        String chapter = chapterTitleOf(a);
+        sentNoteMeta.setText((chapter.isEmpty() ? "" : chapter + " · ") + (b - a + 1) + " 句");
+        String peek = rangeNoteText(a, b);
+        sentNotePeekText.setText(peek);
+        btnNotePeek.setVisibility(peek.isEmpty() ? View.GONE : View.VISIBLE);
+        setNotePeek(false);
         renderSelection();
         query.onNoteEditStarted(sentNoteEditRow);
-        sentNoteEdit.requestFocus();
-        android.view.inputmethod.InputMethodManager imm =
-                (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-        if (imm != null) imm.showSoftInput(sentNoteEdit, 0);
+        showNoteKeyboard();
     }
 
+    /** 光标回到输入框并弹出键盘（整页刚显示出来时要等布局完成） */
+    private void showNoteKeyboard() {
+        if (editFirst < 0) return;
+        sentNoteEdit.requestFocus();
+        sentNoteEdit.post(() -> {
+            android.view.inputmethod.InputMethodManager imm =
+                    (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null && editFirst >= 0) imm.showSoftInput(sentNoteEdit, 0);
+        });
+    }
+
+    /** 这几句在本书里的注释（按选定的版本，同一块注只取一次）；没有注返回空串 */
+    private String rangeNoteText(int a, int b) {
+        StringBuilder sb = new StringBuilder();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        String[] used = new String[1];
+        for (int f = a; f <= b && f < book.flat.size(); f++) {
+            ContentRepo.NoteRef r = displayNote(book.flat.get(f), used);
+            if (r == null || r.text == null || !seen.add(used[0] + "|" + r.startFlat)) continue;
+            if (sb.length() > 0) sb.append("\n\n");
+            sb.append(r.text.trim());
+        }
+        return sb.toString();
+    }
+
+    private void setNotePeek(boolean open) {
+        sentNotePeek.setVisibility(open ? View.VISIBLE : View.GONE);
+        sentNotePeek.scrollTo(0, 0);
+        btnNotePeek.setText(open ? "收起注释" : "看注释");
+    }
+
+    /** 写的字、标签、可见范围和打开时比有没有变 */
+    private boolean hasUnsavedNote() {
+        return editFirst >= 0 && (!sentNoteEdit.getText().toString().equals(loadedNoteText)
+                || !noteMeta.tags().equals(loadedNoteTags)
+                || noteMeta.visibility() != loadedNoteVis);
+    }
+
+    /** 离开编辑区：有没保存的改动先问一句，免得手一点字就没了 */
     private void cancelNoteEdit() {
+        if (!hasUnsavedNote()) {
+            discardNoteEdit();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("这条笔记还没保存")
+                .setMessage("现在离开，刚写的字就没了。")
+                .setPositiveButton("继续写", null)
+                .setNegativeButton("不要了", (d, w) -> discardNoteEdit())
+                .show();
+    }
+
+    private void discardNoteEdit() {
         hideKeyboard();
+        noteMeta.dismiss();
         editFirst = editLast = -1;
         query.onNoteEditEnded(false);
         renderSelection();
@@ -2063,6 +2140,7 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
                         + "，「复习 · 我的笔记」里也能看到",
                 Toast.LENGTH_SHORT).show();
         hideKeyboard();
+        noteMeta.dismiss();
         editFirst = editLast = -1;
         selection.clear();
         query.onNoteEditEnded(true);
@@ -2130,8 +2208,8 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
         }
         int b = endFlatOf(it, a);
         StringBuilder tagLine = new StringBuilder();
-        for (String t : it.tags) tagLine.append(" #").append(t);
-        noteCardTitle.setText("笔记 · 挂在 " + (b - a + 1) + " 句上" + tagLine);
+        for (String t : it.tags) tagLine.append(" · ").append(t);
+        noteCardTitle.setText("笔记 · " + (b - a + 1) + " 句" + tagLine);
         noteCardQuote.setText(rangeShownText(a, b));
         noteCardText.setText(it.note.trim());
         noteCardText.scrollTo(0, 0);
@@ -2518,7 +2596,21 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        // 阅读页在眼前时悬浮钮收起（它会盖住经文和按钮），离开后照旧出现
+        OverlayController.readerShown(true);
+    }
+
+    @Override
+    protected void onStop() {
+        OverlayController.readerShown(false);
+        super.onStop();
+    }
+
+    @Override
     protected void onDestroy() {
+        if (noteMeta != null) noteMeta.dismiss();
         dismissFollowHintBubble();
         if (query != null) query.onDestroy();
         // 识读会话持有麦克风与识别器，页面销毁必须停干净

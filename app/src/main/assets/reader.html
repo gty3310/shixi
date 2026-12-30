@@ -13,6 +13,8 @@ body.fs1 .txt{font-size:21px}
 body.fs2 .txt{font-size:25px}
 body.fs3 .txt{font-size:30px}
 ruby rt{font-size:.40em;color:#9a8f7d;}
+/* 相邻两字的拼音之间留一点空，免得连成一串（横排；竖排拼音在字右侧，不受影响） */
+body:not(.vert) ruby rt{padding:0 .15em;}
 /* 识读（v1.16.0）：读错的字，其拼音标红（只红拼音、不动字形与句高亮） */
 ruby.rerr rt{color:#B03A2A;font-weight:700;}
 /* 古读标红（v1.27.0）：读音不是现代常用音的字（古读/破读），拼音标朱砂红，
