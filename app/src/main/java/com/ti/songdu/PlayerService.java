@@ -1834,6 +1834,7 @@ public class PlayerService extends Service {
             noteMp.setOnErrorListener((p, what, extra) -> {
                 PassDiagLog.log(this, "NOTE_ERROR what=" + what + " extra=" + extra
                         + " speed=" + playingSpeed());
+                noteStarter.onError(true, SystemClock.uptimeMillis()); // 下一条注换低一些的速度开
                 handler.post(this::concludeNote);
                 return true;
             });
@@ -2340,7 +2341,7 @@ public class PlayerService extends Service {
     }
 
     // ---------- 起播、定速、出错恢复：正文播放器只有这一条路 ----------
-    // 编排在纯逻辑类 PlaybackStarter（为什么要先开声再提速也写在那里）。各入口只管
+    // 编排在纯逻辑类 PlaybackStarter（倍速怎么开、收不下怎么找也写在那里）。各入口只管
     // 把播放器就位到 current.positionMs，然后调 startMain()；不许再自己 setPlaybackParams
     // 或 start。播放器死了一律走 onMainPlayerDead：记下现场、存好位置、换更稳的走法重装。
 
@@ -2422,6 +2423,21 @@ public class PlayerService extends Service {
         }
 
         @Override
+        public boolean onReopen(long posMs) {
+            if (current == null || mp == null || !prepared) return false;
+            final int gen = loadGen;
+            holdAwakeForReload();
+            // 调用方还在用这只播放器，别在里面 reset 它
+            handler.post(() -> {
+                if (gen == loadGen && current != null && playing) {
+                    current.positionMs = posMs;
+                    loadCurrentAt(posMs, false);
+                }
+            });
+            return true;
+        }
+
+        @Override
         public void onFailed(String why) {
             onMainPlayerDead(why, true);
         }
@@ -2435,6 +2451,11 @@ public class PlayerService extends Service {
     }, new PlaybackStarter.Listener() {
         @Override
         public void onSettled(float want, float got) {
+        }
+
+        @Override
+        public boolean onReopen(long posMs) {
+            return false; // 念注只念一遍，按开成的速度念
         }
 
         @Override
@@ -3263,7 +3284,7 @@ public class PlayerService extends Service {
         noteStarter.forgetLimit();
         if (readAloudActive()) readAloud.setSpeed(s); // 朗读源：下一句起按新速合成
         if (starter.isWarming()) {
-            starter.changeSpeed(s); // 正在静音预热：预热完按新速度提
+            starter.changeSpeed(s); // 正在静音找速度：按新选的重开
             return;
         }
         // v1.20.2：播放中改速走内部重启（暂停→定速→回原位→重播），治中途改

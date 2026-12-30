@@ -13,7 +13,8 @@ import java.util.Random;
  *
  * 假播放器照公开的实机日志行事（另一台安卓机，倍速所需缓冲超过系统给的缓冲）：
  *  - 声音通道还没开时带着过高的倍速开播 → 稍后异步报错、播放器作废；
- *  - 通道已开时设过高的倍速 → 设置被拒，仍按原速走。
+ *  - 通道已开时设过高的倍速 → 设置被拒，仍按原速走；
+ *  - （推断，可开关）通道的缓冲按开通道时的速度留，低速开的通道提不到高倍。
  * 它证明「系统拒绝时 App 会怎么走」，不证明某台手机在哪一档拒绝——那要真机日志。
  *
  * 运行：javac --release 8 -encoding UTF-8 -d /tmp/pb -sourcepath app/src/main/java \
@@ -33,7 +34,10 @@ public class PlaybackHarness {
     /** 假播放器＋最小的调用方（出错就按 PlaybackStarter 的意见重装） */
     static final class Rig implements PlaybackStarter.Ops, PlaybackStarter.Listener {
         float limit;
-        boolean seekReopens; // 有的机型 seek 会重开通道：提速后回起点这一步也可能被拒
+        float headroom = Float.MAX_VALUE; // 已开通道最多能提到 max(开通道速度, headroom)
+        float openSpeed = 1f;
+        long reopenAt = -1;  // App 里重装是排队执行的
+        boolean seekReopens; // 有的机型 seek 会重开通道
         boolean silentDead;  // 开了播却一直不走，也不报错
         long now = 0;
         double pos = 0;
@@ -53,6 +57,7 @@ public class PlaybackHarness {
 
         void load(long at) {
             loads++;
+            reopenAt = -1;
             st.onLoad();
             pos = at; speed = 1f; started = false; open = false; dead = false; muted = false; openAt = -1;
         }
@@ -66,7 +71,13 @@ public class PlaybackHarness {
 
         void resume() { playing = true; st.begin(want, (long) pos, now); }
 
-        void pause() { st.cancel(); started = false; playing = false; }
+        void pause() { st.cancel(); started = false; playing = false; reopenAt = -1; }
+
+        void reopen() {
+            long at = reopenAt;
+            load(at);
+            st.begin(want, at, now);
+        }
 
         void die() {
             dead = true;
@@ -79,12 +90,14 @@ public class PlaybackHarness {
         void run(long ms) {
             for (long end = now + ms; now < end; ) {
                 now += 10;
+                if (reopenAt >= 0 && playing) reopen();
                 if (started && !dead) {
                     if (!open) {
                         if (openAt < 0) openAt = now + OPEN_MS;
                         if (now >= openAt) {
                             if (speed > limit) { die(); continue; }
                             open = true;
+                            openSpeed = speed;
                         }
                     } else if (!silentDead) {
                         pos += 10 * speed;
@@ -98,7 +111,7 @@ public class PlaybackHarness {
         @Override public boolean start() { if (dead) return false; started = true; return true; }
         @Override public float applySpeed(float v) {
             if (dead) return -1;
-            if (open && v > limit) return -1;
+            if (open && (v > limit || v > Math.max(openSpeed, headroom))) return -1;
             speed = v;
             return v;
         }
@@ -106,13 +119,16 @@ public class PlaybackHarness {
         @Override public long positionMs() { return dead ? -1 : (long) pos; }
         @Override public void seekTo(long ms) { pos = ms; if (seekReopens) { open = false; openAt = -1; } }
         @Override public void onSettled(float want, float got) { if (got < want) notices++; }
+        @Override public boolean onReopen(long at) { reopenAt = at; return true; }
         @Override public void onFailed(String why) { lastFail = why; die(); }
 
         boolean ok() { return playing && started && open && !dead && !muted; }
     }
 
+    static boolean near(float got, float cap) { return got <= cap + 0.001f && got > cap - 0.101f; }
+
     static void starter() {
-        for (float want : new float[]{5, 6, 7, 8}) {
+        for (float want : new float[]{4.32f, 5, 6, 7, 8, 10}) {
             Rig r = new Rig(20);
             r.play(want, 1000);
             r.run(600);
@@ -120,45 +136,72 @@ public class PlaybackHarness {
             check(want + "x 从起点出声，没有丢开头（起声位置 " + (long) r.audiblePos + "）",
                     r.audiblePos >= 1000 && r.audiblePos <= 1000 + 10 * want + 1);
         }
-        for (float cap : new float[]{6.5f, 5.2f, 3.1f, 1.85f, 1.0f}) {
+        for (float[] c : new float[][]{{8, 6.5f}, {8, 5.2f}, {10, 3.75f}, {4.32f, 3.75f}, {4.32f, 4.25f},
+                {8, 1.85f}, {2, 1.85f}, {8, 1.0f}}) {
+            float want = c[0], cap = c[1];
             Rig r = new Rig(cap);
-            r.play(8, 0);
-            r.run(1500);
-            float expect = 1f;
-            for (float t : SpeedControl.TICKS) if (t <= cap && t > expect) expect = t;
-            check("8x、手机上限 " + cap + "x：退到 " + expect + "x 有声、播放器没死过",
-                    r.ok() && r.speed == expect && r.loads == 1 && r.gaveUp == 0 && r.notices == 1);
-            check("  用户选的 8x 不改，实际速度报 " + expect, r.want == 8 && r.st.effective(8) == expect);
-            int n = r.notices;
-            r.play(8, 0); r.run(1500); // 接下一篇
-            check("  接下一篇照样出声，不再一档档撞", r.ok() && r.speed == expect && r.loads == 2 && r.notices == n + 1);
+            r.headroom = 2f;
+            r.play(want, 500);
+            r.run(5000);
+            float got = r.speed;
+            check(want + "x、手机上限 " + cap + "x：停在 " + got + "x 有声（装载 " + r.loads + " 次）",
+                    r.ok() && near(got, cap) && r.gaveUp == 0 && r.notices == 1 && r.loads <= 12
+                            && r.audiblePos >= 500 && r.audiblePos <= 500 + 10 * got + 1);
+            check("  用户选的 " + want + "x 不改，实际速度报 " + got, r.want == want && r.st.effective(want) == got);
+            int n = r.loads;
+            r.play(want, 0); r.run(1500); // 接下一篇
+            check("  接下一篇直接按它开，不再找", r.ok() && r.speed == got && r.loads == n + 1);
         }
         {
             Rig r = new Rig(6.5f);
-            r.play(8, 0); r.run(1500);
+            r.play(8, 0); r.run(5000);
             r.limit = 20;
             r.st.forgetLimit();
             r.play(8, 0); r.run(1500);
             check("换了出声设备后按用户选的重试，恢复 8x", r.ok() && r.speed == 8);
         }
         {
-            Rig r = new Rig(6.5f);
-            r.play(2, 0); r.run(1000);
-            r.st.forgetLimit(); r.want = 7; r.st.changeSpeed(7); r.run(500);
-            check("2x 播着拨到 7x：退到 6x 继续响", r.ok() && r.speed == 6 && r.loads == 1);
+            Rig r = new Rig(20); r.headroom = 2f;
+            r.play(1, 0); r.run(1000);
+            r.st.forgetLimit(); r.want = 5; r.st.changeSpeed(5); r.run(1000);
+            check("1x 播着拨到 5x：这条通道提不上去就重开通道，真到 5x", r.ok() && r.speed == 5 && r.loads == 2);
+            int n = r.loads;
             r.pause(); r.run(300); r.resume(); r.run(300);
-            check("暂停再播：通道已开，不再静音预热", r.ok() && r.speed == 6 && r.loads == 1);
+            check("暂停再播：接着用这条通道", r.ok() && r.speed == 5 && r.loads == n);
+            r.pause(); r.st.forgetLimit(); r.want = 8; r.resume(); r.run(1000);
+            check("暂停时改到 8x 再播：重开通道到 8x", r.ok() && r.speed == 8 && r.loads == n + 1);
         }
         {
-            Rig r = new Rig(1.85f); // 2x 直接起播也会被拒的机器
-            r.play(2, 500); r.run(2000);
-            check("2x 直接起播被拒：自动重装、低一档有声、从原处接", r.ok() && r.speed <= 1.85f && r.speed >= 1f
-                    && r.loads == 2 && r.audiblePos >= 500);
+            Rig r = new Rig(6.5f);
+            r.play(2, 0); r.run(1000);
+            r.st.forgetLimit(); r.want = 7; r.st.changeSpeed(7); r.run(5000);
+            check("2x 播着拨到 7x、上限 6.5x：停在 " + r.speed + "x", r.ok() && near(r.speed, 6.5f));
+        }
+        {
+            Rig r = new Rig(3f);
+            r.play(8, 40_000); r.run(400);
+            check("找速度时静音、位置不给监测看", r.st.isWarming() && r.muted);
+            r.pause();
+            check("找到一半暂停：回到起点、音量复原", r.pos == 40_000 && !r.muted && !r.st.isActive());
+            r.resume(); r.run(3000);
+            check("  再播照样出声", r.ok() && r.speed <= 3f);
+        }
+        {
+            Rig r = new Rig(20);
+            r.play(5, 0); r.run(1000);
+            r.die(); r.run(1000);
+            check("放着放着出一次错：原速重装，不降速", r.ok() && r.speed == 5 && r.loads == 2);
         }
         {
             Rig r = new Rig(6.5f); r.seekReopens = true;
-            r.play(8, 0); r.run(3000);
-            check("回起点会重开通道的机器：也落到收得下的档", r.ok() && r.speed <= 6.5f && r.gaveUp == 0);
+            r.play(8, 0); r.run(8000);
+            check("回起点会重开通道的机器：也落到收得下的速度", r.ok() && r.speed <= 6.5f && r.gaveUp == 0);
+        }
+        {
+            Rig r = new Rig(0.1f); // 什么速度都开不起来
+            r.play(8, 0); r.run(30_000);
+            check("和倍速无关的打不开：有限次后停下（装载 " + r.loads + " 次）",
+                    !r.playing && r.gaveUp == 1 && r.loads <= 14);
         }
         {
             Rig r = new Rig(20); r.silentDead = true;
@@ -168,15 +211,8 @@ public class PlaybackHarness {
         }
         {
             Rig r = new Rig(20);
-            r.play(8, 40_000); r.run(60); // 预热到一半
-            check("预热中位置不给监测看", r.st.isWarming() && r.muted);
-            r.pause();
-            check("预热中暂停：回到起点、音量复原", r.pos == 40_000 && !r.muted && !r.st.isActive());
-        }
-        {
-            Rig r = new Rig(20);
             r.play(1, 0);
-            check("常用低倍速直接开播，不预热、不静音", !r.st.isWarming() && !r.muted && r.speed == 1);
+            check("常用低倍速直接开播，不静音", !r.st.isWarming() && !r.muted && r.speed == 1);
         }
         // 随机：任意上限、任意目标、任意暂停/改速，最后总要么在响、要么明确停下
         Random rnd = new Random(20261228);
@@ -184,6 +220,7 @@ public class PlaybackHarness {
         for (int i = 0; i < 3000 && all; i++) {
             Rig r = new Rig(1f + rnd.nextFloat() * 9f);
             r.seekReopens = rnd.nextBoolean();
+            if (rnd.nextBoolean()) r.headroom = 2f;
             r.play(SpeedControl.TICKS[rnd.nextInt(SpeedControl.TICKS.length)], rnd.nextInt(100_000));
             for (int k = 0; k < 6; k++) {
                 r.run(rnd.nextInt(400));
@@ -199,9 +236,10 @@ public class PlaybackHarness {
                 }
             }
             if (!r.playing && !r.dead) r.resume();
-            r.run(3000);
+            r.run(8000);
             all = (r.ok() && r.speed <= r.limit && !r.st.isActive()) || r.gaveUp > 0;
-            if (!all) System.out.println("    反例 #" + i + " limit=" + r.limit + " speed=" + r.speed + " want=" + r.want);
+            if (!all) System.out.println("    反例 #" + i + " limit=" + r.limit + " speed=" + r.speed + " want=" + r.want
+                    + " playing=" + r.playing + " started=" + r.started + " open=" + r.open + " muted=" + r.muted);
         }
         check("随机 3000 轮：没有一轮是「没声音却显示在播」", all);
     }
