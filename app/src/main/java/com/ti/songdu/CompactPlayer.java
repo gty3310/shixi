@@ -8,7 +8,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * 矮屏（手机横过来）时把首页和阅读页的播放器压扁：两行控件并成一行、按钮缩小；首页顶栏和底栏一并压矮。
+ * 矮屏（手机横过来）时把首页和阅读页的播放器压扁：两行控件并成一行、按钮缩小；两页顶栏和首页底栏一并压矮。
  * 只挪动现有控件，id 与点击逻辑不变。竖屏和平板不动。
  */
 final class CompactPlayer {
@@ -29,6 +29,12 @@ final class CompactPlayer {
             // 第 0 行播放控制、第 1 行功能钮
             sideBySide(a, reader, reader.getChildAt(0), reader.getChildAt(1));
             tighten(a, reader);
+            // 阅读页顶栏一并压矮
+            View top = a.findViewById(R.id.readerTopBar);
+            top.setPadding(top.getPaddingLeft(), 0, top.getPaddingRight(), 0);
+            a.findViewById(R.id.btnRAa).getLayoutParams().height = dp(a, 32);
+            View back = a.findViewById(R.id.btnReaderBack);
+            back.setPadding(back.getPaddingLeft(), dp(a, 2), back.getPaddingRight(), dp(a, 2));
         }
         LinearLayout main = a.findViewById(R.id.playerBar);
         if (main != null) {
