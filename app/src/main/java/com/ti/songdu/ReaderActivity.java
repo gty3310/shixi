@@ -192,8 +192,6 @@ public class ReaderActivity extends BaseActivity implements PlayerService.Listen
     private String lastToggleLabel = null;
     private String lastSpeedLabel = null;
     /** v1.46.1：章监测状态行（与主页播放卡同口径，轮询里变更才刷） */
-    private TextView txtReaderMonitorState;
-    private String lastMonitorLine = null;
 
     private final Runnable poll = new Runnable() {
         @Override
@@ -251,7 +249,6 @@ public class ReaderActivity extends BaseActivity implements PlayerService.Listen
         btnRFollow = findViewById(R.id.btnRFollow);
         btnRFollowChars = findViewById(R.id.btnRFollowChars);
         btnRRecite = findViewById(R.id.btnRRecite);
-        txtReaderMonitorState = findViewById(R.id.txtReaderMonitorState);
         sentPanel = findViewById(R.id.sentPanel);
         sentNoteEditRow = findViewById(R.id.sentNoteEditRow);
         sentPanelText = findViewById(R.id.sentPanelText);
@@ -1152,7 +1149,7 @@ public class ReaderActivity extends BaseActivity implements PlayerService.Listen
     /**
      * 导入文档模式的界面：播放行只留「倍速 / 朗读 ▶ / 循环」（第 4 步：Kokoro 朗读源，
      * 倍速与循环和音频共用全局设置）；±15 秒以毫秒为前提，朗读源按句走，藏起。
-     * 听读工具行（注释/念注/跟读/识读）整行藏起，章监测状态行也藏——这些都以音频
+     * 听读工具行（注释/念注/跟读/识读）整组藏起——这些都以音频
      * 曲目为前提，听读与识读接入分别在第 5、6 步。保留「Aa」显示设置与竖排页码。
      */
     private void applyDocMode() {
@@ -1162,7 +1159,6 @@ public class ReaderActivity extends BaseActivity implements PlayerService.Listen
         if (fwd15 != null) fwd15.setVisibility(View.GONE);
         View toolRow = (View) btnRNotes.getParent();
         if (toolRow != null) toolRow.setVisibility(View.GONE);
-        if (txtReaderMonitorState != null) txtReaderMonitorState.setVisibility(View.GONE);
         btnFollow.setVisibility(View.GONE);
     }
 
@@ -1231,14 +1227,6 @@ public class ReaderActivity extends BaseActivity implements PlayerService.Listen
         if (svc != null) {
             svc.chapterGateArmed = mine && !isFinishing();
             checkChapterAdvancePopup(svc, mine);
-        }
-        // v1.46.1：章监测状态行（仅本页曲目是当前曲时显示服务口径，否则提示未开启）
-        if (txtReaderMonitorState != null) {
-            String line = mine ? svc.monitorStatusLine() : "自动记遍：未开启";
-            if (!line.equals(lastMonitorLine)) {
-                lastMonitorLine = line;
-                txtReaderMonitorState.setText(line);
-            }
         }
         // v1.37.0：读会话级状态——念注/跟读停顿期间正文播放器虽停，会话仍在播，钮不翻态
         String toggleLabel = (mine && svc.isSessionPlaying()) ? "❚❚" : "▶";
@@ -1491,7 +1479,7 @@ public class ReaderActivity extends BaseActivity implements PlayerService.Listen
 
     private void refreshBarLabels() {
         LoopMode m = LoopSettings.mode(this);
-        ToggleChip.apply(btnRLoop, m.chipLabel(), m.loopOn());
+        ToggleChip.applyLoop(btnRLoop, m);
         btnRLoop.setContentDescription(m.toast());
         lastSpeedLabel = null; // 强制下一轮轮询刷新速度显示
     }

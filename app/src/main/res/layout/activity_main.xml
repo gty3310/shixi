@@ -509,15 +509,12 @@
                 <!-- 循环三态钮：点一下 关→整书→单章（LoopSettings 唯一读写口） -->
                 <TextView
                     android:id="@+id/nowLoop"
-                    android:layout_width="wrap_content"
+                    android:layout_width="40dp"
                     android:layout_height="36dp"
                     android:contentDescription="循环"
-                    android:drawableLeft="@drawable/ic_loop"
-                    android:drawablePadding="2dp"
-                    android:gravity="center"
-                    android:paddingLeft="8dp"
-                    android:paddingRight="8dp"
-                    android:textSize="11sp" />
+                    android:drawableTop="@drawable/ic_loop"
+                    android:gravity="center_horizontal"
+                    android:paddingTop="8dp" />
             </LinearLayout>
         </LinearLayout>
 

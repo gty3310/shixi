@@ -37,6 +37,15 @@ public final class ToggleChip {
         tv.setSelected(on);
     }
 
+    /** 循环钮只用图标（用户定不要汉字）：整书＝回环，单章＝回环里带 1 */
+    public static void applyLoop(TextView tv, LoopMode mode) {
+        if (tv == null) return;
+        tv.setText("");
+        tv.setCompoundDrawablesWithIntrinsicBounds(0,
+                mode == LoopMode.CHAPTER ? R.drawable.ic_loop_one : R.drawable.ic_loop, 0, 0);
+        apply(tv, mode.loopOn());
+    }
+
     /** 带文字的开关钮：设字＋设态一步完成 */
     public static void apply(TextView tv, String label, boolean on) {
         if (tv == null) return;

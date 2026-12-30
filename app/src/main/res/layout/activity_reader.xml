@@ -781,195 +781,152 @@
         android:layout_height="wrap_content"
         android:background="@drawable/player_card"
         android:orientation="vertical"
-        android:paddingLeft="12dp"
+        android:paddingLeft="8dp"
         android:paddingTop="6dp"
-        android:paddingRight="12dp"
-        android:paddingBottom="10dp">
+        android:paddingRight="8dp"
+        android:paddingBottom="6dp">
 
+        <!-- 一排：倍速 · 退15 · 播放 · 进15 · 循环 ｜ 注 · 念注 · 跟读 · 识读（v1.53.1，用户要播放器小） -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
-            <LinearLayout
+            <TextView
+                android:id="@+id/btnRSpeed"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="40dp"
                 android:layout_weight="1"
-                android:gravity="start|center_vertical"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/btnRSpeed"
-                    android:layout_width="wrap_content"
-                    android:layout_height="40dp"
-                    android:contentDescription="倍速"
-                    android:gravity="center"
-                    android:minWidth="48dp"
-                    android:paddingLeft="6dp"
-                    android:paddingRight="6dp"
-                    android:text="1.0×"
-                    android:textColor="@color/ink"
-                    android:textSize="15sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
+                android:contentDescription="倍速"
+                android:gravity="center"
+                android:maxLines="1"
+                android:text="1.0×"
+                android:textColor="@color/ink"
+                android:textSize="13sp"
+                android:textStyle="bold" />
             <TextView
                 android:id="@+id/btnRBack15"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_weight="1"
                 android:contentDescription="后退 15 秒"
                 android:drawableTop="@drawable/ic_back15"
                 android:drawableTint="@color/ink"
                 android:gravity="center_horizontal"
-                android:paddingTop="6dp"
+                android:paddingTop="4dp"
                 android:text="15"
                 android:textColor="@color/ink"
                 android:textSize="9sp" />
-
             <TextView
                 android:id="@+id/btnRToggle"
-                android:layout_width="52dp"
-                android:layout_height="52dp"
-                android:layout_marginLeft="14dp"
-                android:layout_marginRight="14dp"
-                android:background="@drawable/circle_ink"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
                 android:contentDescription="播放或暂停"
+                android:background="@drawable/circle_ink"
                 android:gravity="center"
                 android:text="▶"
                 android:textColor="#FFFFFF"
-                android:textSize="18sp" />
-
+                android:textSize="16sp" />
             <TextView
                 android:id="@+id/btnRFwd15"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_weight="1"
                 android:contentDescription="前进 15 秒"
                 android:drawableTop="@drawable/ic_fwd15"
                 android:drawableTint="@color/ink"
                 android:gravity="center_horizontal"
-                android:paddingTop="6dp"
+                android:paddingTop="4dp"
                 android:text="15"
                 android:textColor="@color/ink"
                 android:textSize="9sp" />
+            <TextView
+                android:id="@+id/btnRLoop"
+                android:layout_width="0dp"
+                android:layout_height="32dp"
+                android:layout_weight="1"
+                android:contentDescription="循环"
+                android:drawableTop="@drawable/ic_loop"
+                android:gravity="center_horizontal"
+                android:paddingTop="6dp" />
 
+            <!-- 听读工具单独成组：导入文档里整组藏起（applyDocMode） -->
             <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:gravity="end|center_vertical"
+                android:layout_weight="4.4"
+                android:gravity="center_vertical"
                 android:orientation="horizontal">
 
                 <TextView
-                    android:id="@+id/btnRLoop"
-                    android:layout_width="wrap_content"
-                    android:layout_height="36dp"
-                    android:contentDescription="循环"
-                    android:drawableLeft="@drawable/ic_loop"
-                    android:drawablePadding="2dp"
+                    android:id="@+id/btnRNotes"
+                    android:layout_width="0dp"
+                    android:layout_height="32dp"
+                    android:layout_weight="1"
+                    android:contentDescription="注释"
+                    android:layout_marginLeft="2dp"
+                    android:layout_marginRight="2dp"
                     android:gravity="center"
-                    android:paddingLeft="8dp"
-                    android:paddingRight="8dp"
-                    android:textSize="11sp" />
+                    android:maxLines="1"
+                    android:text="注"
+                    android:textColor="@color/ink"
+                    android:textSize="13sp" />
+                <TextView
+                    android:id="@+id/btnRListenNotes"
+                    android:layout_width="0dp"
+                    android:layout_height="32dp"
+                    android:layout_weight="1"
+                    android:contentDescription="念注：听正文＋注释"
+                    android:layout_marginLeft="2dp"
+                    android:layout_marginRight="2dp"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:text="念注"
+                    android:textColor="@color/ink"
+                    android:textSize="13sp" />
+                <TextView
+                    android:id="@+id/btnRFollow"
+                    android:layout_width="0dp"
+                    android:layout_height="32dp"
+                    android:layout_weight="1"
+                    android:contentDescription="跟读"
+                    android:layout_marginLeft="2dp"
+                    android:layout_marginRight="2dp"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:text="跟读"
+                    android:textColor="@color/ink"
+                    android:textSize="13sp" />
+                <TextView
+                    android:id="@+id/btnRFollowChars"
+                    android:layout_width="0dp"
+                    android:layout_height="32dp"
+                    android:layout_weight="1"
+                    android:contentDescription="跟读每段字数"
+                    android:layout_marginLeft="2dp"
+                    android:layout_marginRight="2dp"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:text="15字"
+                    android:textColor="@color/ink"
+                    android:textSize="13sp"
+                    android:visibility="gone" />
+                <TextView
+                    android:id="@+id/btnRRecite"
+                    android:layout_width="0dp"
+                    android:layout_height="32dp"
+                    android:layout_weight="1"
+                    android:contentDescription="识读：我来读，App 听读纠错"
+                    android:layout_marginLeft="2dp"
+                    android:layout_marginRight="2dp"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:text="识读"
+                    android:textColor="@color/ink"
+                    android:textSize="13sp" />
             </LinearLayout>
         </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:gravity="center"
-            android:orientation="horizontal">
-
-            <TextView
-                android:id="@+id/btnRNotes"
-                android:layout_width="wrap_content"
-                android:layout_height="36dp"
-                android:layout_marginLeft="3dp"
-                android:layout_marginRight="3dp"
-                android:contentDescription="注释"
-                android:gravity="center"
-                android:minWidth="40dp"
-                android:paddingLeft="10dp"
-                android:paddingRight="10dp"
-                android:text="注"
-                android:textColor="@color/ink"
-                android:textSize="13sp" />
-
-            <TextView
-                android:id="@+id/btnRListenNotes"
-                android:layout_width="wrap_content"
-                android:layout_height="36dp"
-                android:layout_marginLeft="3dp"
-                android:layout_marginRight="3dp"
-                android:contentDescription="念注：听正文＋注释"
-                android:gravity="center"
-                android:minWidth="40dp"
-                android:paddingLeft="10dp"
-                android:paddingRight="10dp"
-                android:text="念注"
-                android:textColor="@color/ink"
-                android:textSize="13sp" />
-
-            <TextView
-                android:id="@+id/btnRFollow"
-                android:layout_width="wrap_content"
-                android:layout_height="36dp"
-                android:layout_marginLeft="3dp"
-                android:layout_marginRight="3dp"
-                android:contentDescription="跟读"
-                android:gravity="center"
-                android:minWidth="40dp"
-                android:paddingLeft="10dp"
-                android:paddingRight="10dp"
-                android:text="跟读"
-                android:textColor="@color/ink"
-                android:textSize="13sp" />
-
-            <TextView
-                android:id="@+id/btnRFollowChars"
-                android:layout_width="wrap_content"
-                android:layout_height="36dp"
-                android:layout_marginLeft="3dp"
-                android:layout_marginRight="3dp"
-                android:contentDescription="跟读每段字数"
-                android:gravity="center"
-                android:minWidth="40dp"
-                android:paddingLeft="10dp"
-                android:paddingRight="10dp"
-                android:text="15字"
-                android:textColor="@color/ink"
-                android:textSize="13sp"
-                android:visibility="gone" />
-
-            <TextView
-                android:id="@+id/btnRRecite"
-                android:layout_width="wrap_content"
-                android:layout_height="36dp"
-                android:layout_marginLeft="3dp"
-                android:layout_marginRight="3dp"
-                android:contentDescription="识读：我来读，App 听读纠错"
-                android:gravity="center"
-                android:minWidth="40dp"
-                android:paddingLeft="10dp"
-                android:paddingRight="10dp"
-                android:text="识读"
-                android:textColor="@color/ink"
-                android:textSize="13sp" />
-        </LinearLayout>
-
-        <!-- v1.46.1：章监测状态明示（Bug 乙）——与主页播放卡同一行口径，
-             文案由 PlayerService.monitorStatusLine 统一给出 -->
-        <TextView
-            android:id="@+id/txtReaderMonitorState"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:ellipsize="end"
-            android:gravity="center"
-            android:maxLines="1"
-            android:textColor="#9C9484"
-            android:textSize="11sp" />
 
         <!-- v1.33：原常驻的跟读说明行与跟读调试读数行已删（用户亲点）；
              跟读说明改走点开跟读时的 3 秒浮层（ReaderActivity.showFollowHintBubble），调试读数不再上屏 -->

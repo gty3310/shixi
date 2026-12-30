@@ -3610,7 +3610,7 @@ public class MainActivity extends BaseActivity implements PlayerService.Listener
         // 不再写死「开」——显示什么就是什么，标题的「正在循环播放」同理
         LoopMode loopMode = LoopSettings.mode(this);
         boolean loopOn = loopMode.loopOn();
-        ToggleChip.apply(nowLoop, loopMode.chipLabel(), loopOn);
+        ToggleChip.applyLoop(nowLoop, loopMode);
         nowLoop.setContentDescription(loopMode.toast());
         // 实际在放的速度：手机收不下、退了档时写退到的那一档（与播放条时间同一口径）
         float barSpeed = svc == null ? store.speed : svc.playingSpeed();
