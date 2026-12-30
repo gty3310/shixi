@@ -1,6 +1,5 @@
 package com.ti.songdu;
 
-import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -34,7 +33,7 @@ import java.util.List;
  *  4. 完成 —— 分享（可改可复制的文字）、存入我的笔记、到原文去读。
  * 内容全部来自 DailyToday（笔记 + 精选），本页只负责呈现，不自己存挑选状态。
  */
-public class DailyActivity extends Activity {
+public class DailyActivity extends BaseActivity {
 
     private static final int INK = 0xFF26221C, MUTED = 0xFF8A8174, ACCENT = 0xFF9E3B2B,
             PAPER = 0xFFF8F5EF, BORDER = 0xFFE5DED0;

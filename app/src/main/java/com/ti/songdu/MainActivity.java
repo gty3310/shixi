@@ -1,7 +1,6 @@
 package com.ti.songdu;
 
 import android.Manifest;
-import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.ClipData;
@@ -57,7 +56,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-public class MainActivity extends Activity implements PlayerService.Listener {
+public class MainActivity extends BaseActivity implements PlayerService.Listener {
 
     private static final String[] WEEKDAYS = {"周一", "周二", "周三", "周四", "周五", "周六", "周日"};
     // v1.33.0：倍速口径收口至 SpeedControl＋SpeedPanelView（与阅读页共用），

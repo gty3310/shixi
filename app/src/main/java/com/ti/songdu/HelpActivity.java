@@ -1,6 +1,5 @@
 package com.ti.songdu;
 
-import android.app.Activity;
 import android.os.Bundle;
 import android.webkit.WebView;
 
@@ -8,7 +7,7 @@ import android.webkit.WebView;
  * v1.8.2 内置帮助页：只含一个 WebView，打开 assets/help.html。
  * EXTRA_ANCHOR 可选（如 "add"）：定位到对应小节（help.html#add）。
  */
-public class HelpActivity extends Activity {
+public class HelpActivity extends BaseActivity {
 
     public static final String EXTRA_ANCHOR = "anchor";
 

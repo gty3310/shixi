@@ -1,6 +1,5 @@
 package com.ti.songdu;
 
-import android.app.Activity;
 import android.app.AlertDialog;
 import android.graphics.Typeface;
 import android.os.Bundle;
@@ -31,7 +30,7 @@ import java.util.Map;
  *  - settings：已有计划的轻量设置——改截止日、改未开始阶段总遍数、提前开始下一本、
  *    暂停/恢复、结束计划（二次确认）、重新开始（二次确认）
  */
-public class PlanEditActivity extends Activity {
+public class PlanEditActivity extends BaseActivity {
 
     public static final String EXTRA_MODE = "plan_edit_mode";
     public static final String MODE_PRESET = "preset";

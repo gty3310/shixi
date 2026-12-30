@@ -1,6 +1,5 @@
 package com.ti.songdu;
 
-import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -60,7 +59,7 @@ import com.ti.songdu.recite.ReciteStatsV2;
  * 本页高亮仍按位置走（gap 中位置停在句末，高亮天然不跳走），另经 setGap 给当前句
  * 加一层区别（底色转金黄＋下划线变虚线），提示用户「现在轮到你复诵」。
  */
-public class ReaderActivity extends Activity implements PlayerService.Listener {
+public class ReaderActivity extends BaseActivity implements PlayerService.Listener {
 
     public static final String EXTRA_TRACK_ID = "reader_track_id";
     /** v1.16.0 复习页跳回原句：带内容包句子 id，打开后定位到该句 */

@@ -1,6 +1,5 @@
 package com.ti.songdu;
 
-import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.AssetFileDescriptor;
@@ -33,7 +32,7 @@ import android.widget.Toast;
  *
  * 视觉沿总设置页口径：纸底、墨字、朱砂点缀，极简少字。
  */
-public class VoiceChoiceActivity extends Activity {
+public class VoiceChoiceActivity extends BaseActivity {
 
     public static final String EXTRA_BOOK_ID = "voice_book_id";
     public static final String EXTRA_TRACK_ID = "voice_track_id";

@@ -1,6 +1,5 @@
 package com.ti.songdu;
 
-import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Typeface;
@@ -25,7 +24,7 @@ import java.time.LocalDate;
  *  4) 重置遍数（二次确认）：清掉该音频全部按天记录＋偏移归零
  *  5) 从列表移除（二次确认）：与首页删除同一口径，历史记录留在日历统计里
  */
-public class TrackSettingsActivity extends Activity {
+public class TrackSettingsActivity extends BaseActivity {
 
     public static final String EXTRA_TRACK_ID = "track_id";
 

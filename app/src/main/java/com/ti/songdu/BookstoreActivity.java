@@ -1,6 +1,5 @@
 package com.ti.songdu;
 
-import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Typeface;
 import android.os.Bundle;
@@ -27,7 +26,7 @@ import java.util.Map;
  *  下半是「我愿意自己上传」：跳回主页打开原有的本地导入弹窗（音频＋字幕）。
  * 目录拉取失败显示错误与重试，不白屏、不崩溃。
  */
-public class BookstoreActivity extends Activity {
+public class BookstoreActivity extends BaseActivity {
 
     private Store store;
     private LinearLayout rowsBox;

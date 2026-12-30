@@ -1,6 +1,5 @@
 package com.ti.songdu;
 
-import android.app.Activity;
 import android.os.Bundle;
 
 /**
@@ -9,7 +8,7 @@ import android.os.Bundle;
  * 入口与 UpdateFileProvider 调系统安装，不另起一套）；装完/去授权后由
  * installReady 收尾 finish。透明主题，不露空白页。
  */
-public class UpdateInstallActivity extends Activity {
+public class UpdateInstallActivity extends BaseActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {

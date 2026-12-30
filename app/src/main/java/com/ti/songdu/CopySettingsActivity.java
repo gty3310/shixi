@@ -1,6 +1,5 @@
 package com.ti.songdu;
 
-import android.app.Activity;
 import android.graphics.Typeface;
 import android.os.Bundle;
 import android.view.ViewGroup;
@@ -17,7 +16,7 @@ import android.widget.TextView;
  * v1.5：含标题句、打卡天数（开关＋锚点数）、日期行开关三节；
  * 旧「时段多选」已被固定的打卡模板句式取代，整节移除。
  */
-public class CopySettingsActivity extends Activity {
+public class CopySettingsActivity extends BaseActivity {
 
     private Store store;
 

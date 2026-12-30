@@ -1,6 +1,5 @@
 package com.ti.songdu;
 
-import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.database.Cursor;
@@ -38,7 +37,7 @@ import java.util.List;
  *
  * 本页不写任何遍数与统计；位置只由阅读页经 BookPosition 写。
  */
-public class DocListActivity extends Activity {
+public class DocListActivity extends BaseActivity {
 
     private static final int REQ_PICK = 41;
 

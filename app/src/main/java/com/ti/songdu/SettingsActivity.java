@@ -1,6 +1,5 @@
 package com.ti.songdu;
 
-import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -41,7 +40,7 @@ import com.ti.songdu.recite.RecitePrefs;
  *    （朱砂实心＝显示，灰描边＝隐藏），文字只用「显示/隐藏」。
  * 入口：主页顶栏「帮助」之后的「设置」。
  */
-public class SettingsActivity extends Activity {
+public class SettingsActivity extends BaseActivity {
 
     private SharedPreferences readerPrefs;
     private SharedPreferences followPrefs;
@@ -454,6 +453,10 @@ public class SettingsActivity extends Activity {
         sugHint.setTextColor(getColor(R.color.muted));
         sugHint.setPadding(0, dp(2), 0, dp(2));
         root.addView(sugHint);
+        addSegRow(root, "界面大小", UiScale.LABELS, UiScale.index(this), idx -> {
+            UiScale.set(this, idx);
+            recreate();
+        });
         // 导入文章用哪种声音读（v1.53.0）：默认系统朗读
         addSegRow(root, "导入文章朗读", new String[]{"系统", "本地模型"},
                 ReadAloudChoice.useLocal(this) ? 1 : 0,

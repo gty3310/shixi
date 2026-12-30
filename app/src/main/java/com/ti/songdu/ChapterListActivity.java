@@ -1,6 +1,5 @@
 package com.ti.songdu;
 
-import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Typeface;
@@ -21,7 +20,7 @@ import java.util.List;
  * 动作：▶ 章级播放（章首到章尾）、读（进阅读页落到该章首句）、手动补记 +1 遍、
  * 循环范围切换（整书/单章，reader_prefs/loopScope 持久化，与阅读页同源）。
  */
-public class ChapterListActivity extends Activity {
+public class ChapterListActivity extends BaseActivity {
 
     public static final String EXTRA_BOOK_ID = "chapter_book_id";
 
