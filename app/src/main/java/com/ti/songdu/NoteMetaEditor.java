@@ -107,7 +107,7 @@ final class NoteMetaEditor {
                 : picked.get(0) + " 等 " + picked.size() + " 个";
         tagBtn.setText(label);
         tagBtn.setContentDescription("标签：" + (picked.isEmpty() ? "未选" : String.join("、", picked)));
-        visBtn.setText(VIS_LABELS[vis]);
+        // 工具条上只放图标，文字进朗读说明和底部面板
         visBtn.setCompoundDrawablesWithIntrinsicBounds(VIS_ICONS[vis], 0, 0, 0);
         visBtn.setContentDescription("谁能看到：" + VIS_LABELS[vis]);
         saveBtn.setText(VIS_SAVE[vis]);

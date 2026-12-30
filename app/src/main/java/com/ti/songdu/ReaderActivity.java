@@ -128,7 +128,6 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
     private String loadedNoteText = "";
     private java.util.List<String> loadedNoteTags = new java.util.ArrayList<>();
     private int loadedNoteVis = NotesStore.VIS_PRIVATE;
-    private TextView sentPanelText;
     private android.widget.EditText sentNoteEdit;
     private TextView btnSentNote, btnMark1, btnMark2, btnMark3;
     /** 选句模式的选区（长按进入；规则见 SentenceSelection） */
@@ -262,7 +261,6 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
         txtReaderMonitorState = findViewById(R.id.txtReaderMonitorState);
         sentPanel = findViewById(R.id.sentPanel);
         sentNoteEditRow = findViewById(R.id.sentNoteEditRow);
-        sentPanelText = findViewById(R.id.sentPanelText);
         selTopBar = findViewById(R.id.selTopBar);
         selActionRow = findViewById(R.id.selActionRow);
         txtSelCount = findViewById(R.id.txtSelCount);
@@ -385,6 +383,10 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
                 findViewById(R.id.btnNoteVis), findViewById(R.id.btnSentNoteSave),
                 this::showNoteKeyboard);
         btnNotePlay.setOnClickListener(v -> onToggleThisTrack());
+        findViewById(R.id.btnNoteAsk).setOnClickListener(v -> {
+            noteMeta.dismiss();
+            query.openResearch(sentNoteEditRow);
+        });
         btnNotePeek.setOnClickListener(v -> setNotePeek(sentNotePeek.getVisibility() != View.VISIBLE));
         query = new ReaderQuery(this, new ReaderQuery.Host() {
             @Override
@@ -451,6 +453,11 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
             @Override
             public int rootHeight() {
                 return findViewById(R.id.readerRoot).getHeight();
+            }
+
+            @Override
+            public void focusNote() {
+                showNoteKeyboard();
             }
         }, prefs);
         findViewById(R.id.btnSelQuery).setOnClickListener(v -> query.openCompose());
@@ -1961,9 +1968,6 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
             txtSelCount.setText(editing ? "写笔记 · " + (b - a + 1) + " 句"
                     : composing || webOn ? "查询这 " + (b - a + 1) + " 句"
                     : "已选 " + selection.count() + " 句");
-            sentPanelText.setText(rangeShownText(a, b));
-            // 原文只在查询面板里重复一行；选句时正文里已经高亮
-            sentPanelText.setVisibility(composing ? View.VISIBLE : View.GONE);
             selActionRow.setVisibility(editing || composing ? View.GONE : View.VISIBLE);
             queryRow.setVisibility(composing ? View.VISIBLE : View.GONE);
             sentNoteEditRow.setVisibility(editing ? View.VISIBLE : View.GONE);
@@ -2261,6 +2265,8 @@ public class ReaderActivity extends Activity implements PlayerService.Listener {
 
     @Override
     public void onBackPressed() {
+        // 写笔记时开着「问 AI」：返回键先收起研究，笔记还在
+        if (query.closeResearch()) return;
         if (editFirst >= 0) { cancelNoteEdit(); return; }
         if (query.onBack()) return;
         if (selection.active()) { exitSelection(); return; }

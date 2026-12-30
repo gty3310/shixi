@@ -79,6 +79,7 @@ import {
   EXPLAIN_TOOL_NAME,
   type ExplainInput,
   validateExplanation,
+  requireSources,
   verifySources,
 } from "./explain.ts";
 
@@ -540,6 +541,8 @@ async function handleExplain(body: Record<string, unknown>, ip: string): Promise
   }));
   const { docs, candidates } = await gatherDocs(input, MODELS[0]);
   console.log(JSON.stringify({ stage: "explain_docs", candidates, docs: docs.length, ms: Date.now() - started }));
+  // 回答必须来自网页资料：一份都没检索到就直接说，不再让模型凭记忆写
+  if (docs.length === 0) return json({ ok: false, kind: "explain", reason: "no_sources", attempts: 0 });
   const base: Msg[] = [
     { role: "system", content: buildExplainPrompt(input, docs) },
     { role: "user", content: buildExplainUserMessage(input) },
@@ -570,6 +573,10 @@ async function handleExplain(body: Record<string, unknown>, ip: string): Promise
       const v = validateExplanation(res.args, input, docs);
       if (v.ok) {
         const vr = await verifySources(v.sections!, fetchPageText, docs);
+        if (requireSources(v.sections!) === 0) {
+          console.log(JSON.stringify({ stage: "explain_no_sources", model, attempts }));
+          return json({ ok: false, kind: "explain", reason: "no_sources", attempts });
+        }
         console.log(JSON.stringify({
           stage: "explain_ok",
           model,

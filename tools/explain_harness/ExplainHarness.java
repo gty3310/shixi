@@ -73,11 +73,38 @@ public class ExplainHarness {
         check("非 http 网址丢掉", Explain.parseResponse("{\"ok\":true,\"sections\":[{\"title\":\"a\",\"points\":[{\"text\":\"t\",\"source\":{\"author\":\"x\",\"quote\":\"q\",\"url\":\"javascript:alert(1)\",\"verified\":true}}]}]}")
                 .sections.get(0).points.get(0).source.url.isEmpty());
 
-        System.out.println("== 摘入与复制 ==");
-        String ex = Explain.sectionExcerpt(s0);
-        check("摘入：标题＋各点＋行内出处",
-                ex.startsWith("【字词解释】兹：此，孔子自指。 ——朱熹《论语集注》\n与：参与。\n斯文：礼乐制度。 ——朱熹《论语集注》（未核实）"));
+        System.out.println("== 呈现、摘入与复制 ==");
+        Explain.Point p0 = s0.points.get(0);
+        check("讲解：不加引号，出处写「参考…见站名」", "兹：此，孔子自指。".equals(Explain.shownPoint(p0))
+                && "参考朱熹《论语集注》 · 见中国哲学书电子化计划".equals(Explain.sourceLine(p0)));
+        Explain.Point dq = new Explain.Point();
+        dq.text = "弘，廓而大之也";
+        dq.source = new Explain.Source();
+        dq.source.author = "朱熹";
+        dq.source.quote = "弘，廓而大之也。";
+        dq.source.url = "https://www.rujiazg.com/article/30638";
+        dq.source.verified = true;
+        check("原话：用「」引出、不写「参考」", Explain.isDirectQuote(dq) && "「弘，廓而大之也。」".equals(Explain.shownPoint(dq))
+                && "朱熹 · 见儒家网".equals(Explain.sourceLine(dq)));
+        check("原话摘入：正文＋出处", "「弘，廓而大之也。」（朱熹 · 见儒家网）".equals(Explain.pointText(dq)));
+        dq.source.verified = false;
+        check("没核实的不当原话，出处注明", !Explain.isDirectQuote(dq)
+                && "参考朱熹 · 见儒家网（没核对到原文）".equals(Explain.sourceLine(dq)));
+        check("没有出处：明说", "与：参与。（没有查到出处）".equals(Explain.pointText(s0.points.get(1))));
+        check("不再出现「AI 概括」", !Explain.fullText(res).contains("AI 概括"));
+        check("站名：不认识的用域名", "example.org".equals(Explain.siteName("https://www.example.org:8080/a?b=1"))
+                && "维基文库".equals(Explain.siteName("https://zh.wikisource.org/wiki/x")) && "".equals(Explain.siteName("")));
+        check("摘一节的文本带标题", Explain.sectionExcerpt(s0).startsWith("【字词解释】兹：此，孔子自指。（参考朱熹"));
         check("整卡文本两节", Explain.fullText(res).contains("\n\n【白话翻译】"));
+        check("有出处才值得存", Explain.hasAnySource(res)
+                && !Explain.hasAnySource(Explain.parseResponse("{\"ok\":true,\"sections\":[{\"title\":\"a\",\"points\":[{\"text\":\"t\"}]}]}")));
+        Explain.Result later = Explain.parseResponse("{\"ok\":true,\"sections\":[{\"chip\":\"出处背景\",\"title\":\"出处背景\",\"points\":[{\"text\":\"背景\"}]}]}");
+        Explain.Result asked = Explain.parseResponse("{\"ok\":true,\"sections\":[{\"chip\":\"你问\",\"title\":\"你问：为什么？\",\"points\":[{\"text\":\"因为\"}]}]}");
+        Explain.Result merged = Explain.merge(Explain.merge(res, asked), later);
+        check("并节：快捷项按固定顺序、问题排最后、原卡不动", merged.sections.size() == 4 && res.sections.size() == 2
+                && "出处背景".equals(merged.sections.get(2).chip) && "为什么？".equals(Explain.questionOf(merged.sections.get(3))));
+        check("回答问题的摘入带上问题", Explain.excerpt(merged.sections.get(3), merged.sections.get(3).points.get(0))
+                .startsWith("问：为什么？\n因为"));
         Explain.Result more = Explain.parseResponse("{\"ok\":true,\"sections\":[{\"chip\":\"追问\",\"title\":\"x\",\"points\":[{\"text\":\"答\"}]},{\"title\":\"y\",\"points\":[{\"text\":\"多余\"}]}]}");
         Explain.Result joined = Explain.append(res, more, "固和必？");
         check("追问只接一节，标题带问题，原卡不动", joined.sections.size() == 3 && res.sections.size() == 2

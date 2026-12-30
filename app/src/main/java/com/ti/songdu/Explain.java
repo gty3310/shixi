@@ -12,9 +12,9 @@ import java.util.List;
  *
  * 一次查询＝一段原文（选中的连续几句）＋若干快捷项（可多选）＋可选的一句问题。
  * 云端 shixi-chat 的 kind="explain" 通道联网检索后，按快捷项分节、每节若干「点」返回；
- * 每一点可带一个出处（谁、哪本书哪一篇、引文原句、网页），出处是否核实由云端判定：
- * 引文在它给的网页里确实找得到才算核实（verified）。界面据此分三种标法：
- * 核实的名家出处（红字可点）、没核实的出处（灰字注明未核实）、没有出处（灰字 AI 概括）。
+ * 每一点带出处（谁、哪本书哪一篇、引文原句、网页），出处是否核实由云端判定：
+ * 引文在它给的网页里确实找得到才算核实（verified）。界面分两种呈现：
+ * 正文就是核实过的原话 → 用「」引出来；否则是依据资料的讲解 → 出处行写「参考…」。
  *
  * 失败口径与记遍数一致：fail-closed——响应不合契约就整体判失败，不拼半截内容给人看。
  */
@@ -52,7 +52,7 @@ public final class Explain {
 
     public static final class Point {
         public String text = "";
-        /** 可为 null：AI 自己的概括，没有出处 */
+        /** 可为 null：没有查到出处 */
         public Source source;
     }
 
@@ -183,19 +183,85 @@ public final class Explain {
     public static String cacheKey(String bookId, String firstSentId, String lastSentId,
                                   List<String> chips, String ask) {
         StringBuilder sb = new StringBuilder();
-        sb.append(bookId).append('|').append(firstSentId).append('|').append(lastSentId).append('|');
+        // v2：回答改为必须带网页出处后，旧版存下的内容不再拿出来用
+        sb.append("v2|").append(bookId).append('|').append(firstSentId).append('|').append(lastSentId).append('|');
         sb.append(String.join(",", normalizeChips(chips))).append('|');
         sb.append(ask == null ? "" : ask.trim());
         return sb.toString();
     }
 
-    /** 一点的纯文本（摘入、复制用）：正文＋行内出处 */
-    public static String pointText(Point p) {
-        if (p.source == null) return p.text;
-        return p.text + " ——" + p.source.label() + (p.source.verified ? "" : "（未核实）");
+    private static final String PUNCT = "[\\s\\p{P}\\p{S}]";
+
+    /** 正文就是网上原话（出处已核实、去掉标点后两者一致） */
+    public static boolean isDirectQuote(Point p) {
+        if (p.source == null || !p.source.verified) return false;
+        String q = p.source.quote.replaceAll(PUNCT, "");
+        return !q.isEmpty() && q.equals(p.text.replaceAll(PUNCT, ""));
     }
 
-    /** 一节摘入笔记的文本：【标题】＋各点 */
+    /** 界面上显示的正文：原话用「」引出来，讲解原样 */
+    public static String shownPoint(Point p) {
+        if (!isDirectQuote(p)) return p.text;
+        String q = p.source.quote.trim();
+        while (q.startsWith("「") && q.endsWith("」") && q.length() > 1) q = q.substring(1, q.length() - 1);
+        return "「" + q + "」";
+    }
+
+    private static final String[][] SITES = {
+            {"rujiazg.com", "儒家网"}, {"zh.wikisource.org", "维基文库"}, {"ctext.org", "中国哲学书电子化计划"},
+            {"baike.baidu.com", "百度百科"}, {"zh.wikipedia.org", "维基百科"}, {"guoxue.com", "国学网"},
+            {"gushiwen.cn", "古诗文网"}, {"zhihu.com", "知乎"}};
+
+    /** 网址 → 读得懂的站名；不认识的用域名；没网址返回空串 */
+    public static String siteName(String url) {
+        if (url == null) return "";
+        int i = url.indexOf("://");
+        if (i < 0) return "";
+        String h = url.substring(i + 3);
+        for (char c : new char[]{'/', '?', '#'}) {
+            int k = h.indexOf(c);
+            if (k >= 0) h = h.substring(0, k);
+        }
+        int at = h.lastIndexOf('@');
+        if (at >= 0) h = h.substring(at + 1);
+        int colon = h.indexOf(':');
+        if (colon >= 0) h = h.substring(0, colon);
+        h = h.toLowerCase(java.util.Locale.ROOT);
+        for (String[] s : SITES) if (h.equals(s[0]) || h.endsWith("." + s[0])) return s[1];
+        return h.startsWith("www.") ? h.substring(4) : h;
+    }
+
+    /** 正文底下那一行出处 */
+    public static String sourceLine(Point p) {
+        if (p.source == null) return "没有查到出处";
+        String site = siteName(p.source.url);
+        String label = p.source.label();
+        if ("网页".equals(label) && !site.isEmpty()) label = site;
+        String s = (isDirectQuote(p) ? "" : "参考") + label;
+        if (!site.isEmpty() && !site.equals(label)) s += " · 见" + site;
+        return p.source.verified ? s : s + "（没核对到原文）";
+    }
+
+    /** 一点的纯文本（摘入、复制用）：正文＋括号里的出处 */
+    public static String pointText(Point p) {
+        return shownPoint(p) + "（" + sourceLine(p) + "）";
+    }
+
+    /** 「你问」「追问」两种节的问题本身；快捷项的节返回空串 */
+    public static String questionOf(Section s) {
+        for (String prefix : new String[]{"你问：", "追问："}) {
+            if (s.title.startsWith(prefix)) return s.title.substring(prefix.length());
+        }
+        return "";
+    }
+
+    /** 摘进笔记的文本：回答问题时把问题带上 */
+    public static String excerpt(Section s, Point p) {
+        String q = questionOf(s);
+        return q.isEmpty() ? pointText(p) : "问：" + q + "\n" + pointText(p);
+    }
+
+    /** 一节的文本：【标题】＋各点 */
     public static String sectionExcerpt(Section s) {
         StringBuilder sb = new StringBuilder();
         sb.append('【').append(s.title).append('】');
@@ -214,6 +280,40 @@ public final class Explain {
             sb.append(sectionExcerpt(s));
         }
         return sb.toString();
+    }
+
+    public static Section sectionFor(Result r, String chip) {
+        if (r != null) for (Section s : r.sections) if (s.chip.equals(chip)) return s;
+        return null;
+    }
+
+    private static boolean isChip(String c) {
+        for (String k : CHIPS) if (k.equals(c)) return true;
+        return false;
+    }
+
+    /**
+     * 研究时点了还没查过的快捷项：把新查到的节并进卡片。快捷项的节按固定顺序排在前面
+     * （同一项以新的为准），问过的问题排在后面、顺序不变。原对象不动。
+     */
+    public static Result merge(Result base, Result more) {
+        if (base == null) return more;
+        Result out = new Result();
+        out.model = more.model.isEmpty() ? base.model : more.model;
+        for (String c : CHIPS) {
+            Section s = sectionFor(more, c);
+            if (s == null) s = sectionFor(base, c);
+            if (s != null) out.sections.add(s);
+        }
+        for (Section s : base.sections) if (!isChip(s.chip)) out.sections.add(s);
+        for (Section s : more.sections) if (!isChip(s.chip)) out.sections.add(s);
+        return out;
+    }
+
+    /** 整张卡一个出处都没有：多半是这次没检索到资料，不存，下次重新查 */
+    public static boolean hasAnySource(Result r) {
+        for (Section s : r.sections) for (Point p : s.points) if (p.source != null) return true;
+        return false;
     }
 
     /** 把追问的回答接到卡片后面（返回新 Result，原对象不动） */
