@@ -32,6 +32,11 @@ fi
 rm -rf $B
 mkdir -p $B/gen $B/classes $B/dex
 
+echo "[0/6] shared（安卓与苹果共用的 Kotlin 模块，见 docs/kmp/）"
+tools/kmp/build_shared.sh > $B/shared.log 2>&1 || { tail -40 $B/shared.log >&2; echo "❌ shared 模块没编过" >&2; exit 1; }
+SHARED_JARS=$(find shared/build/app-libs -name '*.jar' | sort)
+SHARED_CP=$(echo "$SHARED_JARS" | tr '\n' ':')
+
 echo "[1/6] aapt2 compile"
 $BT/aapt2 compile --dir $SRC/res -o $B/compiled.zip
 
@@ -91,15 +96,20 @@ EOF
 
 echo "[3/6] javac"
 find $SRC/java $B/gen -name '*.java' > $B/sources.txt
-javac --release 8 -encoding UTF-8 -cp $AJAR -d $B/classes @$B/sources.txt
+javac --release 8 -encoding UTF-8 -cp "$SHARED_CP$AJAR" -d $B/classes @$B/sources.txt
 
 echo "[4/6] d8"
 (cd $B/classes && jar cf ../classes.jar .)
-$BT/d8 --min-api 26 --lib $AJAR --output $B/dex $B/classes.jar
+# 34.0.0 自带的 d8 读不懂新版 Kotlin 的元数据，用固定版本的 R8（钉死 sha256）
+R8=build/r8-9.6.3.jar
+R8_SHA=1b6a1ae2e088c7821256c71e1e5df7b0d0b1e4ed397bede779bfe116754895ac
+[ -s $R8 ] || curl -fsSL --retry 3 -o $R8 https://dl.google.com/dl/android/maven2/com/android/tools/r8/9.6.3/r8-9.6.3.jar
+echo "$R8_SHA  $R8" | sha256sum -c --quiet || { echo "❌ R8 校验不符，删掉 $R8 重来" >&2; exit 1; }
+java -cp $R8 com.android.tools.r8.D8 --min-api 26 --lib $AJAR --output $B/dex $B/classes.jar $SHARED_JARS
 
 echo "[5/6] package + zipalign"
 cp $B/base.apk $B/unsigned.apk
-(cd $B/dex && zip -q ../unsigned.apk classes.dex)
+(cd $B/dex && zip -q ../unsigned.apk classes*.dex)
 # v1.16.0 识读原生库（sherpa-onnx JNI＋onnxruntime，仅 arm64-v8a）：
 # 由 fetch-asr-deps.sh 拉到 asr-libs/（不入 git）；缺了也能构建出包，
 # 但识读功能会在启动时报错——构建日志明确警告，不许静默出残缺包。

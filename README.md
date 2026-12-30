@@ -29,7 +29,7 @@ Shixi is an AI reader built for mastering classical texts through recitation, st
 
 ## 构建 Build
 
-零第三方依赖，纯 Android 框架（Java）。工程备有手动构建管线（aapt2 → javac → d8 → zipalign → apksigner）：
+界面与系统功能是纯 Android 框架（Java），共用规则正逐步搬进 `shared/`（Kotlin Multiplatform，计划见 `docs/kmp/`）。工程备有手动构建管线（aapt2 → javac → d8 → zipalign → apksigner）：
 
 ```sh
 # 需要 JDK 17 与 Android SDK build-tools 34

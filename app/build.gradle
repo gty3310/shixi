@@ -29,5 +29,6 @@ android {
 }
 
 dependencies {
-    // 零第三方依赖：纯 Android 框架实现
+    // 安卓与苹果共用的 Kotlin 模块（先跑 tools/kmp/build_shared.sh 打出 jar，见 docs/kmp/）
+    implementation fileTree(dir: '../shared/build/app-libs', include: ['*.jar'])
 }

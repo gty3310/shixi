@@ -1,13 +1,10 @@
-package com.ti.songdu;
-
-import java.util.ArrayList;
-import java.util.List;
+package com.ti.songdu
 
 /**
- * 导入阅读器第 4 步：朗读源喂 PassMonitor 的句坐标接入层（纯逻辑，桌面 harness 直驱）。
+ * 导入阅读器第 4 步：朗读源喂 PassMonitor 的句坐标接入层（纯逻辑，安卓与苹果共用）。
  *
  * DESIGN §3.4：两种源喂同一套判定——PassMonitor 的逻辑只有一处、不改；朗读源只换坐标
- * （{@link SentenceCoord}）。本类把朗读源的几种时刻翻译成 PassMonitor 的既有调用：
+ * （[SentenceCoord]）。本类把朗读源的几种时刻翻译成 PassMonitor 的既有调用：
  *  - 一句开始读 / 句内进度：onSample(句坐标, playing)；暂停中的进度不记（playing=false）；
  *  - 一句读完、去向为顺读的下一句（含跨章）：onSample(下一句句首)——越过章尾即出章事件，
  *    与音频「位置越过章尾」同一条路；
@@ -25,67 +22,56 @@ import java.util.List;
  * 落在末句也是从末句句首读完整句——所以「从末句起读」读完即算一遍（读了完整的末句），
  * 而「落点在末句句身之内」这种只有毫秒坐标才有的情形，朗读源不会产生。
  */
-public final class ReadAloudPassFeed {
+class ReadAloudPassFeed {
 
-    private final PassMonitor monitor = new PassMonitor();
-    private SentenceCoord coord;
-    private String bookId = "";
+    private val monitor = PassMonitor()
+    private var coord: SentenceCoord? = null
+    private var bookId: String = ""
 
-    public ReadAloudPassFeed() {}
-
-    public void setSession(String sessionId) { monitor.setSession(sessionId); }
+    fun setSession(sessionId: String?) { monitor.setSession(sessionId) }
 
     /** 装上一本书（导入文档整本即一个 Book，globalOffset 为 0） */
-    public void load(String bookId, SentenceCoord coord) {
-        this.bookId = bookId == null ? "" : bookId;
-        this.coord = coord;
-        monitor.loadTrack("", this.bookId, 0, coord.starts(), coord.ends(), coord.lastStarts());
+    fun load(bookId: String?, coord: SentenceCoord) {
+        this.bookId = bookId ?: ""
+        this.coord = coord
+        monitor.loadTrack("", this.bookId, 0, coord.starts(), coord.ends(), coord.lastStarts())
     }
 
-    public boolean loaded() { return coord != null; }
+    fun loaded(): Boolean = coord != null
 
-    public String bookId() { return bookId; }
+    fun bookId(): String = bookId
 
     /** 一句开始读或读到 frac 处；playing=false（暂停中）只记位置不判定 */
-    public List<PassMonitor.Event> onProgress(int flat, double frac, boolean playing) {
-        if (coord == null) return none();
-        return monitor.onSample(coord.pos(flat, frac), playing);
+    fun onProgress(flat: Int, frac: Double, playing: Boolean): List<PassMonitor.Event> {
+        val c = coord ?: return emptyList()
+        return monitor.onSample(c.pos(flat, frac), playing)
     }
 
     /** 一句读完，去向 next（-1＝书末读完） */
-    public List<PassMonitor.Event> onSentenceDone(int flat, int next) {
-        if (coord == null) return none();
-        if (next < 0) return monitor.onTrackEnded();
-        if (next == flat + 1) {
-            return monitor.onSample(coord.pos(next, 0), true);
-        }
+    fun onSentenceDone(flat: Int, next: Int): List<PassMonitor.Event> {
+        val c = coord ?: return emptyList()
+        if (next < 0) return monitor.onTrackEnded()
+        if (next == flat + 1) return monitor.onSample(c.pos(next, 0.0), true)
         if (next <= flat) {
             // 循环回绕：本章读完（自然到章尾）先出事件，再明确开一遍新的
-            int ch = coord.chapterOf(flat);
-            List<PassMonitor.Event> out = new ArrayList<>(
-                    monitor.onSample(coord.ends()[ch], true));
-            monitor.rewindTo(coord.chapterOf(next), coord.pos(next, 0));
-            return out;
+            val out = ArrayList(monitor.onSample(c.ends()[c.chapterOf(flat)], true))
+            monitor.rewindTo(c.chapterOf(next), c.pos(next, 0.0))
+            return out
         }
         // 往前跳过几句（不应发生在顺读里，按跳转处理，不记）
-        monitor.onSeek(coord.pos(next, 0));
-        return none();
+        monitor.onSeek(c.pos(next, 0.0))
+        return emptyList()
     }
 
     /** 用户跳到某句（点句、跳章）：落在章身才武装；不记 */
-    public void onJump(int flat) {
-        if (coord == null) return;
-        monitor.onSeek(coord.pos(flat, 0));
+    fun onJump(flat: Int) {
+        val c = coord ?: return
+        monitor.onSeek(c.pos(flat, 0.0))
     }
 
     /** 切走或停止：已读进章尾区的那一章补记 */
-    public List<PassMonitor.Event> onLeave() {
-        if (coord == null) return none();
-        return monitor.onLeave();
-    }
+    fun onLeave(): List<PassMonitor.Event> = if (coord == null) emptyList() else monitor.onLeave()
 
     /** 诊断/测试用 */
-    public PassMonitor monitor() { return monitor; }
-
-    private static List<PassMonitor.Event> none() { return new ArrayList<>(); }
+    fun monitor(): PassMonitor = monitor
 }

@@ -28,13 +28,14 @@
 
 set -u
 cd "$(dirname "$0")/.." || exit 2
-SRC="app/src/main/java"
+# KMP 迁移后同一套规则也管 Kotlin：两处源码、两种后缀一起扫
+SRC="app/src/main/java shared/src"
 BASELINE="tools/single_writer_baseline.txt"
 PATTERN='\.(increment|setTrackCountOn|addAuto|addManual|adjustChapterToday)\('
-EXCLUDE_RE='/(Store|ChapterStatsStore|PlanData)\.java:'
+EXCLUDE_RE='/(Store|ChapterStatsStore|PlanData)\.(java|kt):'
 
 scan() {
-grep -rHoP "$PATTERN" "$SRC" --include='*.java' 2>/dev/null \
+grep -rHoP "$PATTERN" $SRC --include='*.java' --include='*.kt' 2>/dev/null \
 | grep -vE "$EXCLUDE_RE" \
 | sed -E 's/:\.([A-Za-z]+)\($/|\1/' \
 | sort | uniq -c \

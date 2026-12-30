@@ -17,3 +17,6 @@ asr-libs/
 tools/model_harness/lib/
 tools/model_harness/out/
 supabase/.temp/
+# KMP 共用模块的本地产物
+.gradle/
+.kotlin/
