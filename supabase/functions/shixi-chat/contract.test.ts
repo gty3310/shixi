@@ -82,7 +82,7 @@ test("record 反例：整本带 chapterRef / 整本 set", () => {
 });
 
 test("record 反例：value 越界", () => {
-  for (const value of [0, -100, 1000]) {
+  for (const value of [0, -1000, 1000]) {
     assert.equal(validateArgs({ ...blank, action: "record", ops: [op({ value })] }, ctx).ok, false, `delta ${value}`);
   }
   for (const value of [-1, 1000]) {

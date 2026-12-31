@@ -220,7 +220,8 @@ public class AiPassPlannerHarness {
         check("反例 整本 set", plan(record(op(1, "book", null, "2026-12-03", "set", 3))).kind == AiPassPlanner.Result.Kind.INVALID);
         check("反例 delta 为 0", plan(record(op(3, "chapter", 53, "2026-12-03", "delta", 0))).kind == AiPassPlanner.Result.Kind.INVALID);
         check("反例 delta 超 999", plan(record(op(3, "chapter", 53, "2026-12-03", "delta", 1000))).kind == AiPassPlanner.Result.Kind.INVALID);
-        check("反例 delta 低于 −99", plan(record(op(3, "chapter", 53, "2026-12-03", "delta", -100))).kind == AiPassPlanner.Result.Kind.INVALID);
+        check("反例 delta 低于 −999", plan(record(op(3, "chapter", 53, "2026-12-03", "delta", -1000))).kind == AiPassPlanner.Result.Kind.INVALID);
+        check("delta −115 可减", plan(record(op(3, "chapter", 53, "2026-12-03", "delta", -115))).kind == AiPassPlanner.Result.Kind.OK);
         check("反例 set 超 999", plan(record(op(3, "chapter", 53, "2026-12-03", "set", 1000))).kind == AiPassPlanner.Result.Kind.INVALID);
         check("反例 set 负数", plan(record(op(3, "chapter", 53, "2026-12-03", "set", -1))).kind == AiPassPlanner.Result.Kind.INVALID);
         check("反例 日期在未来", plan(record(op(3, "chapter", 53, "2026-12-04", "delta", 1))).kind == AiPassPlanner.Result.Kind.INVALID);

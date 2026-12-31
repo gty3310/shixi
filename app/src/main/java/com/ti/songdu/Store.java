@@ -24,6 +24,7 @@ import java.util.List;
  *                   v1.3 起多 kind 字段：content（content:// URI，缺省值）/ file（内部存储文件，
  *                   uri 字段存绝对路径，供预置完整版音频用）。v1.2 及更早文件无这些字段，
  *                   读取时 optXxx 兜底自动迁移，不丢数据
+ *  retired_tracks.json —— 移掉的曲目条目存档（偏移、改过的名字），同书再加回时接上
  *  records.json —— { "yyyy-MM-dd": { trackId: {"title":..,"dur":..,"count":..} } }
  *                   记录按 trackId 关联，与显示名称无关，改名不影响历史
  *  settings.json—— {"speed":1.0, "copyDate":true, "copyPeriods":["today","week","month","total"],
@@ -36,6 +37,11 @@ public class Store {
     private final Context ctx;
     public final List<Track> tracks = new ArrayList<>();
     public JSONObject records = new JSONObject();
+    private RetiredTracks retired = new RetiredTracks();
+    /** 复制群消息：设置页勾过的行（键见 CopyScope）；没勾过的走默认 */
+    public final java.util.Map<String, Boolean> copyChoices = new java.util.LinkedHashMap<>();
+    /** 复制群消息：是否带上用户自己添加的音频 */
+    public boolean copyPersonal = true;
     public float speed = 1.0f;
     /** v1.33.0 自定义倍速字段；v1.50.0 一把杆后口径更新：customSpeed 仅为
      *  旧 settings.json 兼容保留（不再写入新义，面板已无「回到上次自定义值」）；
@@ -102,13 +108,23 @@ public class Store {
         }
     }
 
+    /** 先写临时文件、落盘后改名：写到一半被杀掉也不会留下半截的记录文件 */
     private void writeFile(String name, String content) {
-        try {
-            FileOutputStream out = new FileOutputStream(new File(ctx.getFilesDir(), name));
+        File tmp = new File(ctx.getFilesDir(), name + ".tmp");
+        try (FileOutputStream out = new FileOutputStream(tmp)) {
             out.write(content.getBytes(StandardCharsets.UTF_8));
-            out.close();
-        } catch (Exception ignored) {
+            out.flush();
+            out.getFD().sync();
+        } catch (Exception e) {
+            return; // 写不成就保留原文件
         }
+        //noinspection ResultOfMethodCallIgnored
+        tmp.renameTo(new File(ctx.getFilesDir(), name));
+    }
+
+    /** 读不懂的账本先另存一份，免得下一次保存把它盖掉 */
+    private void keepUnreadable(String name, String content) {
+        writeFile(name + ".unreadable-" + System.currentTimeMillis(), content);
     }
 
     public void load() {
@@ -155,11 +171,13 @@ public class Store {
             }
         }
         if (renamed) saveTracks();
+        String raw = readFile("records.json");
         try {
-            String s = readFile("records.json");
-            if (s != null) records = new JSONObject(s);
-        } catch (Exception ignored) {
+            if (raw != null) records = new JSONObject(raw);
+        } catch (Exception e) {
+            keepUnreadable("records.json", raw);
         }
+        retired = RetiredTracks.decode(readFile("retired_tracks.json"));
         try {
             String s = readFile("settings.json");
             copyPeriods.clear();
@@ -188,6 +206,15 @@ public class Store {
                 presetsAudioVersion = o.optInt("presetsAudioVersion", 0);
                 // v1.14.0 迁移：旧 settings 无 bookstoreMigrated → 默认 false，启动时补做一次
                 bookstoreMigrated = o.optBoolean("bookstoreMigrated", false);
+                copyPersonal = o.optBoolean("copyPersonal", true);
+                copyChoices.clear();
+                JSONObject cc = o.optJSONObject("copyChoices");
+                if (cc != null) {
+                    for (Iterator<String> it = cc.keys(); it.hasNext(); ) {
+                        String k = it.next();
+                        copyChoices.put(k, cc.optBoolean(k, true));
+                    }
+                }
                 JSONArray p = o.optJSONArray("copyPeriods");
                 if (p != null) {
                     for (int i = 0; i < p.length(); i++) copyPeriods.add(p.getString(i));
@@ -250,6 +277,12 @@ public class Store {
             JSONArray p = new JSONArray();
             for (String k : PERIOD_KEYS) if (copyPeriods.contains(k)) p.put(k);
             o.put("copyPeriods", p);
+            o.put("copyPersonal", copyPersonal);
+            JSONObject cc = new JSONObject();
+            for (java.util.Map.Entry<String, Boolean> e : copyChoices.entrySet()) {
+                cc.put(e.getKey(), (boolean) e.getValue());
+            }
+            o.put("copyChoices", cc);
             writeFile("settings.json", o.toString());
         } catch (Exception ignored) {
         }
@@ -259,6 +292,33 @@ public class Store {
         if (id == null) return null;
         for (Track t : tracks) if (t.id.equals(id)) return t;
         return null;
+    }
+
+    // ---------- 移除与接回（唯一移除口） ----------
+    /** 从列表移掉曲目：先存档再删条目。每天的记录与分章账一概不动 */
+    public synchronized void removeTracks(List<Track> gone) {
+        if (gone.isEmpty()) return;
+        for (Track t : gone) retired.retire(t);
+        writeFile("retired_tracks.json", retired.encode());
+        tracks.removeAll(gone);
+        saveTracks();
+    }
+
+    /** 新建条目加进列表前接回旧身份（见 RetiredTracks.revive） */
+    public synchronized Track revive(Track fresh) {
+        java.util.Set<String> occupied = new java.util.HashSet<>();
+        for (Track t : tracks) occupied.add(t.id);
+        int before = retired.entries.size();
+        Track t = retired.revive(fresh, occupied);
+        if (retired.entries.size() != before) {
+            writeFile("retired_tracks.json", retired.encode());
+        }
+        return t;
+    }
+
+    /** 复制群消息的候选行（现有的＋移掉但还有记录的） */
+    public synchronized List<CopyScope.Item> copyItems() {
+        return CopyScope.items(tracks, retired, records);
     }
 
     // ---------- 预置音频（v1.3 完整版 / v1.5 论语按篇 / v1.14.0 只剩《大学》） ----------
@@ -705,18 +765,20 @@ public class Store {
                 if (cd > 0) sb.append("-打卡第").append(cd).append("天");
             }
         }
+        // 带哪些行由设置页决定（含已移掉、还有记录的书）
+        List<Track> rows = CopyScope.selected(copyItems(), copyChoices, copyPersonal);
         int i = 0;
-        while (i < tracks.size()) {
-            Track t = tracks.get(i);
+        while (i < rows.size()) {
+            Track t = rows.get(i);
             if (t.group == null) {
                 appendCopyLine(sb, normalTrackLine(t));
                 i++;
             } else {
                 int j = i + 1;
-                while (j < tracks.size() && t.group.equals(tracks.get(j).group)) j++;
+                while (j < rows.size() && t.group.equals(rows.get(j).group)) j++;
                 boolean allZero = true;
                 for (int k = i; k < j; k++) {
-                    if (trackTotal(tracks.get(k)) > 0) { allZero = false; break; }
+                    if (trackTotal(rows.get(k)) > 0) { allZero = false; break; }
                 }
                 if (allZero) {
                     appendCopyLine(sb, "读《" + t.group + "》 共 0遍");
@@ -724,7 +786,7 @@ public class Store {
                     appendCopyLine(sb, "读《" + t.group + "》");
                     int seq = 0;
                     for (int k = i; k < j; k++) {
-                        Track pt = tracks.get(k);
+                        Track pt = rows.get(k);
                         int tot = trackTotal(pt);
                         if (tot <= 0) continue;
                         seq++;

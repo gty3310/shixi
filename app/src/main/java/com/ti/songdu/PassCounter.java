@@ -259,6 +259,12 @@ public final class PassCounter {
         }
     }
 
+    /** 手动把某条音频某天的遍数设为指定值（曲目账；下限 0）。步进器、设置页、AI 记遍数共用 */
+    public void manualSetTrack(Track t, LocalDate day, int count) {
+        if (t == null || day == null) return;
+        Store.get(app).setTrackCountOn(t, day, Math.max(0, count));
+    }
+
     private void writeChapter(String bookId, int idx, LocalDate day) {
         ChapterStatsStore.get(app).addAuto(bookId, idx, day, 1);
     }

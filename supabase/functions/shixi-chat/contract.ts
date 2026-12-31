@@ -32,7 +32,7 @@ const opSchema = {
     chapterRef: { ...nullable("integer"), description: "篇的临时序号，只能从目录里选且必须属于 bookRef 那本书；scope=book 时填 null" },
     date: { type: "string", description: "记账日期 YYYY-MM-DD，只能是 today、昨天或前天" },
     mode: { type: "string", enum: ["delta", "set"], description: "delta=相对增减；set=改成 N 遍（仅单篇，整本禁用）" },
-    value: { type: "integer", description: "delta 为非零整数 -99..999；set 为 0..999" },
+    value: { type: "integer", description: "delta 为非零整数 -999..999；set 为 0..999" },
   },
 };
 
@@ -407,8 +407,8 @@ function checkOp(errs: string[], path: string, o: unknown, ctx: ChatContext): Ob
     return null;
   }
   const value = o.value as number;
-  if (mode === "delta" && (value === 0 || value < -99 || value > 999)) {
-    errs.push(`${path}.value 在 delta 时必须是非零整数 -99..999`);
+  if (mode === "delta" && (value === 0 || value < -999 || value > 999)) {
+    errs.push(`${path}.value 在 delta 时必须是非零整数 -999..999`);
     return null;
   }
   if (mode === "set" && (value < 0 || value > 999)) {

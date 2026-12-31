@@ -304,7 +304,7 @@ function cleanSuggestInput(b: Record<string, unknown>): SuggestInput | null {
       if (it.scope !== "chapter" && it.scope !== "book") continue;
       if (it.mode !== "delta" && it.mode !== "set") continue;
       if (typeof it.value !== "number" || !Number.isInteger(it.value) ||
-          (it.value as number) < -99 || (it.value as number) > 999) continue;
+          (it.value as number) < -999 || (it.value as number) > 999) continue;
       const chapter = typeof it.chapter === "string" && (it.chapter as string).trim()
         ? (it.chapter as string).slice(0, MAX_TITLE)
         : null;

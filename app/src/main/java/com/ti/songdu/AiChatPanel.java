@@ -90,7 +90,8 @@ public final class AiChatPanel {
     private final View chipScroll;
     private final LinearLayout chipRow;
 
-    private AiPassPlanner.Catalog catalog; // 懒建缓存
+    // 本轮用的目录：发话与打开面板时重建，刚下载的书马上认得
+    private AiPassPlanner.Catalog catalog;
     private boolean sending;
 
     // 回复朗读（v1.44.0 接口、v1.45.0 双实现）：发声只经 ReplySpeaker
@@ -245,6 +246,7 @@ public final class AiChatPanel {
         lp.height = h * 3 / 5; // v1.44.0 悬浮小框：高约六成屏，四边留白
         sheet.setLayoutParams(lp);
         root.setVisibility(View.VISIBLE);
+        catalog = null;
         String draft = prefs.getString(KEY_DRAFT, "");
         if (draft != null && draft.length() > 0 && input.getText().length() == 0) {
             input.setText(draft);
@@ -301,12 +303,16 @@ public final class AiChatPanel {
         final TextView pending = addSystemNote("正在解析…");
         sending = true;
         sendBtn.setEnabled(false);
-        AiChatClient.parse(ctx, text, LocalDate.now(), catalog(), contextTurns(),
+        // 目录在发话时现建；回话按同一份目录对序号
+        catalog = null;
+        final AiPassPlanner.Catalog sent = catalog();
+        AiChatClient.parse(ctx, text, LocalDate.now(), sent, contextTurns(),
                 stickyBookId, new AiChatClient.Callback() {
                     @Override public void onResponse(String responseJson) {
                         sending = false;
                         sendBtn.setEnabled(true);
                         removeView(pending);
+                        catalog = sent;
                         handleResponse(responseJson);
                     }
 
@@ -417,6 +423,14 @@ public final class AiChatPanel {
         btnRow.addView(cancel, blp);
         card.addView(btnRow);
 
+        // 减到没得减时确认钮不可点；改数之后跟着重判
+        final Runnable syncConfirm = () -> {
+            boolean any = AiPassPlanner.changesAnything(ops);
+            confirm.setEnabled(any);
+            confirm.setAlpha(any ? 1f : 0.4f);
+        };
+        card.setTag(syncConfirm);
+        syncConfirm.run();
         confirm.setOnClickListener(v -> {
             // 防重复点击：落账前先把两个钮置灰，同一张卡只落一次
             confirm.setEnabled(false);
@@ -700,7 +714,8 @@ public final class AiChatPanel {
             for (AiPassPlanner.Book b : catalog().books) {
                 PlanBooks.BookInfo info = PlanBooks.infoOf(b.bookId);
                 String unit = info != null ? info.unitName : "篇";
-                TextView row = listRow("《" + b.title + "》 · " + b.chapterCount() + " " + unit);
+                TextView row = listRow("《" + b.title + "》 · "
+                        + (b.trackId != null ? "单条音频" : b.chapterCount() + " " + unit));
                 String label = "《" + b.title + "》";
                 row.setOnClickListener(v -> onListPicked(b.bookId, -1, label));
                 rows.addView(row);
@@ -770,7 +785,7 @@ public final class AiChatPanel {
         String unit = info != null ? info.unitName : "篇";
         if (b == null || idx < 0 || idx >= b.chapterCount()) return "第" + (idx + 1) + unit;
         String t = b.chapterTitles.get(idx);
-        if (t.startsWith("第")) return t;
+        if (info == null || t.startsWith("第")) return t;
         return t + unit;
     }
 
@@ -796,10 +811,12 @@ public final class AiChatPanel {
                     }
                     if (AiPassPlanner.revalue(op, v, counts())) {
                         line.setText(opLine(op));
+                        Object sync = ((View) line.getParent()).getTag();
+                        if (sync instanceof Runnable) ((Runnable) sync).run();
                     } else {
                         Toast.makeText(ctx, op.set
                                         ? "改成 N 遍要在 0 到 999 之间，这条没改"
-                                        : "增减要在 −99 到 999 之间、不能是 0，这条没改",
+                                        : "增减要在 −999 到 999 之间、不能是 0，这条没改",
                                 Toast.LENGTH_SHORT).show();
                     }
                 })
@@ -813,7 +830,7 @@ public final class AiChatPanel {
         sb.append("《").append(bookTitle(op.bookId)).append("》");
         if (op.bookScope) {
             sb.append("全书 ").append(op.chapterCount).append(" 篇");
-        } else {
+        } else if (!isTrack(op)) {
             sb.append(chapterName(op));
         }
         sb.append(" · ").append(dateLabel(op.date));
@@ -831,13 +848,21 @@ public final class AiChatPanel {
             sb.append(op.before).append(" → ").append(op.after).append(" 遍");
         }
         sb.append("）");
+        String note = AiPassPlanner.shortfallNote(op);
+        if (!note.isEmpty()) sb.append("\n").append(note);
         return sb.toString();
     }
 
     private void applyOps(List<AiPassPlanner.PlannedOp> ops) {
         PassCounter pc = PassCounter.get(ctx);
         for (AiPassPlanner.PlannedOp op : ops) {
-            if (op.bookScope) {
+            if (isTrack(op)) {
+                Track t = trackOf(op);
+                if (t == null) continue; // 出卡之后这条音频被移掉了
+                int cur = Store.get(ctx).trackCountOn(t.id, op.date);
+                pc.manualSetTrack(t, op.date, cur + op.delta);
+                if (PlayerService.instance != null) PlayerService.instance.refreshStats();
+            } else if (op.bookScope) {
                 pc.manualStepWholeBookOn(op.bookId, op.chapterCount, op.date, op.delta);
             } else {
                 pc.manualAdjustChapter(op.bookId, op.chapterIndex, op.date, op.delta);
@@ -856,9 +881,11 @@ public final class AiChatPanel {
     private void recordLandingForSuggest(List<AiPassPlanner.PlannedOp> ops, String utterance) {
         List<AiSuggestionEngine.OpEntry> entries = new ArrayList<>();
         for (AiPassPlanner.PlannedOp op : ops) {
+            if (isTrack(op)) continue; // 单条音频不分篇，不进建议样本
             entries.add(new AiSuggestionEngine.OpEntry(op.date, op.bookId, op.bookScope,
                     op.bookScope ? -1 : op.chapterIndex, op.set ? "set" : "delta", op.value, 0));
         }
+        if (entries.isEmpty()) return;
         AiSuggestStore.recordLanding(ctx, entries, utterance != null ? utterance : "", catalog());
     }
 
@@ -1002,7 +1029,15 @@ public final class AiChatPanel {
             AiPassPlanner.PlannedOp op = ops.get(i);
             if (i > 0) sb.append("；");
             sb.append("《").append(bookTitle(op.bookId)).append("》");
-            if (op.bookScope) {
+            if (isTrack(op)) {
+                if (trackOf(op) == null) {
+                    sb.append("已经从列表里移掉了，这条没记");
+                } else {
+                    sb.append(dateLabel(op.date)).append(" ")
+                            .append(Store.get(ctx).trackCountOn(trackOf(op).id, op.date))
+                            .append(" 遍");
+                }
+            } else if (op.bookScope) {
                 int sum = 0;
                 for (int c = 0; c < op.chapterCount; c++) {
                     sum += cs.chapterToday(op.bookId, c, op.date);
@@ -1216,28 +1251,24 @@ public final class AiChatPanel {
     // ---------------- 目录与现值 ----------------
 
     private AiPassPlanner.Catalog catalog() {
-        if (catalog != null) return catalog;
-        catalog = new AiPassPlanner.Catalog();
-        for (PlanBooks.BookInfo info : PlanBooks.KNOWN) {
-            ContentRepo.Book b = ContentRepo.load(ctx, info.bookId);
-            if (b == null || b.chapters.isEmpty()) continue;
-            List<String> titles = new ArrayList<>();
-            for (int i = 0; i < b.chapters.size(); i++) {
-                String t = b.chapters.get(i).title;
-                if (t == null || t.trim().isEmpty()) {
-                    t = "第" + (i + 1) + info.unitName;
-                }
-                titles.add(t.trim());
-            }
-            String title = b.title != null && !b.title.isEmpty() ? b.title : info.title;
-            catalog.books.add(new AiPassPlanner.Book(info.bookId, title, titles));
-        }
+        if (catalog == null) catalog = AiCatalog.build(ctx);
         return catalog;
     }
 
     private AiPassPlanner.CurrentCounts counts() {
-        return (bookId, idx, date) ->
-                ChapterStatsStore.get(ctx).chapterToday(bookId, idx, date);
+        return (bookId, idx, date) -> bookId.startsWith(AiPassPlanner.TRACK_PREFIX)
+                ? Store.get(ctx).trackCountOn(
+                        bookId.substring(AiPassPlanner.TRACK_PREFIX.length()), date)
+                : ChapterStatsStore.get(ctx).chapterToday(bookId, idx, date);
+    }
+
+    private static boolean isTrack(AiPassPlanner.PlannedOp op) {
+        return op.bookId.startsWith(AiPassPlanner.TRACK_PREFIX);
+    }
+
+    private Track trackOf(AiPassPlanner.PlannedOp op) {
+        return Store.get(ctx).findTrack(
+                op.bookId.substring(AiPassPlanner.TRACK_PREFIX.length()));
     }
 
     private String bookTitle(String bookId) {
@@ -1252,9 +1283,8 @@ public final class AiChatPanel {
         }
         String t = b.chapterTitles.get(op.chapterIndex);
         PlanBooks.BookInfo info = PlanBooks.infoOf(op.bookId);
-        String unit = info != null ? info.unitName : "篇";
-        if (t.startsWith("第")) return t;
-        return t + unit;
+        if (info == null || t.startsWith("第")) return t; // 导入文档的章名原样用
+        return t + info.unitName;
     }
 
     private String dateLabel(LocalDate date) {

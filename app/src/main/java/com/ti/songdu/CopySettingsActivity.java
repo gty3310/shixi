@@ -192,6 +192,10 @@ public class CopySettingsActivity extends Activity {
 
         addDivider(root);
 
+        addRecordChoices(root);
+
+        addDivider(root);
+
         TextView back = new TextView(this);
         back.setText("← 返回");
         back.setTextSize(15);
@@ -199,6 +203,69 @@ public class CopySettingsActivity extends Activity {
         back.setPadding(0, dp(24), 0, 0);
         back.setOnClickListener(v -> finish());
         root.addView(back);
+    }
+
+    // (b) 群消息里保留哪些记录
+    private void addRecordChoices(LinearLayout root) {
+        TextView lab = new TextView(this);
+        lab.setText("群消息里保留哪些记录");
+        lab.setTextSize(16);
+        lab.setTypeface(null, Typeface.BOLD);
+        lab.setTextColor(getColor(R.color.ink));
+        lab.setPadding(0, dp(16), 0, dp(4));
+        root.addView(lab);
+
+        TextView hint = new TextView(this);
+        hint.setText("勾上的会写进群消息。这里只管群消息，手机里的记录不管勾不勾都一直保留。");
+        hint.setTextSize(12);
+        hint.setTextColor(getColor(R.color.muted));
+        hint.setPadding(0, 0, 0, dp(8));
+        root.addView(hint);
+
+        final java.util.List<CopyScope.Item> items = store.copyItems();
+        final java.util.List<CheckBox> personalBoxes = new java.util.ArrayList<>();
+
+        boolean hasPersonal = false;
+        for (CopyScope.Item it : items) hasPersonal |= it.personal;
+        if (hasPersonal) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            row.setPadding(0, dp(8), 0, dp(8));
+            TextView t = new TextView(this);
+            t.setText("带上我自己添加的");
+            t.setTextSize(16);
+            t.setTextColor(getColor(R.color.ink));
+            t.setLayoutParams(new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            row.addView(t);
+            Switch sw = new Switch(this);
+            sw.setChecked(store.copyPersonal);
+            sw.setOnCheckedChangeListener((CompoundButton b, boolean checked) -> {
+                store.copyPersonal = checked;
+                store.saveSettings();
+                for (CheckBox box : personalBoxes) box.setEnabled(checked);
+            });
+            row.addView(sw);
+            root.addView(row);
+        }
+
+        for (CopyScope.Item it : items) {
+            CheckBox box = new CheckBox(this);
+            String tag = it.removed ? "（已从列表删除）" : it.personal ? "（自己添加）" : "";
+            box.setText(it.label + tag);
+            box.setTextSize(15);
+            box.setTextColor(getColor(R.color.ink));
+            box.setChecked(it.included(store.copyChoices, true));
+            box.setEnabled(!it.personal || store.copyPersonal);
+            box.setPadding(dp(6), dp(8), 0, dp(8));
+            box.setOnCheckedChangeListener((CompoundButton b, boolean checked) -> {
+                store.copyChoices.put(it.key, checked);
+                store.saveSettings();
+            });
+            if (it.personal) personalBoxes.add(box);
+            root.addView(box);
+        }
     }
 
     private void addDivider(LinearLayout root) {

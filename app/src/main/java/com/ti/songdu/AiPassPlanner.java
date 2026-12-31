@@ -37,11 +37,28 @@ public final class AiPassPlanner {
         public final String bookId;
         public final String title;
         public final List<String> chapterTitles;
+        /** 非空＝这是一条自己添加的音频（不分篇），遍数记在曲目账上 */
+        public final String trackId;
+        /** 能不能放进播放列表（只有分章经典能） */
+        public final boolean playable;
 
         public Book(String bookId, String title, List<String> chapterTitles) {
+            this(bookId, title, chapterTitles, null, true);
+        }
+
+        public Book(String bookId, String title, List<String> chapterTitles,
+                    String trackId, boolean playable) {
             this.bookId = bookId;
             this.title = title;
             this.chapterTitles = chapterTitles;
+            this.trackId = trackId;
+            this.playable = playable;
+        }
+
+        /** 自己添加的单条音频：目录里当作只有一篇的书 */
+        public static Book ofTrack(String trackId, String title) {
+            return new Book(TRACK_PREFIX + trackId, title,
+                    java.util.Collections.singletonList(TRACK_CHAPTER), trackId, false);
         }
 
         public int chapterCount() {
@@ -58,6 +75,12 @@ public final class AiPassPlanner {
             return null;
         }
     }
+
+    public static final String TRACK_PREFIX = "track:";
+    /** 单条音频那唯一一篇的名字；故意不用口语里会说的「全篇／整篇」，免得云端按篇名锁错 */
+    public static final String TRACK_CHAPTER = "整条音频";
+    /** 一次增减的上下限 */
+    public static final int DELTA_LIMIT = 999;
 
     /** 现值来源：某书某篇在某日的已记遍数（面板接 ChapterStatsStore，harness 接合成账）。 */
     public interface CurrentCounts {
@@ -272,7 +295,10 @@ public final class AiPassPlanner {
             op.bookId = book.bookId;
             op.chapterCount = book.chapterCount();
             String scope = o.optString("scope", "");
-            if ("chapter".equals(scope)) {
+            if (book.trackId != null && ("chapter".equals(scope) || "book".equals(scope))) {
+                op.bookScope = false; // 单条音频：整本与单篇是一回事
+                op.chapterIndex = 0;
+            } else if ("chapter".equals(scope)) {
                 op.bookScope = false;
                 if (!o.has("chapterRef") || o.isNull("chapterRef")) {
                     return Result.invalid("单篇缺 chapterRef");
@@ -364,6 +390,12 @@ public final class AiPassPlanner {
                 int bookRef = g.optInt("bookRef", -1);
                 Book book = refs.bookOfRef(bookRef);
                 if (book == null) return Result.invalid("列表 bookRef 不在目录");
+                if (!book.playable) {
+                    Result no = new Result();
+                    no.kind = Result.Kind.CLARIFY;
+                    no.question = "《" + book.title + "》还不能放进播放列表，目前只有经典书目能建列表。";
+                    return no;
+                }
                 int from = refs.chapterIndexOf(bookRef, g.optInt("fromChapterRef", -1));
                 int to = refs.chapterIndexOf(bookRef, g.optInt("toChapterRef", -1));
                 if (from < 0 || to < from) return Result.invalid("列表起止篇不合法");
@@ -382,7 +414,7 @@ public final class AiPassPlanner {
 
     private static boolean valueInRange(PlannedOp op) {
         if (op.set) return op.value >= 0 && op.value <= 999;
-        return op.value != 0 && op.value >= -99 && op.value <= 999;
+        return op.value != 0 && op.value >= -DELTA_LIMIT && op.value <= DELTA_LIMIT;
     }
 
     /** 现值与落账预览（before/after/delta），record 与改数共用同一口径。 */
@@ -411,8 +443,28 @@ public final class AiPassPlanner {
     }
 
     /**
+     * 减得比记着的多时的说明（下限 0，只能减到 0）；不涉及则返回空串。
+     * 记账只动指定那一天，别的日子不动。
+     */
+    public static String shortfallNote(PlannedOp op) {
+        if (op == null || op.set || op.value >= 0) return "";
+        int wanted = -op.value * (op.bookScope ? op.chapterCount : 1);
+        int got = op.before - op.after;
+        if (got >= wanted) return "";
+        if (got == 0) return "这天没有可减的遍数";
+        return op.bookScope ? "有的篇这天记得不够，只减到 0"
+                : "这天只记了 " + op.before + " 遍，最多减到 0";
+    }
+
+    /** 这批操作落下去会不会有任何变化 */
+    public static boolean changesAnything(List<PlannedOp> ops) {
+        for (PlannedOp op : ops) if (op.after != op.before) return true;
+        return false;
+    }
+
+    /**
      * 确认卡改数：把 op 的值改为 newValue 并按同一口径重算 delta/after。
-     * set 时 newValue 是目标值（0..999）；delta 时是带符号增减（非零 -99..999）。
+     * set 时 newValue 是目标值（0..999）；delta 时是带符号增减（非零 -999..999）。
      * 不合法返回 false 且不动 op。
      */
     public static boolean revalue(PlannedOp op, int newValue, CurrentCounts counts) {

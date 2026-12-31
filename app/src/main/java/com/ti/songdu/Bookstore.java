@@ -24,7 +24,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -47,7 +46,8 @@ import java.util.concurrent.Executors;
  * preset-lunyu-NN），records 按 id 绑定、与预置时代无缝衔接。
  *
  * 删书红线：只删本地文件与曲目条目，records.json 一律不动——阅读时长与
- * 历史记录保留，重新下载后按同一 id 自动接回。
+ * 历史记录保留，重新下载后按同一 id 自动接回；条目上的「此前已读」与改过的
+ * 名字经 Store.removeTracks 存档、下载时接回。
  */
 public final class Bookstore {
 
@@ -423,7 +423,7 @@ public final class Bookstore {
                     "在线书库", dur, 0, 0, Track.KIND_FILE);
             t.group = s.group;
             t.contentId = book.id;
-            store.tracks.add(insertAt++, t);
+            store.tracks.add(insertAt++, store.revive(t));
             changed = true;
         }
         if (changed) store.saveTracks();
@@ -510,18 +510,17 @@ public final class Bookstore {
         }
         File dir = bookDir(ctx, bookId);
         List<File> extra = new ArrayList<>();
-        Iterator<Track> it = store.tracks.iterator();
-        while (it.hasNext()) {
-            Track t = it.next();
+        List<Track> gone = new ArrayList<>();
+        for (Track t : store.tracks) {
             if (!bookId.equals(bookIdOfTrack(t))) continue;
+            gone.add(t);
             if (t.isFile() && t.uri != null) {
                 File f = new File(t.uri);
                 // 迁移来的预置副本音频不在 books 目录里，一并删（它就是这本书的本地文件）
                 if (!isUnder(f, dir)) extra.add(f);
             }
-            it.remove();
         }
-        store.saveTracks();
+        store.removeTracks(gone);
         deleteRecursive(dir);
         deleteRecursive(stagingDir(ctx, bookId));
         for (File f : extra) {

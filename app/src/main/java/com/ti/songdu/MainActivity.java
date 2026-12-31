@@ -543,6 +543,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
                 uri.toString(), title,
                 fileName != null && !fileName.isEmpty() ? fileName : title,
                 dur, 0, 0);
+        t = store.revive(t); // 同一个音频以前移掉过：接回旧记录
         store.tracks.add(t);
         store.saveTracks();
         refreshAll();
@@ -873,7 +874,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         root.addView(title);
 
         TextView hint = new TextView(this);
-        hint.setText("按所选时段自动生成的进度，可上下滑动查看、直接修改；点「复制」后粘贴到群里或发给 AI。");
+        hint.setText("自动生成的进度，可上下滑动查看、直接修改；点「复制」后粘贴到群里或发给 AI。要带哪些书，点左下角「设置」。");
         hint.setTextSize(12);
         hint.setTextColor(getColor(R.color.muted));
         LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(
@@ -976,7 +977,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         int cur = store.trackToday(t);
         int next = Math.max(0, cur + delta);
         if (next == cur) return;
-        store.setTrackCountOn(t, LocalDate.now(), next);
+        PassCounter.get(this).manualSetTrack(t, LocalDate.now(), next);
         afterCountsChanged();
     }
 
@@ -1106,8 +1107,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
                     }
                     // v1.8.2：导入字幕生成的自有内容包一并删除，不留孤儿文件
                     if (t.contentId != null) ContentRepo.deleteUserBook(this, t.contentId);
-                    store.tracks.remove(t);
-                    store.saveTracks();
+                    store.removeTracks(java.util.Collections.singletonList(t));
                     refreshAll();
                 })
                 .show();

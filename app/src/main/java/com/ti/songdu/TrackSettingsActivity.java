@@ -172,7 +172,7 @@ public class TrackSettingsActivity extends Activity {
         track.baseTotal = base;
         store.saveTracks();
         // 今日遍数直接改当天记录（与首页 +/− 同一写入路径）
-        store.setTrackCountOn(track, LocalDate.now(), todayCount);
+        PassCounter.get(this).manualSetTrack(track, LocalDate.now(), todayCount);
         refreshTotalHint();
         // 通知标题与统计串立刻跟上
         if (PlayerService.instance != null) PlayerService.instance.refreshStats();
@@ -218,8 +218,7 @@ public class TrackSettingsActivity extends Activity {
                                 .setAction(PlayerService.ACTION_STOP);
                         startService(i);
                     }
-                    store.tracks.remove(track);
-                    store.saveTracks();
+                    store.removeTracks(java.util.Collections.singletonList(track));
                     Toast.makeText(this, "已移除", Toast.LENGTH_SHORT).show();
                     finish();
                 })
