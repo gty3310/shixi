@@ -166,6 +166,7 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         store = Store.get(this);
         store.installPresetsIfNeeded(); // v1.3：首次启动释放两个预置完整版音频（只做一次）
         store.migrateBookstoreIfNeeded(); // v1.14.0：老用户的中庸/论语预置副本原地转为「已下载的书」（只做一次）
+        PassCounter.get(this).mergeClassicHistory(); // 经典书旧曲目账并入分章账（只做一次）
         // v1.14.0：从书库页「我愿意自己上传」回跳时直接打开本地导入弹窗
         if (getIntent() != null && getIntent().getBooleanExtra(EXTRA_OPEN_ADD, false)) {
             getIntent().removeExtra(EXTRA_OPEN_ADD);
@@ -1432,7 +1433,9 @@ public class MainActivity extends Activity implements PlayerService.Listener {
             TextView statsLine = new TextView(this);
             ChapterStatLine.Counts bookCounts = new ChapterStatLine.Counts() {
                 @Override public int on(LocalDate d) { return stats.bookTotalOn(bookId, d); }
-                @Override public int total() { return stats.bookTotal(bookId); }
+                @Override public int total() {
+                    return stats.bookTotal(bookId) + store.classicBaseSum(bookId, nCh);
+                }
             };
             StringBuilder gsb = new StringBuilder();
             for (String k : cardStatKeys()) {
@@ -1592,8 +1595,12 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         if (bid == null) return null;
         PlanBooks.BookInfo info = PlanBooks.infoOf(bid);
         if (info == null || info.chapterCount <= 1) return null;
-        java.util.List<Track> ts = PlanBooks.tracksOfBook(store, bid);
-        if (ts.size() != 1 || !ts.get(0).id.equals(t.id)) return null;
+        // 内置／书库的大学、中庸永远按整本显示；同名的自加音频只有独此一条时才按整本
+        Classics.Ref preset = Classics.of(t.id);
+        if (preset == null || preset.chapter >= 0) {
+            java.util.List<Track> ts = PlanBooks.tracksOfBook(store, bid);
+            if (ts.size() != 1 || !ts.get(0).id.equals(t.id)) return null;
+        }
         ContentRepo.Book book = homeBook(bid);
         if (book == null || book.chapters.size() != info.chapterCount) return null;
         return new SingleBook(bid, info, book);
@@ -1733,7 +1740,9 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         TextView statsLine = new TextView(this);
         ChapterStatLine.Counts bookCounts = new ChapterStatLine.Counts() {
             @Override public int on(LocalDate d) { return stats.bookTotalOn(bookId, d); }
-            @Override public int total() { return stats.bookTotal(bookId); }
+            @Override public int total() {
+                return stats.bookTotal(bookId) + store.classicBaseSum(bookId, nCh);
+            }
         };
         StringBuilder bsb = new StringBuilder();
         for (String k : cardStatKeys()) {
@@ -2479,7 +2488,8 @@ public class MainActivity extends Activity implements PlayerService.Listener {
                 return stats.chapterSumBetween(bookId, chapterIndex, d, d);
             }
             @Override public int total() {
-                return stats.chapterTotal(bookId, chapterIndex);
+                return stats.chapterTotal(bookId, chapterIndex)
+                        + store.classicBase(bookId, chapterIndex);
             }
         };
         // 拼串与单曲卡同一份逻辑（ChapterStatLine.text）：只显勾选时段

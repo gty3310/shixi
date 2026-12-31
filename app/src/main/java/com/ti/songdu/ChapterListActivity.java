@@ -217,7 +217,10 @@ public class ChapterListActivity extends Activity {
             // 同一窗口派生＋BookCountFormat 整本折算），与首页组头统计行同式。
             ChapterStatLine.Counts bookCounts = new ChapterStatLine.Counts() {
                 @Override public int on(LocalDate d) { return stats.bookTotalOn(bookId, d); }
-                @Override public int total() { return stats.bookTotal(bookId); }
+                @Override public int total() {
+                    return stats.bookTotal(bookId)
+                            + Store.get(ChapterListActivity.this).classicBaseSum(bookId, n);
+                }
             };
             List<String> keys = MainActivity.orderedCardStatKeys(
                     getSharedPreferences("reader_prefs", MODE_PRIVATE));
@@ -275,7 +278,8 @@ public class ChapterListActivity extends Activity {
             name.setTextColor(getColor(R.color.ink));
             name.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             line1.addView(name);
-            int total = stats.chapterTotal(bookId, i);
+            int total = stats.chapterTotal(bookId, i)
+                    + Store.get(this).classicBase(bookId, i);
             TextView cnt = new TextView(this);
             cnt.setText("已读 " + total + " 遍");
             cnt.setTextSize(14);

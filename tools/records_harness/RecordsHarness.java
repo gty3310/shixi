@@ -1,4 +1,5 @@
 import com.ti.songdu.AiPassPlanner;
+import com.ti.songdu.Classics;
 import com.ti.songdu.CopyScope;
 import com.ti.songdu.RetiredTracks;
 import com.ti.songdu.Track;
@@ -142,6 +143,18 @@ public class RecordsHarness {
                 + "\"proposal\":{\"lists\":[{\"ranges\":[{\"bookRef\":2,\"fromChapterRef\":3,\"toChapterRef\":3}],"
                 + "\"times\":2,\"order\":\"per_chapter\"}]}}", cat, LocalDate.of(2026, 12, 31), counts);
         check("单条音频不进播放列表，给一句话说明", list.kind == AiPassPlanner.Result.Kind.CLARIFY);
+
+        // ---- 旧曲目账并入分章账 ----
+        Map<String, Integer> ledger = new HashMap<>();
+        ledger.put("zhongyong|0|2026-12-20", 5);
+        Classics.Ledger led = (b, c, d) -> ledger.getOrDefault(b + "|" + c + "|" + d, 0);
+        List<Classics.Top> tops = Classics.missing(records, new HashMap<>(), led);
+        for (Classics.Top t : tops) ledger.merge(t.bookId + "|" + t.chapter + "|" + t.day, t.add, Integer::sum);
+        check("同日同篇取较大者：已有 5 的不动，其余补到 3",
+                ledger.get("zhongyong|0|2026-12-20") == 5 && ledger.get("zhongyong|23|2026-12-20") == 3);
+        check("论语按篇补，自加音频不并", ledger.get("lunyu|1|2026-12-20") == 2 && tops.size() == 24);
+        check("补过之后没有可补的", Classics.missing(records, new HashMap<>(), led).isEmpty());
+        check("整本遍数写法", Classics.wholeText(48, 24).equals("2") && Classics.wholeText(12, 24).equals("0.5"));
 
         System.out.println("RecordsHarness: " + passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);

@@ -194,7 +194,7 @@ public class TrackSettingsActivity extends Activity {
                 .setMessage("把" + track.title + "的全部播放记录清零（包括每天的历史和「此前已读」遍数）？此操作不可恢复。")
                 .setNegativeButton("取消", null)
                 .setPositiveButton("重置", (d, w) -> {
-                    store.resetTrackRecords(track);
+                    PassCounter.get(this).manualResetTrack(track);
                     track.baseTotal = 0;
                     store.saveTracks();
                     etToday.setText("0");

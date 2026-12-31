@@ -15,7 +15,7 @@ import java.util.TreeSet;
  *
  * 候选＝列表里现有的书和音频，加上已经移掉、但手机里还有记录的。移掉的从两处认：
  * 移除时的存档（{@link RetiredTracks}），以及更早删掉、只在 records.json 里留着
- * id 和标题的。默认：现有的都带；移掉的经典照带；移掉的自加音频不带。
+ * id 和标题的；分章账上有数但列表里没有的经典也算。导入的文档跟自加音频同类。默认：现有的都带；移掉的经典照带；移掉的自加音频不带。
  * 用户在设置页点过的按他点的来；「带上我自己添加的」关掉时，自加的一律不带。
  */
 public final class CopyScope {
@@ -51,14 +51,25 @@ public final class CopyScope {
     /**
      * @param present 当前列表（顺序即首页顺序）
      * @param records records.json 的内容（只读）
+     * @param extra     列表之外、仍算「在」的行（导入的文档）
+     * @param extraGone 列表之外、别处账上有数的行（分章账上的经典、删掉的文档）
      * 返回顺序：现有的按列表顺序，移掉的经典接在经典后面，移掉的自加音频排最后。
      */
     public static List<Item> items(List<Track> present, RetiredTracks retired, JSONObject records) {
+        return items(present, retired, records, new ArrayList<>(), new ArrayList<>());
+    }
+
+    public static List<Item> items(List<Track> present, RetiredTracks retired, JSONObject records,
+                                   List<Track> extra, List<Track> extraGone) {
         Map<String, Item> byKey = new LinkedHashMap<>();
         Set<String> presentIds = new java.util.HashSet<>();
         for (Track t : present) {
             presentIds.add(t.id);
             add(byKey, t, false);
+        }
+
+        for (Track t : extra) {
+            if (presentIds.add(t.id)) add(byKey, t, false);
         }
 
         Map<String, Track> gone = new LinkedHashMap<>();
@@ -90,10 +101,17 @@ public final class CopyScope {
             gone.put(t.id, t);
         }
 
+        Set<String> counted = new java.util.HashSet<>();
+        for (Track t : extraGone) {
+            if (presentIds.contains(t.id)) continue;
+            counted.add(t.id);
+            if (!gone.containsKey(t.id)) gone.put(t.id, t);
+        }
+
         List<Track> goneList = new ArrayList<>(gone.values());
         goneList.sort((a, b) -> a.id.compareTo(b.id));
         for (Track t : goneList) {
-            if (t.baseTotal <= 0 && !hasRecord(records, t.id)) continue;
+            if (t.baseTotal <= 0 && !counted.contains(t.id) && !hasRecord(records, t.id)) continue;
             add(byKey, t, true);
         }
 

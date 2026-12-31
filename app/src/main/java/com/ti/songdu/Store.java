@@ -25,6 +25,7 @@ import java.util.List;
  *                   uri 字段存绝对路径，供预置完整版音频用）。v1.2 及更早文件无这些字段，
  *                   读取时 optXxx 兜底自动迁移，不丢数据
  *  retired_tracks.json —— 移掉的曲目条目存档（偏移、改过的名字），同书再加回时接上
+ *  （大学、中庸、论语的遍数以分章账 chapter_stats.json 为准，见 Classics）
  *  records.json —— { "yyyy-MM-dd": { trackId: {"title":..,"dur":..,"count":..} } }
  *                   记录按 trackId 关联，与显示名称无关，改名不影响历史
  *  settings.json—— {"speed":1.0, "copyDate":true, "copyPeriods":["today","week","month","total"],
@@ -40,8 +41,10 @@ public class Store {
     private RetiredTracks retired = new RetiredTracks();
     /** 复制群消息：设置页勾过的行（键见 CopyScope）；没勾过的走默认 */
     public final java.util.Map<String, Boolean> copyChoices = new java.util.LinkedHashMap<>();
-    /** 复制群消息：是否带上用户自己添加的音频 */
+    /** 复制群消息：是否带上用户自己添加的音频与导入的文档 */
     public boolean copyPersonal = true;
+    /** 经典书的旧曲目账是否已并入分章账（只做一次，见 PassCounter.mergeClassicHistory） */
+    public boolean classicHistoryMerged = false;
     public float speed = 1.0f;
     /** v1.33.0 自定义倍速字段；v1.50.0 一把杆后口径更新：customSpeed 仅为
      *  旧 settings.json 兼容保留（不再写入新义，面板已无「回到上次自定义值」）；
@@ -207,6 +210,7 @@ public class Store {
                 // v1.14.0 迁移：旧 settings 无 bookstoreMigrated → 默认 false，启动时补做一次
                 bookstoreMigrated = o.optBoolean("bookstoreMigrated", false);
                 copyPersonal = o.optBoolean("copyPersonal", true);
+                classicHistoryMerged = o.optBoolean("classicHistoryMerged", false);
                 copyChoices.clear();
                 JSONObject cc = o.optJSONObject("copyChoices");
                 if (cc != null) {
@@ -278,6 +282,7 @@ public class Store {
             for (String k : PERIOD_KEYS) if (copyPeriods.contains(k)) p.put(k);
             o.put("copyPeriods", p);
             o.put("copyPersonal", copyPersonal);
+            o.put("classicHistoryMerged", classicHistoryMerged);
             JSONObject cc = new JSONObject();
             for (java.util.Map.Entry<String, Boolean> e : copyChoices.entrySet()) {
                 cc.put(e.getKey(), (boolean) e.getValue());
@@ -316,9 +321,127 @@ public class Store {
         return t;
     }
 
-    /** 复制群消息的候选行（现有的＋移掉但还有记录的） */
+    /** 复制群消息的候选行（现有的书和文档＋移掉但还有记录的） */
     public synchronized List<CopyScope.Item> copyItems() {
-        return CopyScope.items(tracks, retired, records);
+        List<Track> docs = new ArrayList<>();
+        List<Track> gone = new ArrayList<>();
+        for (DocRegistry.Entry e : DocStore.get(ctx).all()) {
+            if (ChapterStatsStore.get(ctx).bookTotal(e.bookId) <= 0) continue;
+            Track t = new Track(e.bookId, "", e.title, e.title, 0, 0, 0, Track.KIND_DOC);
+            (e.deleted() ? gone : docs).add(t);
+        }
+        // 某本经典此刻由一条同名的自加音频代表（首页就这样显示）时，不再另列一行
+        java.util.Set<String> shown = new java.util.HashSet<>();
+        for (Track t : tracks) {
+            Classics.Ref r = ledgerRef(t);
+            if (r != null && Classics.of(t.id) == null) shown.add(r.bookId);
+        }
+        ChapterStatsStore stats = ChapterStatsStore.get(ctx);
+        for (String bookId : new String[]{"daxue", "zhongyong"}) {
+            if (shown.contains(bookId) || stats.bookTotal(bookId) <= 0) continue;
+            String id = "preset-" + bookId + "-full";
+            gone.add(classicRow(id, Bookstore.bookTitleOf(bookId), null));
+        }
+        for (int i = 0; i < 20; i++) {
+            if (stats.chapterTotal("lunyu", i) <= 0) continue;
+            String id = String.format(java.util.Locale.ROOT, "preset-lunyu-%02d", i + 1);
+            gone.add(classicRow(id, Bookstore.LUNYU_TITLES[i], "论语"));
+        }
+        List<CopyScope.Item> items = CopyScope.items(tracks, retired, records, docs, gone);
+        for (java.util.Iterator<CopyScope.Item> it = items.iterator(); it.hasNext(); ) {
+            CopyScope.Item item = it.next();
+            Classics.Ref r = Classics.of(item.tracks.get(0).id);
+            if (item.removed && r != null && shown.contains(r.bookId)) it.remove();
+        }
+        return items;
+    }
+
+    private static Track classicRow(String id, String title, String group) {
+        Track t = new Track(id, "", title, title, 0, 0, 0, Track.KIND_FILE);
+        t.group = group;
+        return t;
+    }
+
+    // ---------- 经典书的遍数口径（首页、篇目页、群消息同一处） ----------
+    /** 这条曲目的遍数看分章账时返回对应关系；看曲目账返回 null */
+    public Classics.Ref ledgerRef(Track t) {
+        Classics.Ref r = Classics.of(t.id);
+        if (r != null) return r;
+        // 名字认成大学／中庸、又是这本书唯一一条音频：首页按这本书的分章账显示
+        if (Track.KIND_DOC.equals(t.kind)) return null;
+        String bookId = PlanBooks.bookIdOfTrackFull(t);
+        r = Classics.whole(bookId);
+        if (r == null || PlanBooks.tracksOfBook(this, bookId).size() != 1
+                || !tracks.contains(t)) return null;
+        ContentRepo.Book book = ContentRepo.load(ctx, bookId);
+        return book != null && book.chapters.size() == r.chapterCount ? r : null;
+    }
+
+    /** 某本经典某篇的「此前已读」（挂在对应曲目上，删掉的从存档取）；别的书是 0 */
+    public synchronized int classicBase(String bookId, int chapter) {
+        if (!"daxue".equals(bookId) && !"zhongyong".equals(bookId) && !"lunyu".equals(bookId)) {
+            return 0;
+        }
+        String id = "lunyu".equals(bookId)
+                ? String.format(java.util.Locale.ROOT, "preset-lunyu-%02d", chapter + 1)
+                : "preset-" + bookId + "-full";
+        Track t = findTrack(id);
+        if (t != null) return t.baseTotal;
+        RetiredTracks.Entry e = retired.byId(id);
+        return e == null ? 0 : e.baseTotal;
+    }
+
+    /** 全书各篇「此前已读」之和（加在全书累计上，再按篇数折算） */
+    public int classicBaseSum(String bookId, int chapterCount) {
+        int sum = 0;
+        for (int i = 0; i < chapterCount; i++) sum += classicBase(bookId, i);
+        return sum;
+    }
+
+    /** 群消息一行的今日与累计 */
+    private static final class Tally {
+        String today; // null＝今天没记
+        String total;
+        boolean any;
+    }
+
+    private Tally tally(Track t) {
+        Tally out = new Tally();
+        ChapterStatsStore stats = ChapterStatsStore.get(ctx);
+        Classics.Ref r = Track.KIND_DOC.equals(t.kind) ? null : ledgerRef(t);
+        String wholeId = null;
+        int n = 0;
+        if (Track.KIND_DOC.equals(t.kind)) {
+            DocRegistry.Entry e = DocStore.get(ctx).get(t.id);
+            wholeId = t.id;
+            n = e == null ? 0 : e.chapters;
+        } else if (r != null && r.chapter < 0) {
+            wholeId = r.bookId;
+            n = r.chapterCount;
+        }
+        if (wholeId != null) {
+            int today = stats.bookTotalOn(wholeId, today());
+            // 「此前已读」是整本的遍数：折算前按篇数摊到每篇
+            int base = r != null ? classicBaseSum(wholeId, n) : 0;
+            int total = stats.bookTotal(wholeId) + base;
+            String td = Classics.wholeText(today, n);
+            out.today = today > 0 && !"0".equals(td) ? td : null;
+            out.total = Classics.wholeText(total, n);
+            out.any = total > 0;
+        } else if (r != null) {
+            int today = stats.chapterToday(r.bookId, r.chapter, today());
+            int total = stats.chapterTotal(r.bookId, r.chapter) + classicBase(r.bookId, r.chapter);
+            out.today = today > 0 ? String.valueOf(today) : null;
+            out.total = String.valueOf(total);
+            out.any = total > 0;
+        } else {
+            int today = trackToday(t);
+            int total = trackTotal(t);
+            out.today = today > 0 ? String.valueOf(today) : null;
+            out.total = String.valueOf(total);
+            out.any = total > 0;
+        }
+        return out;
     }
 
     // ---------- 预置音频（v1.3 完整版 / v1.5 论语按篇 / v1.14.0 只剩《大学》） ----------
@@ -621,13 +744,20 @@ public class Store {
         if (checkinAnchor == null || checkinAnchor.isEmpty()) {
             // 从未手动设置过：仍按「有记录的日子」累计（锚点视为远古，锚点值默认 0）
             int extra = 0;
+            java.util.Set<LocalDate> days = new java.util.HashSet<>();
             Iterator<String> keys = records.keys();
             while (keys.hasNext()) {
                 try {
                     LocalDate d = LocalDate.parse(keys.next());
-                    if (!d.isAfter(today()) && totalCountOn(d) > 0) extra++;
+                    if (!d.isAfter(today())) days.add(d);
                 } catch (Exception ignored) { }
             }
+            for (String bookId : new String[]{"daxue", "zhongyong", "lunyu"}) {
+                for (LocalDate d : ChapterStatsStore.get(ctx).bookActiveDates(bookId)) {
+                    if (!d.isAfter(today())) days.add(d);
+                }
+            }
+            for (LocalDate d : days) if (readOn(d)) extra++;
             return checkinCount + extra;
         }
         LocalDate anchor;
@@ -640,9 +770,17 @@ public class Store {
         if (!anchor.isBefore(t)) return checkinCount; // 锚点是今天（或异常地在未来）
         int extra = 0;
         for (LocalDate d = anchor.plusDays(1); !d.isAfter(t); d = d.plusDays(1)) {
-            if (totalCountOn(d) > 0) extra++;
+            if (readOn(d)) extra++;
         }
         return checkinCount + extra;
+    }
+
+    /** 打卡口径：那天在曲目账或经典书分章账上记过（导入文档不算，2026-12-07 定） */
+    private boolean readOn(LocalDate d) {
+        if (totalCountOn(d) > 0) return true;
+        ChapterStatsStore stats = ChapterStatsStore.get(ctx);
+        return stats.bookTotalOn("daxue", d) > 0 || stats.bookTotalOn("zhongyong", d) > 0
+                || stats.bookTotalOn("lunyu", d) > 0;
     }
 
     public int totalCountBetween(LocalDate from, LocalDate to) {
@@ -778,7 +916,7 @@ public class Store {
                 while (j < rows.size() && t.group.equals(rows.get(j).group)) j++;
                 boolean allZero = true;
                 for (int k = i; k < j; k++) {
-                    if (trackTotal(rows.get(k)) > 0) { allZero = false; break; }
+                    if (tally(rows.get(k)).any) { allZero = false; break; }
                 }
                 if (allZero) {
                     appendCopyLine(sb, "读《" + t.group + "》 共 0遍");
@@ -787,13 +925,12 @@ public class Store {
                     int seq = 0;
                     for (int k = i; k < j; k++) {
                         Track pt = rows.get(k);
-                        int tot = trackTotal(pt);
-                        if (tot <= 0) continue;
+                        Tally c = tally(pt);
+                        if (!c.any) continue;
                         seq++;
-                        int td = trackToday(pt);
                         appendCopyLine(sb, seq + "." + pianDisplayName(pt)
-                                + (td > 0 ? " 今天 " + td + " 遍，共 " + tot + "遍"
-                                          : " " + tot + "遍"));
+                                + (c.today != null ? " 今天 " + c.today + " 遍，共 " + c.total + "遍"
+                                                   : " " + c.total + "遍"));
                     }
                 }
                 i = j;
@@ -809,10 +946,10 @@ public class Store {
 
     /** 普通曲目行：读《名》 共 Y遍 ／ 读《名》 今天 X 遍，共 Y遍 */
     private String normalTrackLine(Track t) {
-        int tot = trackTotal(t);
-        int td = trackToday(t);
+        Tally c = tally(t);
         String name = t.title != null && t.title.startsWith("《") ? t.title : "《" + t.title + "》";
-        return "读" + name + (td > 0 ? " 今天 " + td + " 遍，共 " + tot + "遍" : " 共 " + tot + "遍");
+        return "读" + name + (c.today != null
+                ? " 今天 " + c.today + " 遍，共 " + c.total + "遍" : " 共 " + c.total + "遍");
     }
 
     /** 组内篇行用的篇名：篇目显示名本身（v1.5 起预置篇名即篇名）；兼容旧式「《论语》·篇名」前缀则剥掉 */

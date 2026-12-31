@@ -76,6 +76,13 @@ public final class PassCounter {
         } else {
             Track t = findTrack(e.trackId);
             if (t != null) writeTrack(t, day);
+            // 经典书文字包还没到时监测报不出章事件，分章账在这里补上（首页读它）
+            Classics.Ref r = t == null ? null : Classics.of(t.id);
+            if (r != null && ContentRepo.load(app, r.bookId) == null) {
+                for (int c = 0; c < r.chapterCount; c++) {
+                    if (r.chapter < 0 || r.chapter == c) writeChapter(r.bookId, c, day);
+                }
+            }
         }
         appendEvent(e, day);
         return true;
@@ -119,6 +126,11 @@ public final class PassCounter {
                 false, -1, "manual|" + id + "|track", bookId, t.id);
         // 手动完成不走 seen 去重（每次点按都算），但仍从这里写账，避免再开一条旁路
         writeTrack(t, day);
+        // 整本经典读到末尾＝每节各一遍，分章账也要有（首页与群消息读它）
+        Classics.Ref r = Classics.of(t.id);
+        if (chapterIndex < 0 && r != null && r.chapter < 0) {
+            for (int i = 0; i < r.chapterCount; i++) writeChapter(r.bookId, i, day);
+        }
         appendEvent(trackEv, day);
         if (bookId != null && chapterIndex >= 0) {
             PassMonitor.Event chEv = new PassMonitor.Event(
@@ -262,7 +274,61 @@ public final class PassCounter {
     /** 手动把某条音频某天的遍数设为指定值（曲目账；下限 0）。步进器、设置页、AI 记遍数共用 */
     public void manualSetTrack(Track t, LocalDate day, int count) {
         if (t == null || day == null) return;
-        Store.get(app).setTrackCountOn(t, day, Math.max(0, count));
+        Store store = Store.get(app);
+        int delta = Math.max(0, count) - store.trackCountOn(t.id, day);
+        store.setTrackCountOn(t, day, Math.max(0, count));
+        adjustClassic(Classics.of(t.id), day, delta);
+    }
+
+    /** 清掉某条曲目的全部记录；经典书连同它在分章账上的数（用户在设置页明确点了重置） */
+    public void manualResetTrack(Track t) {
+        if (t == null) return;
+        Store.get(app).resetTrackRecords(t);
+        Classics.Ref r = Classics.of(t.id);
+        if (r == null) return;
+        ChapterStatsStore cs = ChapterStatsStore.get(app);
+        for (LocalDate d : cs.bookActiveDates(r.bookId)) {
+            for (int c = 0; c < r.chapterCount; c++) {
+                if (r.chapter >= 0 && c != r.chapter) continue;
+                cs.adjustChapterToday(r.bookId, c, d, -cs.chapterToday(r.bookId, c, d));
+            }
+        }
+    }
+
+    /**
+     * 经典书的旧曲目账并入分章账（只做一次）：分章账上线前、或只记了曲目账的遍数，
+     * 首页看不到、群消息却发过。并入后两处读同一本账。动手前留一份原文件。
+     */
+    public void mergeClassicHistory() {
+        Store store = Store.get(app);
+        if (store.classicHistoryMerged) return;
+        final ChapterStatsStore cs = ChapterStatsStore.get(app);
+        java.util.Map<String, Classics.Ref> named = new java.util.HashMap<>();
+        for (Track t : store.tracks) {
+            Classics.Ref r = store.ledgerRef(t);
+            if (r != null) named.put(t.id, r);
+        }
+        List<Classics.Top> tops = Classics.missing(store.records, named, cs::chapterToday);
+        if (!tops.isEmpty()) {
+            File src = new File(app.getFilesDir(), "chapter_stats.json");
+            File keep = new File(app.getFilesDir(), "chapter_stats.json.before-merge");
+            if (src.exists() && !keep.exists()) {
+                try {
+                    java.nio.file.Files.copy(src.toPath(), keep.toPath());
+                } catch (Exception e) {
+                    return; // 留不下原件就先不并，下次启动再试
+                }
+            }
+        }
+        for (Classics.Top t : tops) cs.addManual(t.bookId, t.chapter, t.day, t.add);
+        store.classicHistoryMerged = true;
+        store.saveSettings();
+    }
+
+    private void adjustClassic(Classics.Ref r, LocalDate day, int delta) {
+        if (r == null || delta == 0) return;
+        if (r.chapter >= 0) manualAdjustChapter(r.bookId, r.chapter, day, delta);
+        else manualStepWholeBookOn(r.bookId, r.chapterCount, day, delta);
     }
 
     private void writeChapter(String bookId, int idx, LocalDate day) {
